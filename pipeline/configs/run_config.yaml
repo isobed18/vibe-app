@@ -1,0 +1,60 @@
+# ─────────────────────────────────────────────────────────────
+# Vibe AI Pipeline — Run Configuration
+# ─────────────────────────────────────────────────────────────
+# Usage:
+#   python -m pipeline.orchestrator --config pipeline/configs/run_config.yaml
+#   python -m pipeline.orchestrator --config pipeline/configs/run_config.yaml --stage scrape --dry-run
+
+pipeline:
+  name: "vibe_ai_pipeline_v1"
+  description: "Full outfit compatibility training pipeline"
+
+stages:
+  # ── Stage 1: Web Scraping ──────────────────────────────────
+  scrape:
+    enabled: true
+    brands:
+      - zara
+      - hm
+    max_products_per_brand: 100
+    headless: true              # false → visible browser for debugging
+
+  # ── Stage 2: VLM Labeling ─────────────────────────────────
+  label:
+    enabled: true
+    model: "qwen2.5vl:32b"     # Ollama model name (or qwen3.5 when available)
+    max_items: 100              # per brand
+    # Alternative models:
+    #   - llava:34b
+    #   - qwen2.5vl:7b (faster, less accurate)
+
+  # ── Stage 3: Compatibility Mining ──────────────────────────
+  mine_compatibility:
+    enabled: true
+    source: "complete_the_look"   # Primary: brand "styled with" sections
+    min_confidence: 0.7
+    include_swipe_data: true      # Mine implicit signals from user swipes
+    strategies:
+      - complete_the_look          # Same outfit page / styled-with items
+      - same_brand_category_mix    # Different categories from same brand lookbook
+      # - vlm_validation           # Use VLM to validate uncertain pairs (expensive)
+
+  # ── Stage 4: Model Training ───────────────────────────────
+  train:
+    enabled: true
+    config: "pipeline/trainer/configs/experiment_template.yaml"
+    epochs: 10
+    # Override experiment template values:
+    overrides:
+      training:
+        batch_size: 64           # Reduce if GPU OOM
+        learning_rate: 3.0e-05   # Fine-tune rate (lower than scratch)
+
+  # ── Stage 5: Evaluation ───────────────────────────────────
+  evaluate:
+    enabled: true
+    test_split: "data/polyvore_outfits/nondisjoint/valid.json"
+    metrics:
+      - fitb_accuracy            # Fill-in-the-blank accuracy
+      - compatibility_auc        # Compatibility prediction AUC
+      - brand_style_score        # How well brand aesthetics are captured

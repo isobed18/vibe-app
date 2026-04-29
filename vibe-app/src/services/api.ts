@@ -1,0 +1,88 @@
+import axios from "axios";
+import * as SecureStore from "expo-secure-store";
+import { API_URL } from "../constants/config";
+
+const api = axios.create({ baseURL: API_URL });
+
+api.interceptors.request.use(async (config) => {
+  const token = await SecureStore.getItemAsync("vibe_token");
+  if (token) config.headers.Authorization = `Bearer ${token}`;
+  return config;
+});
+
+api.interceptors.response.use(
+  (r) => r,
+  (err) => {
+    if (err.response?.status === 401) {
+      SecureStore.deleteItemAsync("vibe_token");
+    }
+    return Promise.reject(err);
+  }
+);
+
+// ── Auth ──────────────────────────────────────────────────────────────
+export const authApi = {
+  register: (data: { username: string; email: string; password: string }) =>
+    api.post("/auth/register", data),
+  login: (data: { email: string; password: string }) =>
+    api.post("/auth/login", data),
+  me: () => api.get("/auth/me"),
+  updateMe: (data: { bio?: string; avatar_url?: string }) =>
+    api.patch("/auth/me", data),
+};
+
+// ── Vibes ─────────────────────────────────────────────────────────────
+export const vibesApi = {
+  current: () => api.get("/vibes/current"),
+  list: () => api.get("/vibes"),
+  get: (id: string) => api.get(`/vibes/${id}`),
+};
+
+// ── Leagues ───────────────────────────────────────────────────────────
+export const leaguesApi = {
+  list: (params?: { search?: string; my_leagues?: boolean }) =>
+    api.get("/leagues", { params }),
+  get: (id: string) => api.get(`/leagues/${id}`),
+  create: (data: { name: string; description?: string; league_type: string; max_members?: number }) =>
+    api.post("/leagues", data),
+  join: (id: string, join_code?: string) =>
+    api.post(`/leagues/${id}/join`, null, { params: { join_code } }),
+  leave: (id: string) => api.post(`/leagues/${id}/leave`),
+  matchups: (id: string, vibe_id?: string) =>
+    api.get(`/leagues/${id}/matchups`, { params: { vibe_id } }),
+  generateMatchups: (league_id: string, vibe_id: string) =>
+    api.post(`/leagues/${league_id}/matchups/generate`, null, { params: { vibe_id } }),
+  resolveMatchups: (league_id: string, vibe_id: string) =>
+    api.post(`/leagues/${league_id}/matchups/resolve`, null, { params: { vibe_id } }),
+};
+
+// ── Posts ─────────────────────────────────────────────────────────────
+export const postsApi = {
+  feed: (params?: { page?: number; limit?: number; vibe_id?: string; league_id?: string }) =>
+    api.get("/posts/feed", { params }),
+  mine: () => api.get("/posts/mine"),
+  get: (id: string) => api.get(`/posts/${id}`),
+  create: (formData: FormData) =>
+    api.post("/posts", formData, { headers: { "Content-Type": "multipart/form-data" } }),
+  toggleVisibility: (id: string, visibility: string) =>
+    api.patch(`/posts/${id}/visibility`, null, { params: { visibility } }),
+  delete: (id: string) => api.delete(`/posts/${id}`),
+};
+
+// ── Ratings ───────────────────────────────────────────────────────────
+export const ratingsApi = {
+  rate: (post_id: string, score: number) =>
+    api.post("/ratings", { post_id, score }),
+};
+
+// ── Swipe (Style Minigame) ────────────────────────────────────────────
+export const swipeApi = {
+  feed: (limit = 20, category?: string) =>
+    api.get("/swipe/feed", { params: { limit, category } }),
+  swipe: (item_id: string, action: string) =>
+    api.post("/swipe", { item_id, action }),
+  stats: () => api.get("/swipe/stats"),
+  seed: (count = 20) => api.post("/swipe/seed", null, { params: { count } }),
+};
+
+export default api;

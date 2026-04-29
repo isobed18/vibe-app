@@ -1,0 +1,19 @@
+name: zara
+urls:
+  women_new: "https://www.zara.com/us/en/woman-new-in-l1180.html"
+  women_dresses: "https://www.zara.com/us/en/woman-dresses-l1066.html"
+
+selectors:
+  product_card: "li"
+  product_link: "a"
+  product_name: "h1"
+  product_price: "span.money-amount__main"
+  product_images: "img"
+  complete_the_look_section: "section.product-detail-styled-with"
+  complete_the_look_items: "a"
+  cookie_accept: "button#onetrust-accept-btn-handler"
+
+infinite_scroll:
+  enabled: true
+  max_scrolls: 20
+  scroll_pause: 2.0

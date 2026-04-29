@@ -1,0 +1,13 @@
+Analyze this fashion image. Respond ONLY with a valid JSON document matching this schema, no markdown, no explanation:
+
+{
+  "category": "one of: tops, bottoms, shoes, dresses, outerwear, bags, accessories, hats, scarves, jewelry, sunglasses",
+  "subcategory": "free-form (e.g., 'oversized blazer', 'slim-fit jeans')",
+  "style_tags": ["list of 2-5 tags from: casual, smart-casual, formal, streetwear, athleisure, boho, minimalist, preppy, edgy, vintage, office, layering, party, date-night"],
+  "colors": ["list of 1-3 dominant colors"],
+  "pattern": "one of: solid, striped, plaid, floral, geometric, abstract, animal-print, tie-dye, other",
+  "material_guess": "free-form best guess",
+  "season": "one of: spring, summer, fall, winter, all-season",
+  "formality": 1-5 integer (1=very casual, 5=black tie),
+  "confidence": 0.0-1.0 float self-rating of prediction confidence
+}

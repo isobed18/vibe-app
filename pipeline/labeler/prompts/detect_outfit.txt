@@ -1,0 +1,8 @@
+Identify all distinct clothing items in this outfit image. Return a JSON list of items.
+
+[
+  {
+    "category": "one of: tops, bottoms, shoes, dresses, outerwear, bags, accessories",
+    "description": "brief description of the item in the image"
+  }
+]

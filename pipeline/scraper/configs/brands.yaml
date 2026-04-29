@@ -1,0 +1,22 @@
+brands:
+  - name: zara
+    base_url: "https://www.zara.com/us/en/"
+    priority: 1
+    enabled: true
+    rate_limit:
+      min_delay: 2.0
+      max_delay: 5.0
+  - name: hm
+    base_url: "https://www2.hm.com/en_us/"
+    priority: 2
+    enabled: true
+    rate_limit:
+      min_delay: 3.0
+      max_delay: 7.0
+  - name: uniqlo
+    base_url: "https://www.uniqlo.com/us/en/"
+    priority: 3
+    enabled: true
+    rate_limit:
+      min_delay: 2.0
+      max_delay: 4.0

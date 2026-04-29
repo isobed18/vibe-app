@@ -1,0 +1,49 @@
+# ═══════════════════════════════════════════════════════════════
+# VIBE-SOCIAL Environment — Backend & Real-time Dependencies
+# ═══════════════════════════════════════════════════════════════
+# Env: Python venv at envs/social/
+# Activate: envs\social\Scripts\activate (Windows)
+# Agent: VIBE-SOCIAL (Social Side Architect)
+# ═══════════════════════════════════════════════════════════════
+
+# --- Core API ---
+fastapi>=0.115.0
+uvicorn[standard]>=0.32.0
+
+# --- Database ---
+sqlalchemy>=2.0.30
+alembic>=1.14.0
+asyncpg>=0.30.0                # PostgreSQL async driver
+psycopg2-binary>=2.9.9         # PostgreSQL sync driver (for Alembic migrations)
+
+# --- Cache & Real-time ---
+redis>=5.2.0
+celery[redis]>=5.4.0
+
+# --- Video Processing ---
+# FFmpeg is installed separately (system binary, not pip)
+python-multipart>=0.0.9        # File upload parsing in FastAPI
+
+# --- Auth ---
+python-jose[cryptography]>=3.3.0   # JWT tokens
+passlib[bcrypt]>=1.7.4             # Password hashing
+
+# --- Utilities ---
+pydantic>=2.9.0
+pydantic-settings>=2.6.0
+httpx>=0.27.0                  # Async HTTP client
+structlog>=24.4.0              # Structured logging
+python-dotenv>=1.0.1
+
+# --- Object Storage ---
+minio>=7.2.0                   # MinIO SDK for video storage
+
+# --- WebSocket ---
+websockets>=13.0
+
+# --- Testing ---
+pytest>=8.3.0
+pytest-asyncio>=0.24.0
+httpx>=0.27.0                  # AsyncClient for FastAPI testing
+locust>=2.31.0                 # Load testing
+factory-boy>=3.3.0             # Test fixtures

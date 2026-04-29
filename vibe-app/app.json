@@ -1,0 +1,44 @@
+{
+  "expo": {
+    "name": "Vibe",
+    "slug": "vibe-app",
+    "version": "1.0.0",
+    "orientation": "portrait",
+    "userInterfaceStyle": "dark",
+    "splash": {
+      "resizeMode": "contain",
+      "backgroundColor": "#0a0a0a"
+    },
+    "assetBundlePatterns": ["**/*"],
+    "ios": {
+      "supportsTablet": false,
+      "infoPlist": {
+        "NSPhotoLibraryUsageDescription": "Allow Vibe to access your photos.",
+        "NSCameraUsageDescription": "Allow Vibe to record outfit videos.",
+        "NSMicrophoneUsageDescription": "Allow Vibe to record audio with your outfit video."
+      }
+    },
+    "android": {
+      "adaptiveIcon": {
+        "backgroundColor": "#0a0a0a"
+      },
+      "permissions": [
+        "android.permission.CAMERA",
+        "android.permission.READ_MEDIA_IMAGES",
+        "android.permission.READ_MEDIA_VIDEO"
+      ]
+    },
+    "plugins": [
+      "expo-router",
+      [
+        "expo-image-picker",
+        {
+          "photosPermission": "Allow Vibe to access your photos.",
+          "cameraPermission": "Allow Vibe to record outfit videos."
+        }
+      ]
+    ],
+    "scheme": "vibe",
+    "newArchEnabled": false
+  }
+}

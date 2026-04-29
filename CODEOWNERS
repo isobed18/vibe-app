@@ -1,0 +1,40 @@
+# ═══════════════════════════════════════════════════════════════
+# PROJECT VIBE — CODEOWNERS (Agent Workspace Isolation)
+# ═══════════════════════════════════════════════════════════════
+#
+# Each agent owns exclusive directories. This prevents merge conflicts
+# by ensuring no two agents modify the same files.
+#
+# Branch        → Agent            → Owned Directories
+# orchestrator  → VIBE-ORCHESTRATOR → docs/manager/
+# social/dev    → VIBE-SOCIAL       → backend/, tastematch/, docs/social-app/
+# ai/dev        → VIBE-AI           → pipeline/, data/brand_scrapes/, docs/ai-stylist/, experiments/
+#
+# Shared (read-only for agents, write by orchestrator):
+#   - README.md, .gitignore, CODEOWNERS, requirements.txt
+#   - recommender/ (AI reads, no one writes without orchestrator approval)
+#   - src/ (AI reads, no one writes without orchestrator approval)
+# ═══════════════════════════════════════════════════════════════
+
+# Orchestrator owns project root config and docs/manager/
+/*.md                       @orchestrator
+/*.txt                      @orchestrator
+/*.py                       @orchestrator
+/docs/manager/              @orchestrator
+/CODEOWNERS                 @orchestrator
+
+# VIBE-SOCIAL owns backend + frontend + social docs
+/backend/                   @vibe-social
+/tastematch/                 @vibe-social
+/docs/social-app/           @vibe-social
+
+# VIBE-AI owns pipeline + brand data + ai docs + experiments
+/pipeline/                  @vibe-ai
+/data/brand_scrapes/        @vibe-ai
+/docs/ai-stylist/           @vibe-ai
+/experiments/               @vibe-ai
+
+# Shared / Protected (orchestrator-gated changes only)
+/recommender/               @orchestrator
+/src/                       @orchestrator
+/models/                    @orchestrator

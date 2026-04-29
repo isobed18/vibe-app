@@ -1,0 +1,6 @@
+{
+  "active_model": null,
+  "models": {},
+  "_schema_version": "1.0",
+  "_description": "Vibe AI Model Registry — tracks trained models, their metrics, and which model is currently serving inference."
+}

@@ -1,0 +1,18 @@
+name: uniqlo
+urls:
+  women_new: "https://www.uniqlo.com/us/en/women/new-arrivals"
+
+selectors:
+  product_card: "div.fr-grid-item"
+  product_link: "a.fr-ec-product-tile__link"
+  product_name: "h1.fr-ec-title"
+  product_price: "span.fr-ec-price__amount"
+  product_images: "img.fr-ec-image__img"
+  complete_the_look_section: "div.styling-components"
+  complete_the_look_items: "a.styling-item"
+  cookie_accept: "button.banner-close"
+
+infinite_scroll:
+  enabled: true
+  max_scrolls: 10
+  scroll_pause: 2.5

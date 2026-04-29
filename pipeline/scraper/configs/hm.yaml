@@ -1,0 +1,18 @@
+name: hm
+urls:
+  women_new: "https://www2.hm.com/en_us/women/new-arrivals/clothes.html"
+
+selectors:
+  product_card: "article.hm-product-item"
+  product_link: "a.link"
+  product_name: "h1.ProductName-module--productTitle__1rA7R"
+  product_price: "div.ProductPrice-module--price__10YnK span"
+  product_images: "figure.pdp-image img"
+  complete_the_look_section: "div.outfit-products"
+  complete_the_look_items: "a.product-link"
+  cookie_accept: "button#onetrust-accept-btn-handler"
+
+infinite_scroll:
+  enabled: true
+  max_scrolls: 10
+  scroll_pause: 3.0
