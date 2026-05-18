@@ -63,12 +63,31 @@ def recalculate_post_points(db: Session, post):
 
 def resolve_matchup(db: Session, matchup):
     from vibe_api.models.post import Post
-    challenger_post = db.query(Post).filter(
-        Post.user_id == matchup.challenger_id, Post.vibe_id == matchup.vibe_id
-    ).first()
-    opponent_post = db.query(Post).filter(
-        Post.user_id == matchup.opponent_id, Post.vibe_id == matchup.vibe_id
-    ).first()
+    from vibe_api.models.league import MatchupStatus
+    from vibe_api.core.xp import award_xp, XP_GAINS
+    from vibe_api.core.rank import resolve_battle_rank
+    from vibe_api.core.notifications import notify_matchup_resolved
+
+    # Prefer explicit post refs; fall back to lookup by user+vibe
+    if matchup.challenger_post_id:
+        challenger_post = db.query(Post).filter(Post.id == matchup.challenger_post_id).first()
+    else:
+        challenger_post = db.query(Post).filter(
+            Post.user_id == matchup.challenger_id, Post.vibe_id == matchup.vibe_id, Post.is_active == True
+        ).first()
+
+    if matchup.opponent_post_id:
+        opponent_post = db.query(Post).filter(Post.id == matchup.opponent_post_id).first()
+    else:
+        opponent_post = db.query(Post).filter(
+            Post.user_id == matchup.opponent_id, Post.vibe_id == matchup.vibe_id, Post.is_active == True
+        ).first()
+
+    # Sync post refs onto the matchup
+    if challenger_post and not matchup.challenger_post_id:
+        matchup.challenger_post_id = challenger_post.id
+    if opponent_post and not matchup.opponent_post_id:
+        matchup.opponent_post_id = opponent_post.id
 
     c_score = challenger_post.avg_rating if challenger_post else 0
     o_score = opponent_post.avg_rating if opponent_post else 0
@@ -80,16 +99,33 @@ def resolve_matchup(db: Session, matchup):
         winner_id = matchup.opponent_id
         loser_id = matchup.challenger_id
     else:
+        # Draw
         matchup.resolved_at = datetime.now(timezone.utc)
+        matchup.status = MatchupStatus.resolved
+        # XP for both (participation)
+        award_xp(db, matchup.challenger_id, XP_GAINS["matchup_loss"], "matchup_draw", matchup.id)
+        award_xp(db, matchup.opponent_id, XP_GAINS["matchup_loss"], "matchup_draw", matchup.id)
+        resolve_battle_rank(db, matchup)
+        notify_matchup_resolved(db, matchup, winner_id=None)
         db.flush()
-        return  # draw — no matchup bonus
+        return
 
     matchup.winner_id = winner_id
     matchup.resolved_at = datetime.now(timezone.utc)
+    matchup.status = MatchupStatus.resolved
 
+    # Points
     award_points(db, winner_id, POINTS["matchup_winner"], "matchup_win", matchup.id)
     _update_league_member_points(db, winner_id, matchup.league_id, POINTS["matchup_winner"])
 
+    # XP
+    award_xp(db, winner_id, XP_GAINS["matchup_win"], "matchup_win", matchup.id)
+    award_xp(db, loser_id, XP_GAINS["matchup_loss"], "matchup_loss", matchup.id)
+
+    # Rank points
+    resolve_battle_rank(db, matchup)
+
+    # W/L records
     winner_member = db.query(LeagueMember).filter(
         LeagueMember.league_id == matchup.league_id, LeagueMember.user_id == winner_id
     ).first()
@@ -101,6 +137,9 @@ def resolve_matchup(db: Session, matchup):
         winner_member.wins += 1
     if loser_member:
         loser_member.losses += 1
+
+    # Notifications
+    notify_matchup_resolved(db, matchup, winner_id=winner_id)
 
 
 def _update_league_member_points(db: Session, user_id: str, league_id: str, delta: int):

@@ -1,11 +1,12 @@
 import random
 import string
-from fastapi import APIRouter, Depends, HTTPException, status, Query
+import asyncio
+from fastapi import APIRouter, Depends, HTTPException, status, Query, BackgroundTasks
 from sqlalchemy.orm import Session
 from typing import List, Optional
 from vibe_api.database import get_db
 from vibe_api.models.user import User
-from vibe_api.models.league import League, LeagueMember, LeagueType, Matchup
+from vibe_api.models.league import League, LeagueMember, LeagueType, Matchup, MatchupStatus
 from vibe_api.models.vibe import Vibe
 from vibe_api.schemas.league import LeagueCreate, LeagueOut, LeagueDetailOut, LeagueMemberOut, MatchupOut, SeasonCreate, SeasonOut
 from vibe_api.core.auth import get_current_user, get_admin_user
@@ -95,6 +96,8 @@ def get_league(league_id: str, current_user: User = Depends(get_current_user), d
             rank=m.rank,
             wins=m.wins,
             losses=m.losses,
+            xp_earned=m.xp_earned,
+            rank_tier=u.rank_tier.value if hasattr(u.rank_tier, 'value') else u.rank_tier,
         )
         for m, u in members
     ]
@@ -228,6 +231,7 @@ def generate_matchups(
 def resolve_league_matchups(
     league_id: str,
     vibe_id: str = Query(...),
+    background_tasks: BackgroundTasks = BackgroundTasks(),
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
@@ -238,7 +242,9 @@ def resolve_league_matchups(
         raise HTTPException(status_code=403, detail="Only the league creator can resolve matchups")
 
     matchups = db.query(Matchup).filter(
-        Matchup.league_id == league_id, Matchup.vibe_id == vibe_id, Matchup.resolved_at == None
+        Matchup.league_id == league_id,
+        Matchup.vibe_id == vibe_id,
+        Matchup.status != MatchupStatus.resolved,
     ).all()
 
     for matchup in matchups:
@@ -246,6 +252,37 @@ def resolve_league_matchups(
 
     refresh_league_ranks(db, league_id)
     db.commit()
+
+    # Broadcast updated standings via WebSocket
+    members = (
+        db.query(LeagueMember, User)
+        .join(User, LeagueMember.user_id == User.id)
+        .filter(LeagueMember.league_id == league_id)
+        .order_by(LeagueMember.points.desc())
+        .all()
+    )
+    standings = [
+        {"user_id": m.user_id, "username": u.username, "points": m.points,
+         "rank": m.rank, "wins": m.wins, "losses": m.losses}
+        for m, u in members
+    ]
+    from vibe_api.routers.websocket import manager
+    event = {"type": "standing_update", "data": {"league_id": league_id, "standings": standings}}
+    background_tasks.add_task(manager.broadcast_to_league, league_id, event)
+
+    # Also send matchup_resolved events for each resolved matchup
+    for matchup in matchups:
+        event2 = {
+            "type": "matchup_resolved",
+            "data": {
+                "matchup_id": matchup.id,
+                "winner_id": matchup.winner_id,
+                "challenger_id": matchup.challenger_id,
+                "opponent_id": matchup.opponent_id,
+            },
+        }
+        background_tasks.add_task(manager.broadcast_to_league, league_id, event2)
+
     return {"resolved": len(matchups)}
 
 

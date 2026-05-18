@@ -17,6 +17,12 @@ class SeasonStatus(str, enum.Enum):
     completed = "completed"
 
 
+class MatchupStatus(str, enum.Enum):
+    pending = "pending"
+    active = "active"
+    resolved = "resolved"
+
+
 class Season(Base):
     __tablename__ = "seasons"
 
@@ -25,6 +31,7 @@ class Season(Base):
     start_date = Column(DateTime(timezone=True), nullable=False)
     end_date = Column(DateTime(timezone=True), nullable=False)
     status = Column(Enum(SeasonStatus), default=SeasonStatus.upcoming, nullable=False)
+    rank_leagues_created = Column(Boolean, default=False, nullable=False)
     created_at = Column(DateTime(timezone=True), server_default=func.now())
 
     leagues = relationship("League", back_populates="season")
@@ -43,6 +50,9 @@ class League(Base):
     join_code = Column(String(8), unique=True, nullable=True)
     max_members = Column(Integer, default=20, nullable=False)
     is_active = Column(Boolean, default=True, nullable=False)
+    # Rank-tier auto leagues
+    is_rank_league = Column(Boolean, default=False, nullable=False)
+    rank_tier_requirement = Column(String(20), nullable=True)  # "iron","bronze",etc.
     created_at = Column(DateTime(timezone=True), server_default=func.now())
 
     creator = relationship("User", back_populates="created_leagues")
@@ -62,6 +72,10 @@ class LeagueMember(Base):
     wins = Column(Integer, default=0, nullable=False)
     losses = Column(Integer, default=0, nullable=False)
     joined_at = Column(DateTime(timezone=True), server_default=func.now())
+    # Season-end rewards tracking
+    season_final_rank = Column(Integer, nullable=True)
+    xp_earned = Column(Integer, default=0, nullable=False)
+    reward_claimed = Column(Boolean, default=False, nullable=False)
 
     league = relationship("League", back_populates="members")
     user = relationship("User", back_populates="league_memberships")
@@ -76,6 +90,11 @@ class Matchup(Base):
     challenger_id = Column(String, ForeignKey("users.id"), nullable=False)
     opponent_id = Column(String, ForeignKey("users.id"), nullable=False)
     winner_id = Column(String, ForeignKey("users.id"), nullable=True)
+    # Explicit post references for battle feed
+    challenger_post_id = Column(String, ForeignKey("posts.id"), nullable=True)
+    opponent_post_id = Column(String, ForeignKey("posts.id"), nullable=True)
+    # Battle lifecycle
+    status = Column(Enum(MatchupStatus), default=MatchupStatus.pending, nullable=False)
     created_at = Column(DateTime(timezone=True), server_default=func.now())
     resolved_at = Column(DateTime(timezone=True), nullable=True)
 
@@ -84,3 +103,5 @@ class Matchup(Base):
     challenger = relationship("User", foreign_keys=[challenger_id])
     opponent = relationship("User", foreign_keys=[opponent_id])
     winner = relationship("User", foreign_keys=[winner_id])
+    challenger_post = relationship("Post", foreign_keys=[challenger_post_id])
+    opponent_post = relationship("Post", foreign_keys=[opponent_post_id])

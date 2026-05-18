@@ -1,13 +1,15 @@
-from fastapi import APIRouter, Depends, HTTPException
+import asyncio
+from fastapi import APIRouter, Depends, HTTPException, BackgroundTasks
 from sqlalchemy.orm import Session
 from vibe_api.database import get_db
 from vibe_api.models.user import User
 from vibe_api.models.post import Post
 from vibe_api.models.rating import Rating
-from vibe_api.models.league import Matchup
+from vibe_api.models.league import Matchup, MatchupStatus
 from vibe_api.schemas.rating import RatingCreate, RatingOut
 from vibe_api.core.auth import get_current_user
 from vibe_api.core.points import recalculate_post_points
+from vibe_api.core.xp import award_xp
 from datetime import datetime, timezone
 
 router = APIRouter(prefix="/ratings", tags=["ratings"])
@@ -29,7 +31,12 @@ def _is_matchup_opponent(db: Session, rater_id: str, post: Post) -> bool:
 
 
 @router.post("", response_model=RatingOut, status_code=201)
-def rate_post(body: RatingCreate, current_user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+def rate_post(
+    body: RatingCreate,
+    background_tasks: BackgroundTasks,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
     post = db.query(Post).filter(Post.id == body.post_id, Post.is_active == True).first()
     if not post:
         raise HTTPException(status_code=404, detail="Post not found")
@@ -62,8 +69,36 @@ def rate_post(body: RatingCreate, current_user: User = Depends(get_current_user)
     post.rating_count = len(all_ratings)
 
     recalculate_post_points(db, post)
+
+    # XP for post author: +score*2
+    award_xp(db, post.user_id, body.score * 2, "rating_received", post.id)
+
     db.commit()
     db.refresh(rating)
+
+    # WebSocket broadcast — non-blocking background task
+    matchup = db.query(Matchup).filter(
+        Matchup.vibe_id == post.vibe_id,
+        Matchup.league_id == post.league_id,
+        Matchup.status != MatchupStatus.resolved,
+        (
+            (Matchup.challenger_id == post.user_id) | (Matchup.opponent_id == post.user_id)
+        ),
+    ).first() if post.league_id else None
+
+    if matchup:
+        from vibe_api.routers.websocket import manager
+        event = {
+            "type": "rating_update",
+            "data": {
+                "matchup_id": matchup.id,
+                "post_id": post.id,
+                "new_avg": round(post.avg_rating, 2),
+                "rating_count": int(post.rating_count),
+            },
+        }
+        background_tasks.add_task(manager.broadcast_to_league, post.league_id, event)
+
     return rating
 
 
