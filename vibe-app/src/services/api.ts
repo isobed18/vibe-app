@@ -58,7 +58,7 @@ export const leaguesApi = {
 
 // ── Posts ─────────────────────────────────────────────────────────────
 export const postsApi = {
-  feed: (params?: { page?: number; limit?: number; vibe_id?: string; league_id?: string }) =>
+  feed: (params?: { page?: number; limit?: number; vibe_id?: string; league_id?: string; following?: boolean }) =>
     api.get("/posts/feed", { params }),
   mine: () => api.get("/posts/mine"),
   get: (id: string) => api.get(`/posts/${id}`),
@@ -83,6 +83,43 @@ export const swipeApi = {
     api.post("/swipe", { item_id, action }),
   stats: () => api.get("/swipe/stats"),
   seed: (count = 20) => api.post("/swipe/seed", null, { params: { count } }),
+};
+
+// ── Follows & Social Graph ────────────────────────────────────────────
+export const followsApi = {
+  follow: (userId: string) => api.post(`/follows/${userId}`),
+  unfollow: (userId: string) => api.delete(`/follows/${userId}`),
+  followers: (userId: string, params?: { skip?: number; limit?: number }) =>
+    api.get(`/users/${userId}/followers`, { params }),
+  following: (userId: string, params?: { skip?: number; limit?: number }) =>
+    api.get(`/users/${userId}/following`, { params }),
+  profile: (userId: string) => api.get(`/users/${userId}/profile`),
+};
+
+// ── Battles ───────────────────────────────────────────────────────────
+export const battlesApi = {
+  battleFeed: (params?: { page?: number; limit?: number; league_id?: string }) =>
+    api.get("/feed/battles", { params }),
+  active: () => api.get("/battles/active"),
+  get: (matchupId: string) => api.get(`/battles/${matchupId}`),
+};
+
+// ── Seasons ───────────────────────────────────────────────────────────
+export const seasonsApi = {
+  active: () => api.get("/seasons/active"),
+  list: () => api.get("/seasons"),
+  create: (data: { name: string; start_date: string; end_date: string }) =>
+    api.post("/seasons", data),
+  launch: (seasonId: string) => api.post(`/seasons/${seasonId}/launch`),
+  close: (seasonId: string) => api.post(`/seasons/${seasonId}/close`),
+};
+
+// ── Notifications ─────────────────────────────────────────────────────
+export const notificationsApi = {
+  list: (params?: { skip?: number; limit?: number; unread_only?: boolean }) =>
+    api.get("/notifications", { params }),
+  markRead: (id: string) => api.patch(`/notifications/${id}/read`),
+  markAllRead: () => api.patch("/notifications/read-all"),
 };
 
 export default api;
