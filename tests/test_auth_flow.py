@@ -8,9 +8,14 @@ Run with:
   pytest tests/test_auth_flow.py -v
 """
 
+import random
+import string
 import pytest
 import httpx
-from tests.conftest import random_suffix
+
+
+def random_suffix(n=6) -> str:
+    return "".join(random.choices(string.ascii_lowercase + string.digits, k=n))
 
 
 BASE_URL = "http://localhost:8000"

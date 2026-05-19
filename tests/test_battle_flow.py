@@ -17,10 +17,15 @@ Note: This flow requires at least 2 users and a posted video.
 For a full demo environment, run sim_week.py first.
 """
 
+import random
+import string
 import pytest
 import httpx
 from datetime import datetime, timedelta
-from tests.conftest import random_suffix
+
+
+def random_suffix(n=6) -> str:
+    return "".join(random.choices(string.ascii_lowercase + string.digits, k=n))
 
 BASE_URL = "http://localhost:8000"
 USER_SERVICE_URL = "http://localhost:8001"

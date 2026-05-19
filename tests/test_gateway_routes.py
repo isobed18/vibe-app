@@ -6,8 +6,14 @@ Run with:
   (services must be up: docker-compose up -d)
 """
 
+import random
+import string
 import pytest
 import httpx
+
+
+def random_suffix(n=6) -> str:
+    return "".join(random.choices(string.ascii_lowercase + string.digits, k=n))
 
 
 class TestGatewayHealth:
@@ -20,7 +26,6 @@ class TestGatewayHealth:
 class TestAuthRoutes:
     def test_register_and_login(self, client):
         """POST /auth/register then POST /auth/login."""
-        from tests.conftest import random_suffix
         s = random_suffix()
         reg = client.post("/auth/register", json={
             "username": f"smokeuser_{s}",
