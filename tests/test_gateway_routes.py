@@ -81,7 +81,10 @@ class TestNotificationRoutes:
     def test_list_notifications(self, client, auth_headers):
         resp = client.get("/notifications", headers=auth_headers)
         assert resp.status_code == 200
-        assert isinstance(resp.json(), list)
+        # /notifications returns {notifications: [...], total, unread_count}
+        data = resp.json()
+        assert "notifications" in data
+        assert isinstance(data["notifications"], list)
 
 
 class TestSeasonRoutes:
