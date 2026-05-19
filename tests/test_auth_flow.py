@@ -26,7 +26,7 @@ class TestRegistration:
         s = random_suffix()
         resp = client.post("/auth/register", json={
             "username": f"flow_{s}",
-            "email": f"flow_{s}@vibe.test",
+            "email": f"flow_{s}@example.com",
             "password": "FlowPass1!",
         })
         assert resp.status_code == 201
@@ -48,7 +48,7 @@ class TestRegistration:
         s = random_suffix()
         resp = client.post("/auth/register", json={
             "username": registered_user["username"],  # same username
-            "email": f"unique_{s}@vibe.test",
+            "email": f"unique_{s}@example.com",
             "password": "Whatever1!",
         })
         assert resp.status_code == 409
@@ -72,7 +72,7 @@ class TestLogin:
 
     def test_login_unknown_email(self, client):
         resp = client.post("/auth/login", json={
-            "email": "nobody@nowhere.test",
+            "email": "nobody@example.com",
             "password": "anything",
         })
         assert resp.status_code == 401

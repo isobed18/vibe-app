@@ -29,7 +29,7 @@ class TestAuthRoutes:
         s = random_suffix()
         reg = client.post("/auth/register", json={
             "username": f"smokeuser_{s}",
-            "email": f"smokeuser_{s}@vibe.test",
+            "email": f"smokeuser_{s}@example.com",
             "password": "SmokePass1!",
         })
         assert reg.status_code == 201
@@ -37,7 +37,7 @@ class TestAuthRoutes:
         assert token
 
         login = client.post("/auth/login", json={
-            "email": f"smokeuser_{s}@vibe.test",
+            "email": f"smokeuser_{s}@example.com",
             "password": "SmokePass1!",
         })
         assert login.status_code == 200
@@ -112,7 +112,10 @@ class TestPostRoutes:
     def test_posts_feed(self, client, auth_headers):
         resp = client.get("/posts/feed", headers=auth_headers)
         assert resp.status_code == 200
-        assert isinstance(resp.json(), list)
+        # /posts/feed returns PostFeedPage: {posts: [...], total, page, has_more}
+        data = resp.json()
+        assert "posts" in data
+        assert isinstance(data["posts"], list)
 
 
 class TestSwipeRoutes:

@@ -42,7 +42,7 @@ def registered_user(client) -> dict:
     suffix = random_suffix()
     payload = {
         "username": f"tester_{suffix}",
-        "email": f"tester_{suffix}@vibe.test",
+        "email": f"tester_{suffix}@example.com",
         "password": "Test1234!",
     }
     resp = client.post("/auth/register", json=payload)
@@ -68,7 +68,7 @@ def second_user(client) -> dict:
     suffix = random_suffix()
     payload = {
         "username": f"second_{suffix}",
-        "email": f"second_{suffix}@vibe.test",
+        "email": f"second_{suffix}@example.com",
         "password": "Test5678!",
     }
     resp = client.post("/auth/register", json=payload)
