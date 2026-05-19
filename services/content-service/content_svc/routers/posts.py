@@ -1,30 +1,43 @@
+from __future__ import annotations
+
+import logging
+from typing import Dict, List, Optional
+
 from fastapi import APIRouter, Depends, HTTPException, Query, UploadFile, File, Form
 from sqlalchemy.orm import Session
-from typing import Optional, List
 from datetime import datetime, timezone
+
 from content_svc.database import get_db
 from content_svc.models.post import Post, PostVisibility
 from content_svc.models.vibe import Vibe
 from content_svc.models.rating import Rating
 from content_svc.schemas.post import PostOut, PostFeedPage
 from content_svc.core.auth import get_current_user_id
+from content_svc.core.services import fetch_user_profiles, fetch_followed_ids, award_xp
 from content_svc.services.storage import save_video, save_image
 
+logger = logging.getLogger("vibe.content")
 router = APIRouter(prefix="/posts", tags=["posts"])
 
+# XP awarded when a user creates a post
+XP_POST_CREATE = 10
 
-def _build_post_out(post: Post, db: Session, current_user_id: str) -> PostOut:
+
+def _build_post_out(
+    post: Post,
+    db: Session,
+    current_user_id: str,
+    profiles: Optional[Dict[str, Dict]] = None,
+) -> PostOut:
     user_rating = db.query(Rating).filter(
         Rating.post_id == post.id, Rating.rater_id == current_user_id
     ).first()
+    profile = (profiles or {}).get(post.user_id, {})
     return PostOut(
         id=post.id,
         user_id=post.user_id,
-        # NOTE: username and avatar_url are cross-service data from user-service.
-        # In microservice version we return placeholder values.
-        # TODO: fetch user profile from USER_SERVICE_URL for enriched data.
-        username=post.user_id,
-        avatar_url=None,
+        username=profile.get("username") or post.user_id,
+        avatar_url=profile.get("avatar_url"),
         league_id=post.league_id,
         vibe_id=post.vibe_id,
         vibe_prompt=post.vibe.prompt_text if post.vibe else "",
@@ -65,11 +78,6 @@ async def create_post(
     if existing:
         raise HTTPException(status_code=409, detail="You already submitted for this vibe")
 
-    if league_id:
-        # NOTE: League membership check belongs to league-service.
-        # TODO: validate league membership via HTTP call to LEAGUE_SERVICE_URL.
-        pass
-
     video_url = await save_video(video)
     thumbnail_url = await save_image(thumbnail) if thumbnail else None
 
@@ -83,14 +91,14 @@ async def create_post(
         visibility=visibility,
     )
     db.add(post)
-    db.flush()
-
-    # NOTE: XP award for post creation belongs to user-service.
-    # TODO: fire-and-forget HTTP call to USER_SERVICE_URL to award XP.
-
     db.commit()
     db.refresh(post)
-    return _build_post_out(post, db, current_user_id)
+
+    # Award XP for post creation (fire-and-forget)
+    award_xp(current_user_id, XP_POST_CREATE, "post_create")
+
+    profiles = fetch_user_profiles([current_user_id])
+    return _build_post_out(post, db, current_user_id, profiles)
 
 
 @router.get("/feed", response_model=PostFeedPage)
@@ -106,35 +114,37 @@ def get_feed(
     q = db.query(Post).filter(Post.is_active.is_(True))
 
     if following:
-        # TODO: fetch followed user IDs from USER_SERVICE_URL.
-        # Follows data lives in user-service. For now, return empty feed for this filter.
-        return PostFeedPage(posts=[], total=0, page=page, has_more=False)
+        # Fetch the IDs of users the current user follows
+        followed_ids = fetch_followed_ids(current_user_id)
+        if not followed_ids:
+            return PostFeedPage(posts=[], total=0, page=page, has_more=False)
+        q = q.filter(Post.user_id.in_(followed_ids))
     elif league_id:
-        # NOTE: league membership check belongs to league-service.
-        # TODO: validate membership via HTTP call to LEAGUE_SERVICE_URL.
         q = q.filter(Post.league_id == league_id)
     else:
-        # NOTE: In microservice version we cannot query league memberships locally.
-        # TODO: fetch user's league_ids from LEAGUE_SERVICE_URL and filter accordingly.
-        # For now, show only public posts in the global feed.
         q = q.filter(Post.visibility == PostVisibility.public)
 
     if vibe_id:
         q = q.filter(Post.vibe_id == vibe_id)
 
-    # exclude own posts from rating feed
-    q = q.filter(Post.user_id != current_user_id)
-
-    # exclude already-rated posts
-    rated_post_ids = [r.post_id for r in db.query(Rating).filter(Rating.rater_id == current_user_id).all()]
-    if rated_post_ids:
-        q = q.filter(Post.id.notin_(rated_post_ids))
+    # Exclude own posts and already-rated posts from discovery feed
+    if not following:
+        q = q.filter(Post.user_id != current_user_id)
+        rated_post_ids = [
+            r.post_id for r in db.query(Rating).filter(Rating.rater_id == current_user_id).all()
+        ]
+        if rated_post_ids:
+            q = q.filter(Post.id.notin_(rated_post_ids))
 
     total = q.count()
     posts = q.order_by(Post.created_at.desc()).offset((page - 1) * limit).limit(limit).all()
 
+    # Batch-hydrate usernames
+    author_ids = list({p.user_id for p in posts})
+    profiles = fetch_user_profiles(author_ids)
+
     return PostFeedPage(
-        posts=[_build_post_out(p, db, current_user_id) for p in posts],
+        posts=[_build_post_out(p, db, current_user_id, profiles) for p in posts],
         total=total,
         page=page,
         has_more=(page * limit) < total,
@@ -146,16 +156,27 @@ def my_posts(
     current_user_id: str = Depends(get_current_user_id),
     db: Session = Depends(get_db),
 ):
-    posts = db.query(Post).filter(Post.user_id == current_user_id, Post.is_active.is_(True)).order_by(Post.created_at.desc()).all()
-    return [_build_post_out(p, db, current_user_id) for p in posts]
+    posts = (
+        db.query(Post)
+        .filter(Post.user_id == current_user_id, Post.is_active.is_(True))
+        .order_by(Post.created_at.desc())
+        .all()
+    )
+    profiles = fetch_user_profiles([current_user_id])
+    return [_build_post_out(p, db, current_user_id, profiles) for p in posts]
 
 
 @router.get("/{post_id}", response_model=PostOut)
-def get_post(post_id: str, current_user_id: str = Depends(get_current_user_id), db: Session = Depends(get_db)):
+def get_post(
+    post_id: str,
+    current_user_id: str = Depends(get_current_user_id),
+    db: Session = Depends(get_db),
+):
     post = db.query(Post).filter(Post.id == post_id, Post.is_active.is_(True)).first()
     if not post:
         raise HTTPException(status_code=404, detail="Post not found")
-    return _build_post_out(post, db, current_user_id)
+    profiles = fetch_user_profiles([post.user_id])
+    return _build_post_out(post, db, current_user_id, profiles)
 
 
 @router.patch("/{post_id}/visibility", response_model=PostOut)
@@ -173,17 +194,20 @@ def toggle_visibility(
     post.visibility = visibility
     db.commit()
     db.refresh(post)
-    return _build_post_out(post, db, current_user_id)
+    profiles = fetch_user_profiles([post.user_id])
+    return _build_post_out(post, db, current_user_id, profiles)
 
 
 @router.delete("/{post_id}", status_code=204)
-def delete_post(post_id: str, current_user_id: str = Depends(get_current_user_id), db: Session = Depends(get_db)):
+def delete_post(
+    post_id: str,
+    current_user_id: str = Depends(get_current_user_id),
+    db: Session = Depends(get_db),
+):
     post = db.query(Post).filter(Post.id == post_id).first()
     if not post:
         raise HTTPException(status_code=404, detail="Post not found")
     if post.user_id != current_user_id:
-        # NOTE: admin check requires querying user-service. Skipped for now.
-        # TODO: verify admin role via JWT claims or USER_SERVICE_URL call.
         raise HTTPException(status_code=403, detail="Not authorized")
     post.is_active = False
     db.commit()

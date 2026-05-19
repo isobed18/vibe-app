@@ -1,0 +1,73 @@
+"""
+Inter-service HTTP helpers for content-service.
+All calls are best-effort — failures are logged, never crash the caller.
+"""
+from __future__ import annotations
+
+import logging
+from typing import Dict, List
+
+import httpx
+
+from content_svc.config import USER_SERVICE_URL
+
+logger = logging.getLogger("vibe.content")
+
+_TIMEOUT = httpx.Timeout(3.0, connect=2.0)
+
+
+def fetch_user_profiles(user_ids: List[str]) -> Dict[str, Dict]:
+    """
+    Batch-fetch {id, username, avatar_url, rank_tier} from user-service.
+    Returns empty dict on any failure so callers can fall back gracefully.
+    """
+    if not user_ids:
+        return {}
+    ids_param = ",".join(user_ids)
+    try:
+        resp = httpx.get(
+            f"{USER_SERVICE_URL}/internal/users",
+            params={"ids": ids_param},
+            timeout=_TIMEOUT,
+        )
+        if resp.status_code == 200:
+            return resp.json()
+    except Exception as exc:
+        logger.warning("fetch_user_profiles failed: %s", exc)
+    return {}
+
+
+def fetch_followed_ids(user_id: str) -> List[str]:
+    """
+    Fetch the list of user_ids that *user_id* is following.
+    Returns empty list on failure.
+    """
+    try:
+        resp = httpx.get(
+            f"{USER_SERVICE_URL}/users/{user_id}/following",
+            timeout=_TIMEOUT,
+        )
+        if resp.status_code == 200:
+            data = resp.json()
+            # /users/{id}/following returns list of {id, username, ...}
+            return [u.get("id") or u.get("user_id") for u in data if u.get("id") or u.get("user_id")]
+    except Exception as exc:
+        logger.warning("fetch_followed_ids failed for %s: %s", user_id, exc)
+    return []
+
+
+def award_xp(user_id: str, xp: int, reason: str) -> bool:
+    """
+    Fire-and-forget XP award to user-service.
+    Returns True on success, False on failure (caller should not care).
+    """
+    try:
+        resp = httpx.post(
+            f"{USER_SERVICE_URL}/internal/users/{user_id}/award",
+            json={"xp": xp, "rp": 0, "reason": reason},
+            timeout=_TIMEOUT,
+        )
+        return resp.status_code == 200
+    except Exception as exc:
+        logger.warning("award_xp failed for %s: %s", user_id, exc)
+    return False

@@ -1,22 +1,31 @@
 # ─── Vibe Microservices — docker-compose ───────────────────────────────────────
 #
-# Services:
-#   gateway        — Nginx reverse proxy (port 8000)
-#   user-service   — Auth / Users / Follows / XP / Rank / Notifications (8001)
-#   content-service — Posts / Ratings / Vibes / Feed (8002)
-#   league-service — Leagues / Seasons / Battles / WebSocket (8003)
-#   ai-service     — Swipe / Recommendations (8004)
-#
 # Usage:
-#   docker-compose up --build         # First run
-#   docker-compose up -d              # Background
-#   docker-compose logs -f user-service
-#   docker-compose down -v            # Teardown + remove volumes
+#   cp .env.example .env          # configure secrets
+#   docker-compose up --build -d  # first run
+#   docker-compose logs -f        # tail all logs
+#   docker-compose down -v        # teardown + remove volumes
 #
+# Services:
+#   gateway         Port 8000 — Nginx reverse proxy
+#   user-service    Port 8001 — Auth / Users / Follows / XP / Rank / Notifications
+#   content-service Port 8002 — Posts / Ratings / Vibes / Feed
+#   league-service  Port 8003 — Leagues / Seasons / Battles / WebSocket
+#   ai-service      Port 8004 — Swipe / Recommendations
 
 x-common-env: &common-env
-  SECRET_KEY: ${SECRET_KEY:-vibe-dev-secret-change-in-production-32chars}
+  SECRET_KEY: ${SECRET_KEY:-vibe-dev-secret-change-in-production-32chars-min}
   CORS_ORIGINS: ${CORS_ORIGINS:-*}
+
+x-service-defaults: &service-defaults
+  restart: unless-stopped
+  networks:
+    - vibe-net
+  logging:
+    driver: "json-file"
+    options:
+      max-size: "10m"
+      max-file: "3"
 
 services:
 
@@ -24,18 +33,24 @@ services:
   gateway:
     image: nginx:1.27-alpine
     ports:
-      - "8000:80"
+      - "${GATEWAY_PORT:-8000}:80"
     volumes:
       - ./services/gateway/nginx.conf:/etc/nginx/nginx.conf:ro
-      - content_uploads:/app/uploads:ro   # serve static files through nginx too
+      - content_uploads:/app/uploads:ro
     depends_on:
-      - user-service
-      - content-service
-      - league-service
-      - ai-service
-    restart: unless-stopped
-    networks:
-      - vibe-net
+      user-service:
+        condition: service_healthy
+      content-service:
+        condition: service_healthy
+      league-service:
+        condition: service_healthy
+      ai-service:
+        condition: service_healthy
+    <<: *service-defaults
+    deploy:
+      resources:
+        limits:
+          memory: 64M
 
   # ── User Service ───────────────────────────────────────────────────────────
   user-service:
@@ -51,15 +66,18 @@ services:
       LEAGUE_SERVICE_URL: http://league-service:8003
     volumes:
       - user_data:/data
-    restart: unless-stopped
-    networks:
-      - vibe-net
+    <<: *service-defaults
     healthcheck:
-      test: ["CMD", "python3", "-c", "import urllib.request, sys; urllib.request.urlopen('http://localhost:8001/health') or sys.exit(1)"]
+      test: ["CMD", "python3", "-c",
+             "import urllib.request, sys; urllib.request.urlopen('http://localhost:8001/health') or sys.exit(1)"]
       interval: 30s
       timeout: 10s
       retries: 3
-      start_period: 15s
+      start_period: 20s
+    deploy:
+      resources:
+        limits:
+          memory: 256M
 
   # ── Content Service ────────────────────────────────────────────────────────
   content-service:
@@ -77,15 +95,18 @@ services:
     volumes:
       - content_data:/data
       - content_uploads:/uploads
-    restart: unless-stopped
-    networks:
-      - vibe-net
+    <<: *service-defaults
     healthcheck:
-      test: ["CMD", "python3", "-c", "import urllib.request, sys; urllib.request.urlopen('http://localhost:8002/health') or sys.exit(1)"]
+      test: ["CMD", "python3", "-c",
+             "import urllib.request, sys; urllib.request.urlopen('http://localhost:8002/health') or sys.exit(1)"]
       interval: 30s
       timeout: 10s
       retries: 3
-      start_period: 15s
+      start_period: 20s
+    deploy:
+      resources:
+        limits:
+          memory: 512M
 
   # ── League Service ─────────────────────────────────────────────────────────
   league-service:
@@ -101,15 +122,18 @@ services:
       CONTENT_SERVICE_URL: http://content-service:8002
     volumes:
       - league_data:/data
-    restart: unless-stopped
-    networks:
-      - vibe-net
+    <<: *service-defaults
     healthcheck:
-      test: ["CMD", "python3", "-c", "import urllib.request, sys; urllib.request.urlopen('http://localhost:8003/health') or sys.exit(1)"]
+      test: ["CMD", "python3", "-c",
+             "import urllib.request, sys; urllib.request.urlopen('http://localhost:8003/health') or sys.exit(1)"]
       interval: 30s
       timeout: 10s
       retries: 3
-      start_period: 15s
+      start_period: 20s
+    deploy:
+      resources:
+        limits:
+          memory: 256M
 
   # ── AI Service ─────────────────────────────────────────────────────────────
   ai-service:
@@ -125,17 +149,20 @@ services:
       USER_SERVICE_URL: http://user-service:8001
     volumes:
       - ai_data:/data
-    restart: unless-stopped
-    networks:
-      - vibe-net
+    <<: *service-defaults
     healthcheck:
-      test: ["CMD", "python3", "-c", "import urllib.request, sys; urllib.request.urlopen('http://localhost:8004/health') or sys.exit(1)"]
+      test: ["CMD", "python3", "-c",
+             "import urllib.request, sys; urllib.request.urlopen('http://localhost:8004/health') or sys.exit(1)"]
       interval: 30s
       timeout: 10s
       retries: 3
-      start_period: 15s
+      start_period: 20s
+    deploy:
+      resources:
+        limits:
+          memory: 256M
 
-# ─── Volumes ────────────────────────────────────────────────────────────────
+# ─── Volumes ─────────────────────────────────────────────────────────────────
 volumes:
   user_data:
   content_data:
@@ -143,7 +170,7 @@ volumes:
   league_data:
   ai_data:
 
-# ─── Networks ───────────────────────────────────────────────────────────────
+# ─── Networks ─────────────────────────────────────────────────────────────────
 networks:
   vibe-net:
     driver: bridge

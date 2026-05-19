@@ -2,12 +2,12 @@ name: Vibe Microservices CI
 
 on:
   push:
-    branches: [main, master, feature/**, develop]
+    branches: [main, master, "feature/**", develop]
   pull_request:
     branches: [main, master]
 
 jobs:
-  # ── Lint ──────────────────────────────────────────────────────────────────
+  # ── Lint ─────────────────────────────────────────────────────────────────────
   lint:
     name: Lint Python services
     runs-on: ubuntu-latest
@@ -24,13 +24,23 @@ jobs:
 
       - name: Lint all service packages
         run: |
-          ruff check services/user-service/user_svc/ \
-                       services/content-service/content_svc/ \
-                       services/league-service/league_svc/ \
-                       services/ai-service/ai_svc/ \
-                       --select E,F,W --ignore E501
+          ruff check \
+            services/user-service/user_svc/ \
+            services/content-service/content_svc/ \
+            services/league-service/league_svc/ \
+            services/ai-service/ai_svc/ \
+            --select E,F,W --ignore E501
 
-  # ── Integration tests ──────────────────────────────────────────────────────
+      - name: Check main.py files
+        run: |
+          ruff check \
+            services/user-service/main.py \
+            services/content-service/main.py \
+            services/league-service/main.py \
+            services/ai-service/main.py \
+            --select E,F,W --ignore E501
+
+  # ── Integration tests ─────────────────────────────────────────────────────────
   integration-tests:
     name: Integration tests (docker-compose)
     runs-on: ubuntu-latest
@@ -50,33 +60,46 @@ jobs:
       - name: Start services
         run: |
           docker compose up -d --build
-          # Wait for services to be healthy (up to 90s)
-          echo "Waiting for services to start..."
-          for i in $(seq 1 30); do
-            if curl -sf http://localhost:8000/health > /dev/null 2>&1; then
-              echo "Gateway is up!"
+          echo "Waiting for services to become healthy..."
+          for i in $(seq 1 40); do
+            if curl -sf http://localhost:8000/health > /dev/null 2>&1 && \
+               curl -sf http://localhost:8001/health > /dev/null 2>&1 && \
+               curl -sf http://localhost:8002/health > /dev/null 2>&1 && \
+               curl -sf http://localhost:8003/health > /dev/null 2>&1 && \
+               curl -sf http://localhost:8004/health > /dev/null 2>&1; then
+              echo "All services healthy!"
               break
             fi
-            echo "Attempt $i/30 — waiting..."
+            echo "Attempt $i/40 — waiting 3s..."
             sleep 3
           done
 
-      - name: Verify all services are up
+      - name: Verify all services healthy
         run: |
-          curl -sf http://localhost:8000/health || exit 1
-          curl -sf http://localhost:8001/health || exit 1
-          curl -sf http://localhost:8002/health || exit 1
-          curl -sf http://localhost:8003/health || exit 1
-          curl -sf http://localhost:8004/health || exit 1
+          curl -sf http://localhost:8000/health || (docker compose logs && exit 1)
+          curl -sf http://localhost:8001/health || (docker compose logs user-service && exit 1)
+          curl -sf http://localhost:8002/health || (docker compose logs content-service && exit 1)
+          curl -sf http://localhost:8003/health || (docker compose logs league-service && exit 1)
+          curl -sf http://localhost:8004/health || (docker compose logs ai-service && exit 1)
 
-      - name: Run integration tests
+      - name: Run gateway + auth + battle flow tests
         env:
           VIBE_TEST_URL: http://localhost:8000
-        run: pytest tests/ -v --tb=short -x
+        run: |
+          pytest tests/test_gateway_routes.py \
+                 tests/test_auth_flow.py \
+                 tests/test_battle_flow.py \
+                 -v --tb=short -x
+
+      - name: Run production readiness tests
+        env:
+          VIBE_TEST_URL: http://localhost:8000
+        run: |
+          pytest tests/test_production.py -v --tb=short
 
       - name: Show service logs on failure
         if: failure()
-        run: docker compose logs --tail=100
+        run: docker compose logs --tail=150
 
       - name: Stop services
         if: always()
