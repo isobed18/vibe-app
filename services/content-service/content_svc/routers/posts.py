@@ -103,7 +103,7 @@ def get_feed(
     current_user_id: str = Depends(get_current_user_id),
     db: Session = Depends(get_db),
 ):
-    q = db.query(Post).filter(Post.is_active == True)
+    q = db.query(Post).filter(Post.is_active.is_(True))
 
     if following:
         # TODO: fetch followed user IDs from USER_SERVICE_URL.
@@ -146,13 +146,13 @@ def my_posts(
     current_user_id: str = Depends(get_current_user_id),
     db: Session = Depends(get_db),
 ):
-    posts = db.query(Post).filter(Post.user_id == current_user_id, Post.is_active == True).order_by(Post.created_at.desc()).all()
+    posts = db.query(Post).filter(Post.user_id == current_user_id, Post.is_active.is_(True)).order_by(Post.created_at.desc()).all()
     return [_build_post_out(p, db, current_user_id) for p in posts]
 
 
 @router.get("/{post_id}", response_model=PostOut)
 def get_post(post_id: str, current_user_id: str = Depends(get_current_user_id), db: Session = Depends(get_db)):
-    post = db.query(Post).filter(Post.id == post_id, Post.is_active == True).first()
+    post = db.query(Post).filter(Post.id == post_id, Post.is_active.is_(True)).first()
     if not post:
         raise HTTPException(status_code=404, detail="Post not found")
     return _build_post_out(post, db, current_user_id)
@@ -165,7 +165,7 @@ def toggle_visibility(
     current_user_id: str = Depends(get_current_user_id),
     db: Session = Depends(get_db),
 ):
-    post = db.query(Post).filter(Post.id == post_id, Post.is_active == True).first()
+    post = db.query(Post).filter(Post.id == post_id, Post.is_active.is_(True)).first()
     if not post:
         raise HTTPException(status_code=404, detail="Post not found")
     if post.user_id != current_user_id:

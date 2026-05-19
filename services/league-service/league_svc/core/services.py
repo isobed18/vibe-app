@@ -7,7 +7,7 @@ caller if user-service is temporarily unavailable.
 """
 
 import logging
-from typing import Dict, List, Optional
+from typing import Dict, List
 import httpx
 
 from league_svc.config import USER_SERVICE_URL

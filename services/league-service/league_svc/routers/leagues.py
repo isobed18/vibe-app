@@ -5,7 +5,7 @@ from sqlalchemy.orm import Session
 from typing import List, Optional
 
 from league_svc.database import get_db
-from league_svc.core.auth import get_current_user_id, get_admin_user_id
+from league_svc.core.auth import get_current_user_id
 from league_svc.core.services import fetch_usernames
 from league_svc.models.league import League, LeagueMember, LeagueType, Matchup, MatchupStatus
 from league_svc.schemas.league import LeagueCreate, LeagueOut, LeagueDetailOut, LeagueMemberOut, MatchupOut
@@ -58,7 +58,7 @@ def list_leagues(
     user_id: str = Depends(get_current_user_id),
     db: Session = Depends(get_db),
 ):
-    q = db.query(League).filter(League.is_active == True)
+    q = db.query(League).filter(League.is_active.is_(True))
     if my_leagues:
         joined_ids = [m.league_id for m in db.query(LeagueMember).filter(LeagueMember.user_id == user_id).all()]
         q = q.filter(League.id.in_(joined_ids))
@@ -67,7 +67,7 @@ def list_leagues(
     if search:
         q = q.filter(League.name.ilike(f"%{search}%"))
     leagues = q.offset(skip).limit(limit).all()
-    return [_league_to_out(l, db) for l in leagues]
+    return [_league_to_out(lg, db) for lg in leagues]
 
 
 @router.get("/{league_id}", response_model=LeagueDetailOut)
@@ -76,7 +76,7 @@ def get_league(
     user_id: str = Depends(get_current_user_id),
     db: Session = Depends(get_db),
 ):
-    league = db.query(League).filter(League.id == league_id, League.is_active == True).first()
+    league = db.query(League).filter(League.id == league_id, League.is_active.is_(True)).first()
     if not league:
         raise HTTPException(status_code=404, detail="League not found")
 
@@ -119,7 +119,7 @@ def join_league(
     user_id: str = Depends(get_current_user_id),
     db: Session = Depends(get_db),
 ):
-    league = db.query(League).filter(League.id == league_id, League.is_active == True).first()
+    league = db.query(League).filter(League.id == league_id, League.is_active.is_(True)).first()
     if not league:
         raise HTTPException(404, "League not found")
     if league.league_type == LeagueType.private and join_code != league.join_code:
@@ -169,7 +169,7 @@ def generate_matchups(
     user_id: str = Depends(get_current_user_id),
     db: Session = Depends(get_db),
 ):
-    league = db.query(League).filter(League.id == league_id, League.is_active == True).first()
+    league = db.query(League).filter(League.id == league_id, League.is_active.is_(True)).first()
     if not league:
         raise HTTPException(404, "League not found")
     if league.creator_id != user_id:

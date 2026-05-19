@@ -1,5 +1,4 @@
 import os
-from pathlib import Path
 
 DATABASE_URL = os.getenv("DATABASE_URL", "sqlite:///./ai.db")
 SECRET_KEY = os.getenv("SECRET_KEY", "vibe-dev-secret-change-in-production-32chars")

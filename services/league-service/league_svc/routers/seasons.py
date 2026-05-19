@@ -1,6 +1,5 @@
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.orm import Session
-from datetime import datetime, timezone
 
 from league_svc.database import get_db
 from league_svc.core.auth import get_current_user_id, get_admin_user_id

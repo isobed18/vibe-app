@@ -1,6 +1,6 @@
 from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy.orm import Session
-from typing import List, Optional
+from typing import List
 
 from user_svc.database import get_db
 from user_svc.core.auth import get_current_user
@@ -8,8 +8,7 @@ from user_svc.core.xp import award_xp, XP_GAINS
 from user_svc.core.notifications import notify_new_follower
 from user_svc.models.user import User
 from user_svc.models.follow import UserFollow
-from user_svc.schemas.follow import FollowOut, PublicProfileOut
-from user_svc.schemas.user import UserOut
+from user_svc.schemas.follow import PublicProfileOut
 
 router = APIRouter(prefix="", tags=["follows"])
 
@@ -25,7 +24,7 @@ def follow_user(
     if user_id == current_user.id:
         raise HTTPException(400, "Kendinizi takip edemezsiniz")
 
-    target = db.query(User).filter(User.id == user_id, User.is_active == True).first()
+    target = db.query(User).filter(User.id == user_id, User.is_active.is_(True)).first()
     if not target:
         raise HTTPException(404, "Kullanıcı bulunamadı")
 
@@ -152,7 +151,7 @@ def get_public_profile(
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    user = db.query(User).filter(User.id == user_id, User.is_active == True).first()
+    user = db.query(User).filter(User.id == user_id, User.is_active.is_(True)).first()
     if not user:
         raise HTTPException(404, "Kullanıcı bulunamadı")
 

@@ -5,7 +5,6 @@ Season management helpers:
   - distribute_season_rewards: top10/top25/participation rewards
 """
 import uuid
-from datetime import datetime, timezone
 from sqlalchemy.orm import Session
 
 from league_svc.models.league import League, LeagueMember, Season, LeagueType, SeasonStatus
@@ -36,7 +35,7 @@ def create_rank_leagues(db: Session, season_id: str, admin_user_id: str) -> list
         # Check if already exists for this season
         existing = db.query(League).filter(
             League.season_id == season_id,
-            League.is_rank_league == True,
+            League.is_rank_league.is_(True),
             League.rank_tier_requirement == tier,
         ).first()
         if existing:
@@ -75,7 +74,7 @@ def assign_users_to_rank_leagues(db: Session, season_id: str, users: list[dict])
     # Build tier -> league map
     rank_leagues = db.query(League).filter(
         League.season_id == season_id,
-        League.is_rank_league == True,
+        League.is_rank_league.is_(True),
     ).all()
     tier_to_league = {lg.rank_tier_requirement: lg for lg in rank_leagues}
 
@@ -123,7 +122,7 @@ def distribute_season_rewards(db: Session, season_id: str) -> dict:
     """
     rank_leagues = db.query(League).filter(
         League.season_id == season_id,
-        League.is_rank_league == True,
+        League.is_rank_league.is_(True),
     ).all()
 
     summary = {"leagues_processed": 0, "top10": 0, "top25": 0, "participation": 0}

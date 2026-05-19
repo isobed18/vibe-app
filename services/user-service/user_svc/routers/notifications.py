@@ -1,6 +1,5 @@
 from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.orm import Session
-from typing import List
 
 from user_svc.database import get_db
 from user_svc.core.auth import get_current_user
@@ -20,12 +19,12 @@ def get_notifications(
 ):
     q = db.query(Notification).filter(Notification.user_id == current_user.id)
     if unread_only:
-        q = q.filter(Notification.is_read == False)
+        q = q.filter(Notification.is_read.is_(False))
 
     total = q.count()
     unread_count = db.query(Notification).filter(
         Notification.user_id == current_user.id,
-        Notification.is_read == False,
+        Notification.is_read.is_(False),
     ).count()
 
     notifications = q.order_by(Notification.created_at.desc()).offset(skip).limit(limit).all()
@@ -72,7 +71,7 @@ def mark_all_read(
 ):
     updated = db.query(Notification).filter(
         Notification.user_id == current_user.id,
-        Notification.is_read == False,
+        Notification.is_read.is_(False),
     ).update({"is_read": True})
     db.commit()
     return {"marked_read": updated}

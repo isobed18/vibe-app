@@ -49,7 +49,7 @@ def get_user(
     db: Session = Depends(get_db),
 ):
     """Return a user's public profile. is_following is computed relative to the caller."""
-    user = db.query(User).filter(User.id == user_id, User.is_active == True).first()
+    user = db.query(User).filter(User.id == user_id, User.is_active.is_(True)).first()
     if not user:
         raise HTTPException(status_code=404, detail="User not found")
 

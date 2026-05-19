@@ -19,7 +19,7 @@ def rate_post(
     current_user_id: str = Depends(get_current_user_id),
     db: Session = Depends(get_db),
 ):
-    post = db.query(Post).filter(Post.id == body.post_id, Post.is_active == True).first()
+    post = db.query(Post).filter(Post.id == body.post_id, Post.is_active.is_(True)).first()
     if not post:
         raise HTTPException(status_code=404, detail="Post not found")
 

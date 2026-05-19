@@ -1,6 +1,6 @@
 # Decodes JWT to get user_id. Does NOT query DB (user DB is in user-service).
 # Returns user_id string. For routes needing user data, caller hits user-service.
-from fastapi import Depends, HTTPException, status
+from fastapi import Depends, HTTPException
 from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
 from jose import JWTError, jwt
 from content_svc.config import SECRET_KEY, ALGORITHM

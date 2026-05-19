@@ -1,7 +1,6 @@
 """AI recommendation endpoints."""
 from fastapi import APIRouter, Depends, Query
 from sqlalchemy.orm import Session
-from typing import Optional
 
 from ai_svc.database import get_db
 from ai_svc.core.auth import get_current_user_id
