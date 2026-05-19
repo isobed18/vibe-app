@@ -17,11 +17,25 @@ def _generate_join_code() -> str:
     return "".join(random.choices(string.ascii_uppercase + string.digits, k=8))
 
 
+def _league_to_dict(league: League) -> dict:
+    """Convert League ORM → plain dict (avoids Pydantic touching ORM relationships)."""
+    return {
+        "id": league.id,
+        "name": league.name,
+        "description": league.description,
+        "league_type": league.league_type,
+        "join_code": league.join_code,
+        "max_members": league.max_members,
+        "is_active": league.is_active,
+        "is_rank_league": league.is_rank_league,
+        "rank_tier_requirement": league.rank_tier_requirement,
+        "created_at": league.created_at,
+    }
+
+
 def _league_to_out(league: League, db: Session) -> LeagueOut:
     count = db.query(LeagueMember).filter(LeagueMember.league_id == league.id).count()
-    data = LeagueOut.model_validate(league)
-    data.member_count = count
-    return data
+    return LeagueOut(**_league_to_dict(league), member_count=count)
 
 
 @router.post("", response_model=LeagueOut, status_code=status.HTTP_201_CREATED)
@@ -106,10 +120,11 @@ def get_league(
         for m in members
     ]
 
-    out = LeagueDetailOut.model_validate(league)
-    out.member_count = len(member_outs)
-    out.members = member_outs
-    return out
+    return LeagueDetailOut(
+        **_league_to_dict(league),
+        member_count=len(member_outs),
+        members=member_outs,
+    )
 
 
 @router.post("/{league_id}/join", response_model=LeagueMemberOut)
