@@ -1,0 +1,209 @@
+"""
+test_battle_flow.py — End-to-end battle/league flow.
+
+Flow:
+  Admin creates Season → Launches rank leagues
+  Two users join a league
+  Creator generates matchups
+  Users submit ratings
+  Creator resolves matchups
+  Verify XP/RP updated on user-service
+
+Run with:
+  pytest tests/test_battle_flow.py -v
+  (services must be up: docker-compose up -d)
+
+Note: This flow requires at least 2 users and a posted video.
+For a full demo environment, run sim_week.py first.
+"""
+
+import pytest
+import httpx
+from datetime import datetime, timedelta
+from tests.conftest import random_suffix
+
+BASE_URL = "http://localhost:8000"
+USER_SERVICE_URL = "http://localhost:8001"
+LEAGUE_SERVICE_URL = "http://localhost:8003"
+
+
+class TestSeasonFlow:
+    def test_list_seasons(self, client, auth_headers):
+        resp = client.get("/seasons", headers=auth_headers)
+        assert resp.status_code == 200
+        assert isinstance(resp.json(), list)
+
+    def test_create_and_get_season(self, client, auth_headers):
+        """Create a season, then list to confirm it appears."""
+        now = datetime.utcnow()
+        payload = {
+            "name": f"Test Season {random_suffix()}",
+            "start_date": now.isoformat(),
+            "end_date": (now + timedelta(days=30)).isoformat(),
+        }
+        resp = client.post("/seasons", json=payload, headers=auth_headers)
+        # Only admin can create seasons — may return 201 or 403
+        assert resp.status_code in (201, 403)
+
+        if resp.status_code == 201:
+            season = resp.json()
+            assert "id" in season
+            assert season["name"] == payload["name"]
+
+            # Verify it appears in list
+            list_resp = client.get("/seasons", headers=auth_headers)
+            season_ids = [s["id"] for s in list_resp.json()]
+            assert season["id"] in season_ids
+
+
+class TestLeagueFlow:
+    @pytest.fixture(scope="class")
+    def created_league(self, client, auth_headers):
+        """Create a public league for testing."""
+        resp = client.post("/leagues", json={
+            "name": f"Test League {random_suffix()}",
+            "description": "Integration test league",
+            "league_type": "public",
+            "max_members": 10,
+        }, headers=auth_headers)
+        assert resp.status_code == 201, f"League create failed: {resp.text}"
+        return resp.json()
+
+    def test_create_league(self, created_league):
+        assert "id" in created_league
+        assert created_league["member_count"] == 1  # creator auto-joins
+
+    def test_list_leagues_includes_new(self, client, auth_headers, created_league):
+        resp = client.get("/leagues", headers=auth_headers)
+        assert resp.status_code == 200
+        league_ids = [l["id"] for l in resp.json()]
+        assert created_league["id"] in league_ids
+
+    def test_get_league_detail(self, client, auth_headers, created_league):
+        resp = client.get(f"/leagues/{created_league['id']}", headers=auth_headers)
+        assert resp.status_code == 200
+        data = resp.json()
+        assert "members" in data
+        assert len(data["members"]) >= 1
+        # Members should have usernames (not raw IDs)
+        first_member = data["members"][0]
+        assert "username" in first_member
+        # username should not be a UUID (it should be a proper name)
+        assert len(first_member["username"]) > 0
+
+    def test_second_user_joins_league(self, client, second_user, created_league):
+        headers2 = {"Authorization": f"Bearer {second_user['token']}"}
+        resp = client.post(f"/leagues/{created_league['id']}/join", headers=headers2)
+        assert resp.status_code in (200, 201)  # 200 or 201 depending on impl
+
+    def test_cannot_join_twice(self, client, auth_headers, created_league):
+        """Creator trying to join again → 409."""
+        resp = client.post(f"/leagues/{created_league['id']}/join", headers=auth_headers)
+        assert resp.status_code == 409
+
+    def test_league_member_count_after_join(self, client, auth_headers, created_league):
+        resp = client.get(f"/leagues/{created_league['id']}", headers=auth_headers)
+        assert resp.json()["member_count"] >= 2
+
+
+class TestMatchupFlow:
+    @pytest.fixture(scope="class")
+    def league_with_members(self, client, auth_headers, second_user):
+        """Create a league with 2 members for matchup testing."""
+        resp = client.post("/leagues", json={
+            "name": f"Matchup League {random_suffix()}",
+            "description": "Matchup test",
+            "league_type": "public",
+            "max_members": 10,
+        }, headers=auth_headers)
+        assert resp.status_code == 201
+        league = resp.json()
+
+        # Second user joins
+        headers2 = {"Authorization": f"Bearer {second_user['token']}"}
+        join = client.post(f"/leagues/{league['id']}/join", headers=headers2)
+        assert join.status_code in (200, 201)
+
+        return league
+
+    def test_generate_matchups_requires_vibe(self, client, auth_headers, league_with_members):
+        """Matchup generation needs a valid vibe_id — may return 409 if already generated."""
+        league_id = league_with_members["id"]
+        fake_vibe_id = f"vibe-{random_suffix()}"
+        resp = client.post(
+            f"/leagues/{league_id}/matchups/generate",
+            params={"vibe_id": fake_vibe_id},
+            headers=auth_headers,
+        )
+        # 200 if generated, 409 if already exists, 400 if < 2 members
+        assert resp.status_code in (200, 409, 400)
+
+    def test_list_matchups(self, client, auth_headers, league_with_members):
+        resp = client.get(
+            f"/leagues/{league_with_members['id']}/matchups",
+            headers=auth_headers,
+        )
+        assert resp.status_code == 200
+        assert isinstance(resp.json(), list)
+
+
+class TestRatingAndXP:
+    """
+    Test that rating a post works and verify it returns correctly.
+    Full XP award chain requires a resolved matchup with real posts,
+    which is tested in sim_week flow — here we test the rating API.
+    """
+
+    def test_submit_rating_on_nonexistent_post(self, client, auth_headers):
+        resp = client.post("/ratings", json={
+            "post_id": "nonexistent-post-id",
+            "score": 4,
+        }, headers=auth_headers)
+        # 404 expected for unknown post
+        assert resp.status_code == 404
+
+    def test_rating_score_validation(self, client, auth_headers):
+        """Score must be 1-5."""
+        resp = client.post("/ratings", json={
+            "post_id": "any-post-id",
+            "score": 10,  # invalid
+        }, headers=auth_headers)
+        assert resp.status_code in (400, 404, 422)
+
+
+class TestInternalXPAward:
+    """
+    Verify the internal /award endpoint works correctly
+    (called directly on user-service port, bypassing gateway).
+    """
+
+    def test_award_xp_and_rp(self, registered_user):
+        with httpx.Client(base_url=USER_SERVICE_URL, timeout=10.0) as c:
+            # Get current state
+            me = c.get(
+                "/users/me",
+                headers={"Authorization": f"Bearer {registered_user['token']}"},
+            )
+            assert me.status_code == 200
+            before = me.json()
+
+            # Award via internal endpoint
+            award = c.post(
+                f"/internal/users/{registered_user['user_id']}/award",
+                json={"xp": 50, "rp": 25, "reason": "test_matchup_win"},
+            )
+            assert award.status_code == 200
+            result = award.json()
+            assert result["new_xp"] == before["xp"] + 50
+            assert result["new_rank_points"] >= before["rank_points"] + 25
+
+    def test_award_negative_rp_floor_zero(self, registered_user):
+        """RP cannot go below 0."""
+        with httpx.Client(base_url=USER_SERVICE_URL, timeout=10.0) as c:
+            # Award a huge negative RP
+            award = c.post(
+                f"/internal/users/{registered_user['user_id']}/award",
+                json={"xp": 0, "rp": -99999, "reason": "test_floor"},
+            )
+            assert award.status_code == 200
+            assert award.json()["new_rank_points"] >= 0

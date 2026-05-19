@@ -3,11 +3,22 @@ import {
   View, Text, FlatList, StyleSheet, TouchableOpacity,
   ActivityIndicator, RefreshControl, Alert,
 } from "react-native";
-import { useAuth } from "../../src/context/AuthContext";
+import { useAuth, RankTier } from "../../src/context/AuthContext";
 import { postsApi } from "../../src/services/api";
 import { COLORS } from "../../src/constants/config";
 import { Ionicons } from "@expo/vector-icons";
 import { useFocusEffect } from "expo-router";
+import { xp_to_next_level_client } from "../../src/utils/xpUtils";
+
+// Rank display helpers
+const RANK_EMOJI: Record<RankTier, string> = {
+  iron: "🔩", bronze: "🥉", silver: "🥈",
+  gold: "🥇", platinum: "💎", diamond: "👑",
+};
+const RANK_COLOR: Record<RankTier, string> = {
+  iron: "#9ca3af", bronze: "#b45309", silver: "#9ca3af",
+  gold: "#f59e0b", platinum: "#a78bfa", diamond: "#38bdf8",
+};
 
 type Post = {
   id: string;
@@ -142,6 +153,7 @@ export default function ProfileScreen() {
         contentContainerStyle={{ paddingHorizontal: 16, paddingBottom: 40 }}
         ListHeaderComponent={
           <>
+            {/* Avatar + user info */}
             <View style={ps.avatarRow}>
               <View style={ps.avatar}>
                 <Text style={ps.avatarText}>{user?.username[0].toUpperCase()}</Text>
@@ -149,28 +161,77 @@ export default function ProfileScreen() {
               <View style={ps.userInfo}>
                 <Text style={ps.username}>@{user?.username}</Text>
                 {user?.bio ? <Text style={ps.bio}>{user.bio}</Text> : null}
-                {user?.is_admin && <Text style={ps.adminBadge}>Admin</Text>}
+                <View style={{ flexDirection: "row", gap: 6, marginTop: 4, flexWrap: "wrap" }}>
+                  {user?.is_admin && <Text style={ps.adminBadge}>Admin</Text>}
+                  {/* Rank badge */}
+                  {user?.rank_tier && (
+                    <View style={[ps.rankBadge, { borderColor: RANK_COLOR[user.rank_tier] }]}>
+                      <Text style={[ps.rankText, { color: RANK_COLOR[user.rank_tier] }]}>
+                        {RANK_EMOJI[user.rank_tier]} {user.rank_tier.charAt(0).toUpperCase() + user.rank_tier.slice(1)}
+                      </Text>
+                    </View>
+                  )}
+                  {/* Level badge */}
+                  <View style={ps.levelBadge}>
+                    <Text style={ps.levelText}>Lv {user?.level ?? 1}</Text>
+                  </View>
+                </View>
               </View>
             </View>
 
-            <View style={ps.statsRow}>
-              <StatBadge label="Total Points" value={user?.total_points ?? 0} color={COLORS.primary} />
-              <StatBadge label="Posts" value={posts.length} />
-              <StatBadge label="Avg Rating" value={avgRating.toFixed(1)} color={COLORS.star} />
+            {/* XP Progress Bar */}
+            {user && (() => {
+              const xpInfo = xp_to_next_level_client(user.xp);
+              return (
+                <View style={ps.xpContainer}>
+                  <View style={ps.xpHeader}>
+                    <Text style={ps.xpLabel}>{user.xp} XP</Text>
+                    {xpInfo.nextLevel && (
+                      <Text style={ps.xpNext}>Lv {xpInfo.nextLevel} için {xpInfo.xpNeeded} XP daha</Text>
+                    )}
+                  </View>
+                  <View style={ps.xpBar}>
+                    <View style={[ps.xpFill, { width: `${xpInfo.progressPct}%` as any }]} />
+                  </View>
+                </View>
+              );
+            })()}
+
+            {/* Followers / Following */}
+            <View style={ps.socialRow}>
+              <View style={ps.socialStat}>
+                <Text style={ps.socialNum}>{user?.followers_count ?? 0}</Text>
+                <Text style={ps.socialLabel}>Takipçi</Text>
+              </View>
+              <View style={ps.socialDivider} />
+              <View style={ps.socialStat}>
+                <Text style={ps.socialNum}>{user?.following_count ?? 0}</Text>
+                <Text style={ps.socialLabel}>Takip</Text>
+              </View>
+              <View style={ps.socialDivider} />
+              <View style={ps.socialStat}>
+                <Text style={ps.socialNum}>{user?.rank_points ?? 0}</Text>
+                <Text style={ps.socialLabel}>RP</Text>
+              </View>
             </View>
 
+            {/* Stats */}
             <View style={ps.statsRow}>
-              <StatBadge label="Total Ratings" value={totalRatings} />
+              <StatBadge label="Total Puan" value={user?.total_points ?? 0} color={COLORS.primary} />
+              <StatBadge label="Post" value={posts.length} />
+              <StatBadge label="Ort. Rating" value={avgRating.toFixed(1)} color={COLORS.star} />
+            </View>
+            <View style={ps.statsRow}>
+              <StatBadge label="Toplam Rating" value={totalRatings} />
             </View>
 
-            <Text style={ps.sectionTitle}>Post History</Text>
-
+            <Text style={ps.sectionTitle}>Post Geçmişi</Text>
             {loading && <ActivityIndicator color={COLORS.primary} style={{ marginTop: 40 }} />}
           </>
         }
         ListEmptyComponent={
           !loading ? (
-            <Text style={ps.empty}>No posts yet. Post your first outfit!</Text>
+            <Text style={ps.empty}>Henüz post yok. İlk outfitini paylaş!</Text>
           ) : null
         }
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={handleRefresh} tintColor={COLORS.primary} />}
@@ -199,8 +260,41 @@ const ps = StyleSheet.create({
   adminBadge: {
     color: COLORS.primary, fontSize: 11, fontWeight: "700",
     borderWidth: 1, borderColor: COLORS.primary, borderRadius: 6,
-    paddingHorizontal: 6, paddingVertical: 2, alignSelf: "flex-start", marginTop: 4,
+    paddingHorizontal: 6, paddingVertical: 2,
   },
+  rankBadge: {
+    borderWidth: 1, borderRadius: 6, paddingHorizontal: 6, paddingVertical: 2,
+  },
+  rankText: { fontSize: 11, fontWeight: "700" },
+  levelBadge: {
+    backgroundColor: COLORS.surface, borderRadius: 6, paddingHorizontal: 6, paddingVertical: 2,
+    borderWidth: 1, borderColor: COLORS.border,
+  },
+  levelText: { color: COLORS.textMuted, fontSize: 11, fontWeight: "600" },
+
+  // XP bar
+  xpContainer: { marginBottom: 14 },
+  xpHeader: { flexDirection: "row", justifyContent: "space-between", marginBottom: 6 },
+  xpLabel: { color: COLORS.text, fontWeight: "700", fontSize: 13 },
+  xpNext: { color: COLORS.textMuted, fontSize: 12 },
+  xpBar: {
+    height: 8, backgroundColor: COLORS.border, borderRadius: 4, overflow: "hidden",
+  },
+  xpFill: {
+    height: "100%", backgroundColor: COLORS.primary, borderRadius: 4,
+  },
+
+  // Social counts
+  socialRow: {
+    flexDirection: "row", alignItems: "center", justifyContent: "center",
+    backgroundColor: COLORS.card, borderRadius: 14, padding: 14, marginBottom: 14,
+    borderWidth: 1, borderColor: COLORS.border,
+  },
+  socialStat: { flex: 1, alignItems: "center" },
+  socialNum: { color: COLORS.text, fontWeight: "800", fontSize: 20 },
+  socialLabel: { color: COLORS.textMuted, fontSize: 11, marginTop: 2 },
+  socialDivider: { width: 1, height: 32, backgroundColor: COLORS.border },
+
   statsRow: { flexDirection: "row", marginBottom: 10 },
   sectionTitle: { color: COLORS.text, fontWeight: "700", fontSize: 16, marginTop: 8, marginBottom: 14 },
   empty: { color: COLORS.textMuted, textAlign: "center", marginTop: 40 },

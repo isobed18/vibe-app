@@ -2,13 +2,21 @@ import React, { createContext, useContext, useEffect, useState } from "react";
 import * as SecureStore from "expo-secure-store";
 import { authApi } from "../services/api";
 
-type User = {
+export type RankTier = "iron" | "bronze" | "silver" | "gold" | "platinum" | "diamond";
+
+export type User = {
   id: string;
   username: string;
   email: string;
   avatar_url: string | null;
   bio: string | null;
   total_points: number;
+  xp: number;
+  level: number;
+  rank_tier: RankTier;
+  rank_points: number;
+  followers_count: number;
+  following_count: number;
   is_admin: boolean;
 };
 

@@ -37,6 +37,8 @@ class LeagueOut(BaseModel):
     join_code: Optional[str]
     max_members: int
     is_active: bool
+    is_rank_league: bool = False
+    rank_tier_requirement: Optional[str] = None
     member_count: int = 0
     created_at: datetime
 
@@ -51,6 +53,8 @@ class LeagueMemberOut(BaseModel):
     rank: Optional[int]
     wins: int
     losses: int
+    xp_earned: int = 0
+    rank_tier: Optional[str] = None   # user's global rank tier
 
     model_config = {"from_attributes": True}
 
@@ -68,6 +72,9 @@ class MatchupOut(BaseModel):
     opponent_id: str
     opponent_username: str
     winner_id: Optional[str]
+    status: str = "pending"
+    challenger_post_id: Optional[str] = None
+    opponent_post_id: Optional[str] = None
     created_at: datetime
     resolved_at: Optional[datetime]
 

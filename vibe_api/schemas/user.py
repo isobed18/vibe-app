@@ -42,10 +42,21 @@ class UserOut(BaseModel):
     avatar_url: Optional[str]
     bio: Optional[str]
     total_points: int
+    xp: int = 0
+    level: int = 1
+    rank_tier: str = "iron"
+    rank_points: int = 0
+    followers_count: int = 0
+    following_count: int = 0
     is_admin: bool
     created_at: datetime
 
     model_config = {"from_attributes": True}
+
+    def model_post_init(self, __context):
+        # Normalize Enum to string
+        if hasattr(self.rank_tier, 'value'):
+            object.__setattr__(self, 'rank_tier', self.rank_tier.value)
 
 
 class TokenOut(BaseModel):

@@ -1,4 +1,4 @@
-export const API_URL = process.env.EXPO_PUBLIC_API_URL ?? "http://192.168.1.10:8001";
+export const API_URL = process.env.EXPO_PUBLIC_API_URL ?? "http://192.168.1.5:8000";
 
 export const COLORS = {
   bg: "#0a0a0a",

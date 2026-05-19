@@ -8,8 +8,10 @@ from vibe_api.models.post import Post, PostVisibility
 from vibe_api.models.vibe import Vibe
 from vibe_api.models.rating import Rating
 from vibe_api.models.league import LeagueMember
+from vibe_api.models.follow import UserFollow
 from vibe_api.schemas.post import PostOut, PostFeedPage
 from vibe_api.core.auth import get_current_user
+from vibe_api.core.xp import award_xp, XP_GAINS
 from vibe_api.services.storage import save_video, save_image
 
 router = APIRouter(prefix="/posts", tags=["posts"])
@@ -84,6 +86,21 @@ async def create_post(
         visibility=visibility,
     )
     db.add(post)
+    db.flush()
+
+    # XP: post oluşturma
+    award_xp(db, current_user.id, XP_GAINS["post_created"], "post_created", post.id)
+
+    # XP: haftanın ilk postu kontrolü
+    week_posts = db.query(Post).filter(
+        Post.user_id == current_user.id,
+        Post.vibe_id == vibe_id,
+        Post.is_active == True,
+        Post.id != post.id,
+    ).count()
+    if week_posts == 0:
+        award_xp(db, current_user.id, XP_GAINS["first_post_week"], "first_post_week", post.id)
+
     db.commit()
     db.refresh(post)
     return _build_post_out(post, db, current_user.id)
@@ -95,12 +112,25 @@ def get_feed(
     limit: int = Query(10, ge=1, le=50),
     vibe_id: Optional[str] = Query(None),
     league_id: Optional[str] = Query(None),
+    following: bool = Query(False),
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
     q = db.query(Post).filter(Post.is_active == True)
 
-    if league_id:
+    if following:
+        # "Takip Edilenler" feed — posts by users the current user follows
+        followed_ids = [
+            r[0] for r in db.query(UserFollow.following_id).filter(
+                UserFollow.follower_id == current_user.id
+            ).all()
+        ]
+        if not followed_ids:
+            return PostFeedPage(posts=[], total=0, page=page, has_more=False)
+        q = q.filter(Post.user_id.in_(followed_ids))
+        # Show public posts from followed users (not rated yet)
+        q = q.filter(Post.visibility == PostVisibility.public)
+    elif league_id:
         member = db.query(LeagueMember).filter(
             LeagueMember.league_id == league_id, LeagueMember.user_id == current_user.id
         ).first()

@@ -1,0 +1,149 @@
+# ─── Vibe Microservices — docker-compose ───────────────────────────────────────
+#
+# Services:
+#   gateway        — Nginx reverse proxy (port 8000)
+#   user-service   — Auth / Users / Follows / XP / Rank / Notifications (8001)
+#   content-service — Posts / Ratings / Vibes / Feed (8002)
+#   league-service — Leagues / Seasons / Battles / WebSocket (8003)
+#   ai-service     — Swipe / Recommendations (8004)
+#
+# Usage:
+#   docker-compose up --build         # First run
+#   docker-compose up -d              # Background
+#   docker-compose logs -f user-service
+#   docker-compose down -v            # Teardown + remove volumes
+#
+
+x-common-env: &common-env
+  SECRET_KEY: ${SECRET_KEY:-vibe-dev-secret-change-in-production-32chars}
+  CORS_ORIGINS: ${CORS_ORIGINS:-*}
+
+services:
+
+  # ── Gateway ────────────────────────────────────────────────────────────────
+  gateway:
+    image: nginx:1.27-alpine
+    ports:
+      - "8000:80"
+    volumes:
+      - ./services/gateway/nginx.conf:/etc/nginx/nginx.conf:ro
+      - content_uploads:/app/uploads:ro   # serve static files through nginx too
+    depends_on:
+      - user-service
+      - content-service
+      - league-service
+      - ai-service
+    restart: unless-stopped
+    networks:
+      - vibe-net
+
+  # ── User Service ───────────────────────────────────────────────────────────
+  user-service:
+    build:
+      context: ./services/user-service
+      dockerfile: Dockerfile
+    ports:
+      - "8001:8001"
+    environment:
+      <<: *common-env
+      DATABASE_URL: sqlite:////data/user.db
+      CONTENT_SERVICE_URL: http://content-service:8002
+      LEAGUE_SERVICE_URL: http://league-service:8003
+    volumes:
+      - user_data:/data
+    restart: unless-stopped
+    networks:
+      - vibe-net
+    healthcheck:
+      test: ["CMD", "python3", "-c", "import urllib.request, sys; urllib.request.urlopen('http://localhost:8001/health') or sys.exit(1)"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 15s
+
+  # ── Content Service ────────────────────────────────────────────────────────
+  content-service:
+    build:
+      context: ./services/content-service
+      dockerfile: Dockerfile
+    ports:
+      - "8002:8002"
+    environment:
+      <<: *common-env
+      DATABASE_URL: sqlite:////data/content.db
+      USER_SERVICE_URL: http://user-service:8001
+      LEAGUE_SERVICE_URL: http://league-service:8003
+      UPLOAD_DIR: /uploads
+    volumes:
+      - content_data:/data
+      - content_uploads:/uploads
+    restart: unless-stopped
+    networks:
+      - vibe-net
+    healthcheck:
+      test: ["CMD", "python3", "-c", "import urllib.request, sys; urllib.request.urlopen('http://localhost:8002/health') or sys.exit(1)"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 15s
+
+  # ── League Service ─────────────────────────────────────────────────────────
+  league-service:
+    build:
+      context: ./services/league-service
+      dockerfile: Dockerfile
+    ports:
+      - "8003:8003"
+    environment:
+      <<: *common-env
+      DATABASE_URL: sqlite:////data/league.db
+      USER_SERVICE_URL: http://user-service:8001
+      CONTENT_SERVICE_URL: http://content-service:8002
+    volumes:
+      - league_data:/data
+    restart: unless-stopped
+    networks:
+      - vibe-net
+    healthcheck:
+      test: ["CMD", "python3", "-c", "import urllib.request, sys; urllib.request.urlopen('http://localhost:8003/health') or sys.exit(1)"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 15s
+
+  # ── AI Service ─────────────────────────────────────────────────────────────
+  ai-service:
+    build:
+      context: ./services/ai-service
+      dockerfile: Dockerfile
+    ports:
+      - "8004:8004"
+    environment:
+      <<: *common-env
+      DATABASE_URL: sqlite:////data/ai.db
+      CONTENT_SERVICE_URL: http://content-service:8002
+      USER_SERVICE_URL: http://user-service:8001
+    volumes:
+      - ai_data:/data
+    restart: unless-stopped
+    networks:
+      - vibe-net
+    healthcheck:
+      test: ["CMD", "python3", "-c", "import urllib.request, sys; urllib.request.urlopen('http://localhost:8004/health') or sys.exit(1)"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 15s
+
+# ─── Volumes ────────────────────────────────────────────────────────────────
+volumes:
+  user_data:
+  content_data:
+  content_uploads:
+  league_data:
+  ai_data:
+
+# ─── Networks ───────────────────────────────────────────────────────────────
+networks:
+  vibe-net:
+    driver: bridge

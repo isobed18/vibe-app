@@ -1,8 +1,18 @@
-from sqlalchemy import Column, String, Integer, DateTime, Boolean, Text
+from sqlalchemy import Column, String, Integer, DateTime, Boolean, Text, Enum
 from sqlalchemy.orm import relationship
 from sqlalchemy.sql import func
 import uuid
+import enum
 from vibe_api.database import Base
+
+
+class RankTier(str, enum.Enum):
+    iron = "iron"
+    bronze = "bronze"
+    silver = "silver"
+    gold = "gold"
+    platinum = "platinum"
+    diamond = "diamond"
 
 
 class User(Base):
@@ -20,8 +30,23 @@ class User(Base):
     created_at = Column(DateTime(timezone=True), server_default=func.now())
     updated_at = Column(DateTime(timezone=True), onupdate=func.now())
 
+    # XP & Level system
+    xp = Column(Integer, default=0, nullable=False)
+    level = Column(Integer, default=1, nullable=False)
+
+    # Rank system (separate from XP/level)
+    rank_tier = Column(Enum(RankTier), default=RankTier.iron, nullable=False)
+    rank_points = Column(Integer, default=0, nullable=False)
+
+    # Social graph counts (denormalized for fast reads)
+    followers_count = Column(Integer, default=0, nullable=False)
+    following_count = Column(Integer, default=0, nullable=False)
+
     league_memberships = relationship("LeagueMember", back_populates="user")
     posts = relationship("Post", back_populates="author")
     ratings_given = relationship("Rating", back_populates="rater")
     points_ledger = relationship("PointsLedger", back_populates="user")
     created_leagues = relationship("League", back_populates="creator")
+    notifications = relationship("Notification", back_populates="user", foreign_keys="Notification.user_id")
+    followers = relationship("UserFollow", back_populates="following", foreign_keys="UserFollow.following_id")
+    following = relationship("UserFollow", back_populates="follower", foreign_keys="UserFollow.follower_id")

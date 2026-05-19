@@ -34,9 +34,16 @@ export default function TabsLayout() {
         }}
       />
       <Tabs.Screen
+        name="battles"
+        options={{
+          title: "Battle",
+          tabBarIcon: ({ color, size }) => <Ionicons name="flash-outline" size={size} color={color} />,
+        }}
+      />
+      <Tabs.Screen
         name="leagues"
         options={{
-          title: "Leagues",
+          title: "Ligler",
           tabBarIcon: ({ color, size }) => <Ionicons name="trophy-outline" size={size} color={color} />,
         }}
       />
@@ -50,7 +57,7 @@ export default function TabsLayout() {
       <Tabs.Screen
         name="profile"
         options={{
-          title: "Profile",
+          title: "Profil",
           tabBarIcon: ({ color, size }) => <Ionicons name="person-outline" size={size} color={color} />,
         }}
       />

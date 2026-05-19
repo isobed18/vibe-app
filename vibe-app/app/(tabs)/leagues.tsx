@@ -3,11 +3,16 @@ import {
   View, Text, FlatList, StyleSheet, TouchableOpacity, TextInput,
   Modal, Alert, ActivityIndicator, ScrollView, RefreshControl,
 } from "react-native";
-import { leaguesApi, vibesApi } from "../../src/services/api";
+import { leaguesApi, vibesApi, seasonsApi } from "../../src/services/api";
 import { COLORS } from "../../src/constants/config";
 import { Ionicons } from "@expo/vector-icons";
 import { useFocusEffect } from "expo-router";
 import { useAuth } from "../../src/context/AuthContext";
+import { useLeagueSocket } from "../../src/context/SocketContext";
+
+// ─── Types ────────────────────────────────────────────────────────────────────
+
+type RankTier = "iron" | "bronze" | "silver" | "gold" | "platinum" | "diamond";
 
 type League = {
   id: string;
@@ -17,6 +22,8 @@ type League = {
   join_code: string | null;
   max_members: number;
   member_count: number;
+  is_rank_league?: boolean;
+  rank_tier_requirement?: RankTier | null;
 };
 
 type Member = {
@@ -26,6 +33,7 @@ type Member = {
   rank: number | null;
   wins: number;
   losses: number;
+  rank_tier?: RankTier;
 };
 
 type Matchup = {
@@ -33,16 +41,71 @@ type Matchup = {
   challenger_username: string;
   opponent_username: string;
   winner_id: string | null;
+  status?: string;
 };
 
+// ─── Rank Helpers ──────────────────────────────────────────────────────────────
+
+const TIER_EMOJI: Record<RankTier, string> = {
+  iron: "🔩",
+  bronze: "🥉",
+  silver: "🥈",
+  gold: "🥇",
+  platinum: "💎",
+  diamond: "👑",
+};
+
+const TIER_COLOR: Record<RankTier, string> = {
+  iron: "#9CA3AF",
+  bronze: "#CD7F32",
+  silver: "#C0C0C0",
+  gold: "#FFD700",
+  platinum: "#5B7FFF",
+  diamond: "#A855F7",
+};
+
+function RankBadge({ tier, size = "md" }: { tier: RankTier; size?: "sm" | "md" }) {
+  const isSmall = size === "sm";
+  return (
+    <View style={[rb.badge, { borderColor: TIER_COLOR[tier] }, isSmall && rb.badgeSm]}>
+      <Text style={[rb.emoji, isSmall && rb.emojiSm]}>{TIER_EMOJI[tier]}</Text>
+      <Text style={[rb.label, { color: TIER_COLOR[tier] }, isSmall && rb.labelSm]}>
+        {tier.charAt(0).toUpperCase() + tier.slice(1)}
+      </Text>
+    </View>
+  );
+}
+
+const rb = StyleSheet.create({
+  badge: {
+    flexDirection: "row", alignItems: "center", gap: 4,
+    borderWidth: 1, borderRadius: 8, paddingHorizontal: 8, paddingVertical: 4,
+  },
+  badgeSm: { paddingHorizontal: 6, paddingVertical: 2, borderRadius: 6 },
+  emoji: { fontSize: 14 },
+  emojiSm: { fontSize: 11 },
+  label: { fontWeight: "700", fontSize: 12 },
+  labelSm: { fontSize: 10 },
+});
+
+// ─── League Card ──────────────────────────────────────────────────────────────
+
 function LeagueCard({ league, onPress }: { league: League; onPress: () => void }) {
+  const tier = league.rank_tier_requirement as RankTier | null;
   return (
     <TouchableOpacity style={lc.card} onPress={onPress}>
       <View style={lc.left}>
-        <Text style={lc.name}>{league.name}</Text>
-        {league.description ? <Text style={lc.desc} numberOfLines={1}>{league.description}</Text> : null}
+        <View style={{ flexDirection: "row", alignItems: "center", gap: 8, marginBottom: 4 }}>
+          <Text style={lc.name}>{league.name}</Text>
+          {tier && <RankBadge tier={tier} size="sm" />}
+        </View>
+        {league.description ? (
+          <Text style={lc.desc} numberOfLines={1}>{league.description}</Text>
+        ) : null}
         <Text style={lc.meta}>
-          {league.league_type === "private" ? "🔒 Private" : "🌐 Public"} · {league.member_count}/{league.max_members} members
+          {league.is_rank_league
+            ? `🏆 Rank Ligi · ${league.member_count}/${league.max_members} üye`
+            : `${league.league_type === "private" ? "🔒 Özel" : "🌐 Açık"} · ${league.member_count}/${league.max_members} üye`}
         </Text>
       </View>
       <Ionicons name="chevron-forward" size={20} color={COLORS.textMuted} />
@@ -52,20 +115,106 @@ function LeagueCard({ league, onPress }: { league: League; onPress: () => void }
 
 const lc = StyleSheet.create({
   card: {
-    flexDirection: "row",
-    alignItems: "center",
-    backgroundColor: COLORS.card,
-    borderRadius: 14,
-    padding: 16,
-    marginBottom: 10,
-    borderWidth: 1,
-    borderColor: COLORS.border,
+    flexDirection: "row", alignItems: "center",
+    backgroundColor: COLORS.card, borderRadius: 14, padding: 16, marginBottom: 10,
+    borderWidth: 1, borderColor: COLORS.border,
   },
   left: { flex: 1 },
-  name: { color: COLORS.text, fontWeight: "700", fontSize: 15, marginBottom: 2 },
+  name: { color: COLORS.text, fontWeight: "700", fontSize: 15 },
   desc: { color: COLORS.textMuted, fontSize: 12, marginBottom: 4 },
   meta: { color: COLORS.textMuted, fontSize: 11 },
 });
+
+// ─── Live Standings Tab (uses WebSocket) ──────────────────────────────────────
+
+function LiveStandings({
+  leagueId, members, currentUserId,
+}: { leagueId: string; members: Member[]; currentUserId?: string }) {
+  const { standings, connected, lastEvent } = useLeagueSocket(leagueId);
+
+  // Prefer WS standings if available, else fall back to HTTP members
+  const displayMembers: Member[] = standings.length > 0
+    ? standings.map((s: any) => ({
+        user_id: s.user_id,
+        username: s.username,
+        points: s.points,
+        rank: s.rank,
+        wins: s.wins,
+        losses: s.losses,
+        rank_tier: s.rank_tier,
+      }))
+    : members;
+
+  return (
+    <View style={{ flex: 1 }}>
+      <View style={ls2.wsBar}>
+        <View style={[ls2.dot, { backgroundColor: connected ? "#22C55E" : "#EF4444" }]} />
+        <Text style={ls2.wsLabel}>
+          {connected ? "Canlı" : "Bağlanıyor..."}
+        </Text>
+        {lastEvent && (
+          <Text style={ls2.lastEvent} numberOfLines={1}>
+            {lastEvent.type === "standing_update"
+              ? "Sıralama güncellendi"
+              : lastEvent.type === "matchup_resolved"
+              ? "Matchup sonuçlandı"
+              : lastEvent.type === "rating_update"
+              ? "Rating güncellendi"
+              : ""}
+          </Text>
+        )}
+      </View>
+
+      <FlatList
+        data={displayMembers}
+        keyExtractor={(m) => m.user_id}
+        renderItem={({ item: m, index }) => {
+          const tier = m.rank_tier as RankTier | undefined;
+          const isMe = m.user_id === currentUserId;
+          return (
+            <View style={[ls2.row, isMe && ls2.rowMe]}>
+              <Text style={[ls2.rank, isMe && { color: COLORS.primary }]}>
+                #{m.rank ?? index + 1}
+              </Text>
+              <View style={ls2.info}>
+                <Text style={[ls2.name, isMe && { color: COLORS.primary }]}>
+                  {m.username}{isMe ? " (sen)" : ""}
+                </Text>
+                <Text style={ls2.meta}>{m.wins}G · {m.losses}M</Text>
+              </View>
+              {tier && <RankBadge tier={tier} size="sm" />}
+              <Text style={ls2.pts}>{m.points} puan</Text>
+            </View>
+          );
+        }}
+        contentContainerStyle={{ paddingHorizontal: 16 }}
+      />
+    </View>
+  );
+}
+
+const ls2 = StyleSheet.create({
+  wsBar: {
+    flexDirection: "row", alignItems: "center", gap: 6,
+    paddingHorizontal: 16, paddingVertical: 8,
+    backgroundColor: COLORS.surface, borderBottomWidth: 1, borderBottomColor: COLORS.border,
+  },
+  dot: { width: 8, height: 8, borderRadius: 4 },
+  wsLabel: { color: COLORS.textMuted, fontSize: 11, fontWeight: "600" },
+  lastEvent: { color: COLORS.textMuted, fontSize: 11, flex: 1, textAlign: "right" },
+  row: {
+    flexDirection: "row", alignItems: "center",
+    paddingVertical: 12, borderBottomWidth: 1, borderBottomColor: COLORS.border, gap: 8,
+  },
+  rowMe: { backgroundColor: "rgba(168,85,247,0.06)", borderRadius: 8, paddingHorizontal: 4 },
+  rank: { color: COLORS.textMuted, width: 32, fontSize: 14, fontWeight: "700" },
+  info: { flex: 1 },
+  name: { color: COLORS.text, fontWeight: "600", fontSize: 14 },
+  meta: { color: COLORS.textMuted, fontSize: 11 },
+  pts: { color: COLORS.primary, fontWeight: "700", fontSize: 14 },
+});
+
+// ─── League Detail Modal ───────────────────────────────────────────────────────
 
 function LeagueDetail({ leagueId, onClose }: { leagueId: string; onClose: () => void }) {
   const { user } = useAuth();
@@ -96,15 +245,17 @@ function LeagueDetail({ leagueId, onClose }: { leagueId: string; onClose: () => 
   useFocusEffect(useCallback(() => { load(); }, []));
 
   const isMember = detail?.members?.some((m: Member) => m.user_id === user?.id);
+  const tier = detail?.rank_tier_requirement as RankTier | null;
+  const isRankLeague = detail?.is_rank_league;
 
   const handleJoin = async () => {
     try {
       setJoining(true);
       await leaguesApi.join(leagueId, detail.league_type === "private" ? joinCode : undefined);
       await load();
-      Alert.alert("Joined!", `You're now in ${detail.name}`);
+      Alert.alert("Katıldın!", `${detail.name} ligine hoş geldin!`);
     } catch (err: any) {
-      Alert.alert("Error", err.response?.data?.detail ?? "Could not join");
+      Alert.alert("Hata", err.response?.data?.detail ?? "Katılamadın");
     } finally {
       setJoining(false);
     }
@@ -118,30 +269,36 @@ function LeagueDetail({ leagueId, onClose }: { leagueId: string; onClose: () => 
 
   return (
     <View style={ld.container}>
+      {/* Header */}
       <View style={ld.header}>
         <TouchableOpacity onPress={onClose} style={{ padding: 4 }}>
           <Ionicons name="arrow-back" size={24} color={COLORS.text} />
         </TouchableOpacity>
-        <Text style={ld.title}>{detail?.name}</Text>
+        <View style={{ alignItems: "center", gap: 4 }}>
+          <Text style={ld.title}>{detail?.name}</Text>
+          {tier && <RankBadge tier={tier} />}
+        </View>
         <View style={{ width: 32 }} />
       </View>
 
+      {/* Vibe Banner */}
       {vibe && (
         <View style={ld.vibeBanner}>
-          <Text style={ld.vibeLabel}>This week's vibe</Text>
+          <Text style={ld.vibeLabel}>Bu haftanın vibesi</Text>
           <Text style={ld.vibePrompt}>{vibe.emoji} {vibe.prompt_text}</Text>
-          {vibe.hours_remaining !== null && (
-            <Text style={ld.vibeTime}>{vibe.hours_remaining.toFixed(0)}h remaining</Text>
+          {vibe.hours_remaining != null && (
+            <Text style={ld.vibeTime}>{vibe.hours_remaining.toFixed(0)} saat kaldı</Text>
           )}
         </View>
       )}
 
-      {!isMember && (
+      {/* Join button — only for non-rank-leagues */}
+      {!isMember && !isRankLeague && (
         <View style={ld.joinBox}>
           {detail?.league_type === "private" && (
             <TextInput
               style={ld.codeInput}
-              placeholder="Enter join code"
+              placeholder="Katılım kodunu gir"
               placeholderTextColor={COLORS.textMuted}
               value={joinCode}
               onChangeText={setJoinCode}
@@ -149,59 +306,77 @@ function LeagueDetail({ leagueId, onClose }: { leagueId: string; onClose: () => 
             />
           )}
           <TouchableOpacity style={ld.joinBtn} onPress={handleJoin} disabled={joining}>
-            {joining ? <ActivityIndicator color="#fff" /> : <Text style={ld.joinBtnText}>Join League</Text>}
+            {joining
+              ? <ActivityIndicator color="#fff" />
+              : <Text style={ld.joinBtnText}>Lige Katıl</Text>}
           </TouchableOpacity>
         </View>
       )}
 
+      {/* Rank league info banner for non-members */}
+      {!isMember && isRankLeague && (
+        <View style={ld.rankInfo}>
+          <Text style={ld.rankInfoText}>
+            Bu lig sadece{" "}
+            {tier ? `${TIER_EMOJI[tier]} ${tier.charAt(0).toUpperCase() + tier.slice(1)}` : ""}{" "}
+            rankındaki oyuncuları kabul eder. Sezon başında otomatik atanırsın.
+          </Text>
+        </View>
+      )}
+
+      {/* Tabs */}
       <View style={ld.tabs}>
         {(["standings", "matchups"] as const).map((t) => (
           <TouchableOpacity key={t} style={[ld.tab, tab === t && ld.tabActive]} onPress={() => setTab(t)}>
             <Text style={[ld.tabText, tab === t && ld.tabTextActive]}>
-              {t.charAt(0).toUpperCase() + t.slice(1)}
+              {t === "standings" ? "Sıralama" : "Matchup'lar"}
             </Text>
           </TouchableOpacity>
         ))}
       </View>
 
       {tab === "standings" ? (
-        <FlatList
-          data={detail?.members ?? []}
-          keyExtractor={(m) => m.user_id}
-          renderItem={({ item: m, index }) => (
-            <View style={ld.memberRow}>
-              <Text style={ld.rank}>#{m.rank ?? index + 1}</Text>
-              <View style={ld.memberInfo}>
-                <Text style={[ld.memberName, m.user_id === user?.id && { color: COLORS.primary }]}>
-                  {m.username} {m.user_id === user?.id ? "(you)" : ""}
-                </Text>
-                <Text style={ld.memberMeta}>{m.wins}W · {m.losses}L</Text>
-              </View>
-              <Text style={ld.memberPoints}>{m.points} pts</Text>
-            </View>
-          )}
-          contentContainerStyle={{ paddingHorizontal: 16 }}
+        <LiveStandings
+          leagueId={leagueId}
+          members={detail?.members ?? []}
+          currentUserId={user?.id}
         />
       ) : (
         <FlatList
           data={matchups}
           keyExtractor={(m) => m.id}
           contentContainerStyle={{ paddingHorizontal: 16 }}
-          ListEmptyComponent={<Text style={ld.emptyText}>No matchups yet for this vibe.</Text>}
-          renderItem={({ item: m }) => (
-            <View style={ld.matchupCard}>
-              <Text style={ld.matchupUser}>{m.challenger_username}</Text>
-              <Text style={ld.vs}>VS</Text>
-              <Text style={ld.matchupUser}>{m.opponent_username}</Text>
-              {m.winner_id && (
-                <Text style={ld.winner}>
-                  🏆 {m.challenger_username === m.opponent_username ? "Draw" :
-                    m.winner_id === detail?.members?.find((x: Member) => x.username === m.challenger_username)?.user_id
-                      ? m.challenger_username : m.opponent_username}
+          ListEmptyComponent={<Text style={ld.emptyText}>Bu vibe için henüz matchup yok.</Text>}
+          renderItem={({ item: m }) => {
+            const myMember = detail?.members?.find((x: Member) =>
+              x.user_id === user?.id
+            );
+            const challengerMember = detail?.members?.find((x: Member) =>
+              x.username === m.challenger_username
+            );
+            return (
+              <View style={ld.matchupCard}>
+                <Text style={[ld.matchupUser, challengerMember?.user_id === user?.id && { color: COLORS.primary }]}>
+                  {m.challenger_username}
                 </Text>
-              )}
-            </View>
-          )}
+                <Text style={ld.vs}>VS</Text>
+                <Text style={[ld.matchupUser, m.status === "resolved" && m.winner_id &&
+                  m.winner_id !== challengerMember?.user_id && { color: COLORS.primary }]}>
+                  {m.opponent_username}
+                </Text>
+                {m.winner_id && (
+                  <Text style={ld.winner}>
+                    🏆 {m.winner_id === challengerMember?.user_id ? m.challenger_username : m.opponent_username} kazandı
+                  </Text>
+                )}
+                {!m.winner_id && (
+                  <Text style={ld.pending}>
+                    {m.status === "pending" ? "⏳ Devam ediyor" : "🔄 Devam ediyor"}
+                  </Text>
+                )}
+              </View>
+            );
+          }}
         />
       )}
     </View>
@@ -218,10 +393,8 @@ const ld = StyleSheet.create({
   },
   title: { color: COLORS.text, fontWeight: "700", fontSize: 18 },
   vibeBanner: {
-    backgroundColor: "rgba(168,85,247,0.1)",
-    margin: 16, borderRadius: 14, padding: 14,
-    borderWidth: 1, borderColor: COLORS.primary,
-    alignItems: "center",
+    backgroundColor: "rgba(168,85,247,0.1)", margin: 16, borderRadius: 14, padding: 14,
+    borderWidth: 1, borderColor: COLORS.primary, alignItems: "center",
   },
   vibeLabel: { color: COLORS.textMuted, fontSize: 11, marginBottom: 4 },
   vibePrompt: { color: COLORS.primary, fontWeight: "700", fontSize: 18 },
@@ -233,20 +406,19 @@ const ld = StyleSheet.create({
   },
   joinBtn: { backgroundColor: COLORS.primary, borderRadius: 10, padding: 14, alignItems: "center" },
   joinBtnText: { color: "#fff", fontWeight: "700" },
-  tabs: { flexDirection: "row", paddingHorizontal: 16, marginBottom: 8 },
-  tab: { flex: 1, paddingVertical: 10, alignItems: "center", borderBottomWidth: 2, borderBottomColor: "transparent" },
+  rankInfo: {
+    margin: 16, backgroundColor: "rgba(168,85,247,0.06)", borderRadius: 12,
+    padding: 12, borderWidth: 1, borderColor: COLORS.border,
+  },
+  rankInfoText: { color: COLORS.textMuted, fontSize: 13, textAlign: "center", lineHeight: 18 },
+  tabs: { flexDirection: "row", paddingHorizontal: 16, marginBottom: 0 },
+  tab: {
+    flex: 1, paddingVertical: 10, alignItems: "center",
+    borderBottomWidth: 2, borderBottomColor: "transparent",
+  },
   tabActive: { borderBottomColor: COLORS.primary },
   tabText: { color: COLORS.textMuted, fontWeight: "600" },
   tabTextActive: { color: COLORS.primary },
-  memberRow: {
-    flexDirection: "row", alignItems: "center",
-    paddingVertical: 12, borderBottomWidth: 1, borderBottomColor: COLORS.border,
-  },
-  rank: { color: COLORS.textMuted, width: 36, fontSize: 14, fontWeight: "700" },
-  memberInfo: { flex: 1 },
-  memberName: { color: COLORS.text, fontWeight: "600", fontSize: 14 },
-  memberMeta: { color: COLORS.textMuted, fontSize: 11 },
-  memberPoints: { color: COLORS.primary, fontWeight: "700", fontSize: 15 },
   matchupCard: {
     backgroundColor: COLORS.card, borderRadius: 14, padding: 16,
     marginBottom: 10, alignItems: "center",
@@ -254,18 +426,24 @@ const ld = StyleSheet.create({
   },
   matchupUser: { color: COLORS.text, fontWeight: "700", fontSize: 15 },
   vs: { color: COLORS.textMuted, fontSize: 12, marginVertical: 4 },
-  winner: { color: COLORS.star, marginTop: 6, fontWeight: "600" },
+  winner: { color: "#F59E0B", marginTop: 6, fontWeight: "700", fontSize: 13 },
+  pending: { color: COLORS.textMuted, marginTop: 6, fontSize: 12 },
   emptyText: { color: COLORS.textMuted, textAlign: "center", marginTop: 40 },
 });
 
+// ─── Main Screen ──────────────────────────────────────────────────────────────
+
 export default function LeaguesScreen() {
+  const { user } = useAuth();
   const [leagues, setLeagues] = useState<League[]>([]);
   const [myLeagues, setMyLeagues] = useState<League[]>([]);
-  const [tab, setTab] = useState<"discover" | "mine">("mine");
+  const [rankLeagues, setRankLeagues] = useState<League[]>([]);
+  const [tab, setTab] = useState<"mine" | "rank" | "discover">("mine");
   const [search, setSearch] = useState("");
   const [showCreate, setShowCreate] = useState(false);
   const [selectedLeagueId, setSelectedLeagueId] = useState<string | null>(null);
   const [refreshing, setRefreshing] = useState(false);
+  const [joiningRank, setJoiningRank] = useState(false);
 
   const [newName, setNewName] = useState("");
   const [newDesc, setNewDesc] = useState("");
@@ -277,16 +455,24 @@ export default function LeaguesScreen() {
       leaguesApi.list({ search: search || undefined }).catch(() => ({ data: [] })),
       leaguesApi.list({ my_leagues: true }).catch(() => ({ data: [] })),
     ]);
-    setLeagues(pub.data);
-    setMyLeagues(mine.data);
+    const allPub: League[] = pub.data;
+    const allMine: League[] = mine.data;
+
+    setLeagues(allPub.filter((l) => !l.is_rank_league));
+    setMyLeagues(allMine.filter((l) => !l.is_rank_league));
+    setRankLeagues(allPub.filter((l) => l.is_rank_league));
   };
 
   useFocusEffect(useCallback(() => { load(); }, []));
 
-  const refresh = async () => { setRefreshing(true); await load(); setRefreshing(false); };
+  const refresh = async () => {
+    setRefreshing(true);
+    await load();
+    setRefreshing(false);
+  };
 
   const createLeague = async () => {
-    if (!newName.trim()) return Alert.alert("Enter a league name");
+    if (!newName.trim()) return Alert.alert("Lig adı gir");
     try {
       setCreating(true);
       await leaguesApi.create({ name: newName.trim(), description: newDesc || undefined, league_type: newType });
@@ -294,9 +480,29 @@ export default function LeaguesScreen() {
       setNewName(""); setNewDesc(""); setNewType("public");
       await load();
     } catch (err: any) {
-      Alert.alert("Error", err.response?.data?.detail ?? "Could not create league");
+      Alert.alert("Hata", err.response?.data?.detail ?? "Lig oluşturulamadı");
     } finally {
       setCreating(false);
+    }
+  };
+
+  // Join user's own rank league (find matching tier)
+  const joinMyRankLeague = async () => {
+    if (!user?.rank_tier) return;
+    const myLeague = rankLeagues.find((l) => l.rank_tier_requirement === user.rank_tier);
+    if (!myLeague) {
+      Alert.alert("Lig Bulunamadı", "Kendi rank'ındaki lig henüz oluşturulmamış.");
+      return;
+    }
+    try {
+      setJoiningRank(true);
+      await leaguesApi.join(myLeague.id);
+      await load();
+      Alert.alert("Katıldın!", `${myLeague.name} ligine hoş geldin! 🎉`);
+    } catch (err: any) {
+      Alert.alert("Hata", err.response?.data?.detail ?? "Katılamadın");
+    } finally {
+      setJoiningRank(false);
     }
   };
 
@@ -304,23 +510,63 @@ export default function LeaguesScreen() {
     return <LeagueDetail leagueId={selectedLeagueId} onClose={() => setSelectedLeagueId(null)} />;
   }
 
-  const displayed = tab === "mine" ? myLeagues : leagues;
+  const userTier = user?.rank_tier as RankTier | undefined;
+  const isInRankLeague = myLeagues.some((l) =>
+    (l as any).is_rank_league && (l as any).rank_tier_requirement === userTier
+  ) || rankLeagues.some((l) =>
+    l.rank_tier_requirement === userTier &&
+    (l as any).is_member
+  );
+
+  let displayed: League[] = [];
+  if (tab === "mine") displayed = myLeagues;
+  else if (tab === "rank") displayed = rankLeagues;
+  else displayed = leagues;
 
   return (
     <View style={ls.container}>
+      {/* Header */}
       <View style={ls.header}>
-        <Text style={ls.title}>Leagues</Text>
+        <Text style={ls.title}>Ligler</Text>
         <TouchableOpacity onPress={() => setShowCreate(true)} style={ls.createBtn}>
           <Ionicons name="add" size={22} color={COLORS.primary} />
         </TouchableOpacity>
       </View>
 
+      {/* Rank League Join Banner */}
+      {userTier && !isInRankLeague && (
+        <TouchableOpacity
+          style={[ls.rankBanner, { borderColor: TIER_COLOR[userTier] }]}
+          onPress={joinMyRankLeague}
+          disabled={joiningRank}
+        >
+          <View style={{ flexDirection: "row", alignItems: "center", gap: 10 }}>
+            <Text style={ls.rankBannerEmoji}>{TIER_EMOJI[userTier]}</Text>
+            <View>
+              <Text style={[ls.rankBannerTitle, { color: TIER_COLOR[userTier] }]}>
+                Rank Ligine Katıl
+              </Text>
+              <Text style={ls.rankBannerSub}>
+                {userTier.charAt(0).toUpperCase() + userTier.slice(1)} Ligi · Bu haftaki maçlara gir
+              </Text>
+            </View>
+            {joiningRank
+              ? <ActivityIndicator color={TIER_COLOR[userTier]} style={{ marginLeft: "auto" }} />
+              : <Ionicons name="arrow-forward" size={18} color={TIER_COLOR[userTier]} style={{ marginLeft: "auto" }} />
+            }
+          </View>
+        </TouchableOpacity>
+      )}
+
+      {/* Tabs */}
       <View style={ls.tabs}>
-        {(["mine", "discover"] as const).map((t) => (
-          <TouchableOpacity key={t} style={[ls.tab, tab === t && ls.tabActive]} onPress={() => setTab(t)}>
-            <Text style={[ls.tabText, tab === t && ls.tabTextActive]}>
-              {t === "mine" ? "My Leagues" : "Discover"}
-            </Text>
+        {([
+          { key: "mine", label: "Liglerim" },
+          { key: "rank", label: "Rank Ligleri" },
+          { key: "discover", label: "Keşfet" },
+        ] as const).map(({ key, label }) => (
+          <TouchableOpacity key={key} style={[ls.tab, tab === key && ls.tabActive]} onPress={() => setTab(key)}>
+            <Text style={[ls.tabText, tab === key && ls.tabTextActive]}>{label}</Text>
           </TouchableOpacity>
         ))}
       </View>
@@ -328,10 +574,10 @@ export default function LeaguesScreen() {
       {tab === "discover" && (
         <TextInput
           style={ls.search}
-          placeholder="Search leagues..."
+          placeholder="Lig ara..."
           placeholderTextColor={COLORS.textMuted}
           value={search}
-          onChangeText={(v) => { setSearch(v); }}
+          onChangeText={setSearch}
           onSubmitEditing={load}
           returnKeyType="search"
         />
@@ -343,32 +589,47 @@ export default function LeaguesScreen() {
         renderItem={({ item }) => (
           <LeagueCard league={item} onPress={() => setSelectedLeagueId(item.id)} />
         )}
-        contentContainerStyle={{ paddingHorizontal: 16, paddingBottom: 20 }}
+        contentContainerStyle={{ paddingHorizontal: 16, paddingBottom: 20, paddingTop: 8 }}
         ListEmptyComponent={
           <Text style={ls.empty}>
-            {tab === "mine" ? "You haven't joined any leagues yet." : "No public leagues found."}
+            {tab === "mine"
+              ? "Henüz hiçbir lige katılmadın."
+              : tab === "rank"
+              ? "Aktif rank ligi bulunamadı."
+              : "Açık lig bulunamadı."}
           </Text>
         }
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={refresh} tintColor={COLORS.primary} />}
       />
 
+      {/* Create League Modal */}
       <Modal visible={showCreate} animationType="slide" presentationStyle="pageSheet">
         <View style={ls.modal}>
           <View style={ls.modalHeader}>
             <TouchableOpacity onPress={() => setShowCreate(false)}>
-              <Text style={{ color: COLORS.textMuted }}>Cancel</Text>
+              <Text style={{ color: COLORS.textMuted }}>İptal</Text>
             </TouchableOpacity>
-            <Text style={ls.modalTitle}>New League</Text>
+            <Text style={ls.modalTitle}>Yeni Lig</Text>
             <TouchableOpacity onPress={createLeague} disabled={creating}>
-              {creating ? <ActivityIndicator color={COLORS.primary} /> : <Text style={{ color: COLORS.primary, fontWeight: "700" }}>Create</Text>}
+              {creating
+                ? <ActivityIndicator color={COLORS.primary} />
+                : <Text style={{ color: COLORS.primary, fontWeight: "700" }}>Oluştur</Text>}
             </TouchableOpacity>
           </View>
           <ScrollView style={{ padding: 20 }}>
-            <Text style={ls.label}>League Name *</Text>
-            <TextInput style={ls.input} value={newName} onChangeText={setNewName} placeholder="e.g. Street Style Kings" placeholderTextColor={COLORS.textMuted} />
-            <Text style={ls.label}>Description</Text>
-            <TextInput style={[ls.input, { height: 80, textAlignVertical: "top" }]} value={newDesc} onChangeText={setNewDesc} placeholder="Optional description" placeholderTextColor={COLORS.textMuted} multiline />
-            <Text style={ls.label}>Type</Text>
+            <Text style={ls.label}>Lig Adı *</Text>
+            <TextInput
+              style={ls.input} value={newName} onChangeText={setNewName}
+              placeholder="ör. Streetwear Koyu" placeholderTextColor={COLORS.textMuted}
+            />
+            <Text style={ls.label}>Açıklama</Text>
+            <TextInput
+              style={[ls.input, { height: 80, textAlignVertical: "top" }]}
+              value={newDesc} onChangeText={setNewDesc}
+              placeholder="İsteğe bağlı açıklama" placeholderTextColor={COLORS.textMuted}
+              multiline
+            />
+            <Text style={ls.label}>Tür</Text>
             <View style={{ flexDirection: "row", gap: 10 }}>
               {(["public", "private"] as const).map((t) => (
                 <TouchableOpacity
@@ -377,13 +638,13 @@ export default function LeaguesScreen() {
                   onPress={() => setNewType(t)}
                 >
                   <Text style={[ls.typeBtnText, newType === t && { color: COLORS.primary }]}>
-                    {t === "public" ? "🌐 Public" : "🔒 Private"}
+                    {t === "public" ? "🌐 Açık" : "🔒 Özel"}
                   </Text>
                 </TouchableOpacity>
               ))}
             </View>
             {newType === "private" && (
-              <Text style={ls.hint}>A join code will be generated automatically — share it with friends.</Text>
+              <Text style={ls.hint}>Katılım kodu otomatik oluşturulur — arkadaşlarınla paylaş.</Text>
             )}
           </ScrollView>
         </View>
@@ -401,10 +662,20 @@ const ls = StyleSheet.create({
   },
   title: { color: COLORS.text, fontWeight: "800", fontSize: 22 },
   createBtn: { padding: 4 },
-  tabs: { flexDirection: "row", paddingHorizontal: 16, paddingTop: 12 },
-  tab: { flex: 1, paddingVertical: 8, alignItems: "center", borderBottomWidth: 2, borderBottomColor: "transparent" },
+  rankBanner: {
+    margin: 16, marginBottom: 4, backgroundColor: "rgba(168,85,247,0.06)",
+    borderRadius: 14, padding: 14, borderWidth: 1.5,
+  },
+  rankBannerEmoji: { fontSize: 28 },
+  rankBannerTitle: { fontWeight: "700", fontSize: 15 },
+  rankBannerSub: { color: COLORS.textMuted, fontSize: 12, marginTop: 2 },
+  tabs: { flexDirection: "row", paddingHorizontal: 16, paddingTop: 8 },
+  tab: {
+    flex: 1, paddingVertical: 8, alignItems: "center",
+    borderBottomWidth: 2, borderBottomColor: "transparent",
+  },
   tabActive: { borderBottomColor: COLORS.primary },
-  tabText: { color: COLORS.textMuted, fontWeight: "600" },
+  tabText: { color: COLORS.textMuted, fontWeight: "600", fontSize: 12 },
   tabTextActive: { color: COLORS.primary },
   search: {
     margin: 16, backgroundColor: COLORS.surface, borderRadius: 12,

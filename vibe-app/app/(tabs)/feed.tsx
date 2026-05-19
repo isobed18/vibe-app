@@ -164,6 +164,7 @@ const pc = StyleSheet.create({
 });
 
 export default function FeedScreen() {
+  const [feedTab, setFeedTab] = useState<"discover" | "following">("discover");
   const [posts, setPosts] = useState<Post[]>([]);
   const [page, setPage] = useState(1);
   const [hasMore, setHasMore] = useState(true);
@@ -178,11 +179,15 @@ export default function FeedScreen() {
     try { const { data } = await vibesApi.current(); setVibe(data); } catch {}
   };
 
-  const fetchPosts = async (p = 1, reset = false) => {
+  const fetchPosts = async (p = 1, reset = false, tab = feedTab) => {
     if (loading) return;
     setLoading(true);
     try {
-      const { data } = await postsApi.feed({ page: p, limit: 5 });
+      const { data } = await postsApi.feed({
+        page: p,
+        limit: 5,
+        following: tab === "following",
+      });
       setPosts((prev) => reset ? data.posts : [...prev, ...data.posts]);
       setHasMore(data.has_more);
       setPage(p);
@@ -193,11 +198,19 @@ export default function FeedScreen() {
   const refresh = async () => {
     setRefreshing(true);
     await fetchVibe();
-    await fetchPosts(1, true);
+    await fetchPosts(1, true, feedTab);
     setRefreshing(false);
   };
 
-  useFocusEffect(useCallback(() => { fetchVibe(); fetchPosts(1, true); }, []));
+  useFocusEffect(useCallback(() => { fetchVibe(); fetchPosts(1, true, feedTab); }, [feedTab]));
+
+  const switchTab = (tab: "discover" | "following") => {
+    if (tab === feedTab) return;
+    setFeedTab(tab);
+    setPosts([]);
+    setPage(1);
+    setHasMore(true);
+  };
 
   const onViewableItemsChanged = useRef(({ viewableItems }: any) => {
     if (viewableItems.length > 0) setVisibleIndex(viewableItems[0].index);
@@ -205,22 +218,44 @@ export default function FeedScreen() {
 
   return (
     <View style={s.container}>
+      {/* Feed tabs */}
+      <View style={s.tabBar}>
+        <TouchableOpacity
+          style={[s.tab, feedTab === "discover" && s.tabActive]}
+          onPress={() => switchTab("discover")}
+        >
+          <Text style={[s.tabText, feedTab === "discover" && s.tabTextActive]}>Keşfet</Text>
+        </TouchableOpacity>
+        <TouchableOpacity
+          style={[s.tab, feedTab === "following" && s.tabActive]}
+          onPress={() => switchTab("following")}
+        >
+          <Text style={[s.tabText, feedTab === "following" && s.tabTextActive]}>Takip Edilenler</Text>
+        </TouchableOpacity>
+      </View>
+
       {vibe && (
         <View style={s.vibeBanner}>
           <Text style={s.vibeText}>
-            {vibe.emoji} This week's vibe:{" "}
+            {vibe.emoji} Bu haftanın vibesi:{" "}
             <Text style={s.vibePrompt}>{vibe.prompt_text}</Text>
           </Text>
           {vibe.hours_remaining !== null && (
-            <Text style={s.vibeTime}>{Math.round(vibe.hours_remaining)}h left to post</Text>
+            <Text style={s.vibeTime}>{Math.round(vibe.hours_remaining)}s kaldı</Text>
           )}
         </View>
       )}
 
       {posts.length === 0 && !loading ? (
         <View style={s.empty}>
-          <Text style={s.emptyTitle}>No posts to rate yet.</Text>
-          <Text style={s.emptySub}>Check back after the vibe drops!</Text>
+          <Text style={s.emptyTitle}>
+            {feedTab === "following" ? "Henüz post yok." : "Henüz post bulunmuyor."}
+          </Text>
+          <Text style={s.emptySub}>
+            {feedTab === "following"
+              ? "Takip ettiğin kişiler post yükledikçe burada görünür."
+              : "Vibe başladığında postlar gelecek!"}
+          </Text>
         </View>
       ) : (
         <FlatList
@@ -249,14 +284,30 @@ export default function FeedScreen() {
 
 const s = StyleSheet.create({
   container: { flex: 1, backgroundColor: "#000" },
+  tabBar: {
+    flexDirection: "row",
+    paddingTop: 52,
+    backgroundColor: "rgba(0,0,0,0.8)",
+    borderBottomWidth: 1,
+    borderBottomColor: COLORS.border,
+  },
+  tab: {
+    flex: 1, paddingVertical: 12, alignItems: "center",
+  },
+  tabActive: {
+    borderBottomWidth: 2,
+    borderBottomColor: COLORS.primary,
+  },
+  tabText: { color: COLORS.textMuted, fontWeight: "600", fontSize: 14 },
+  tabTextActive: { color: COLORS.primary },
   vibeBanner: {
     backgroundColor: "rgba(168,85,247,0.15)", borderBottomWidth: 1,
-    borderBottomColor: COLORS.primary, padding: 10, paddingTop: 52, alignItems: "center",
+    borderBottomColor: COLORS.primary, padding: 10, alignItems: "center",
   },
   vibeText: { color: COLORS.text, fontSize: 13 },
   vibePrompt: { color: COLORS.primary, fontWeight: "700" },
   vibeTime: { color: COLORS.textMuted, fontSize: 11, marginTop: 2 },
-  empty: { flex: 1, justifyContent: "center", alignItems: "center" },
-  emptyTitle: { color: COLORS.text, fontSize: 18, fontWeight: "700" },
-  emptySub: { color: COLORS.textMuted, fontSize: 14, marginTop: 6 },
+  empty: { flex: 1, justifyContent: "center", alignItems: "center", padding: 32 },
+  emptyTitle: { color: COLORS.text, fontSize: 18, fontWeight: "700", textAlign: "center" },
+  emptySub: { color: COLORS.textMuted, fontSize: 14, marginTop: 6, textAlign: "center" },
 });
