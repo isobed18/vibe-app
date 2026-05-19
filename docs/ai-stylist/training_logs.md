@@ -77,6 +77,29 @@ notes: ""
 
 ## Experiment Log
 
+### Entry 005 - Direction Reset to Vibe-Conditioned Modeling (2026-05-19)
+
+```yaml
+type: strategy_reset
+date: 2026-05-19
+decision: "Move from generic outfit compatibility to vibe-conditioned style understanding."
+new_target: "image/outfit + vibe -> compatible | non-compatible | uncertain"
+primary_sources:
+  - pinterest_style_sources
+  - google_images_provider
+  - fashion_editorial_sites
+  - brand_lookbooks
+human_review: "Telegram approval/relabel/reject/ambiguous layer is required before training."
+vlm_role: "Optional prelabeling, description generation, and junk filtering; human labels remain source of truth."
+baseline_note: "FashionCLIP + Polyvore remains a baseline attempt but is not the final product objective."
+next_tasks:
+  - "TASK-AI-01: define vibe taxonomy"
+  - "TASK-AI-02: evaluate external datasets"
+  - "TASK-AI-03: implement candidate DB and dedup"
+```
+
+**Notes**: The old plan optimized around generic compatibility and brand/Polyvore fine-tuning. That does not match the current product goal. The new roadmap trains around app "vibe" labels, human-approved examples, semantic descriptions, and hard negatives.
+
 ### Entry 000 — Initialization (2026-04-08)
 
 ```yaml

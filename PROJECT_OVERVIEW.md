@@ -100,7 +100,7 @@ No message queue currently — failures are logged and callers continue.
 ---
 
 ### `ai-service` (port 8004)
-**Owns**: swipe items, swipe actions, style profile, recommendations
+**Owns**: swipe items, swipe actions, style profile, recommendations, and future vibe-conditioned scoring.
 
 | Router | Prefix | Key endpoints |
 |---|---|---|
@@ -110,6 +110,7 @@ No message queue currently — failures are logged and callers continue.
 **DB tables**: `swipe_items`, `swipe_actions`
 
 **Current algorithm**: Tag-intersection scoring (Jaccard similarity on style_tags).  
+**Target direction**: Replace the placeholder with a style-aware model that scores whether an image/outfit is compatible with a requested app vibe. This is not a generic outfit compatibility model; see `AI_FEATURES.md`.
 **Startup**: Auto-seeds 20 items if DB is empty (idempotent).
 
 ---
@@ -212,4 +213,4 @@ WardrobeAware/
 | Sync httpx calls | Blocks worker during inter-service calls | Switch to async httpx + asyncio |
 | No token refresh | JWT expires after 7 days | Add refresh token endpoint |
 | No video transcoding | Raw upload stored as-is | Add FFmpeg pipeline |
-| AI is rule-based | Low recommendation quality | See `TASKS_AI.md` |
+| AI is rule-based | Low recommendation quality | Build vibe-conditioned scoring; see `AI_FEATURES.md` and `TASKS_AI.md` |

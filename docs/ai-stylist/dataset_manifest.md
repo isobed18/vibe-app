@@ -1,105 +1,180 @@
-# 📦 VIBE-AI — Dataset Manifest
+# VIBE-AI - Dataset Manifest
 
-> **Agent**: VIBE-AI (AI Stylist Engineer)  
-> **Last Updated**: 2026-04-08  
-> **Purpose**: Living inventory of all datasets — source data, scraped data, labeled data, training splits.  
-
----
-
-## Dataset Overview
-
-| Dataset | Items | Pairs | Status | Path |
-|---|---|---|---|---|
-| Polyvore Outfits (baseline) | ~250,000 | ~500,000 | ✅ Available | `data/polyvore_outfits/` |
-| Zara Scrape | 0 | 0 | ⬜ Not started | `data/brand_scrapes/zara/` |
-| H&M Scrape | 0 | 0 | ⬜ Not started | `data/brand_scrapes/hm/` |
-| Uniqlo Scrape | 0 | 0 | ⬜ Not started | `data/brand_scrapes/uniqlo/` |
-
-**Total available for training**: ~250,000 items, ~500,000 compatibility pairs (Polyvore only)
+> Last updated: 2026-05-19
+> Purpose: living inventory of data sources for vibe-aware style training.
 
 ---
 
-## 1. Polyvore Outfits (Baseline)
+## Dataset Strategy
+
+The main dataset we need does not exist yet in the exact form Vibe needs.
+
+Target training row:
+
+```text
+image or outfit + vibe label + optional description -> compatible / non-compatible / uncertain
+```
+
+Existing fashion datasets can help with attributes, segmentation, retrieval, or generic compatibility, but they should not be treated as the final style truth.
+
+---
+
+## Dataset Decision Table
+
+| Dataset / Source | Status | Use | Decision |
+|---|---|---|---|
+| Human-reviewed Vibe dataset | To build | Primary supervision for vibe compatibility. | Required |
+| Polyvore Outfits | Available baseline | Compatibility/FITB regression check. | Use as baseline only |
+| Fashionpedia | Candidate | Segmentation and fine-grained apparel attributes. | Evaluate/download if license fits |
+| DeepFashion / DeepFashion Multimodal | Candidate | Attribute/category grounding and descriptions. | Evaluate/download if accessible |
+| Pinterest-style sources | To scrape | High-density vibe examples. | Primary candidate source, human review required |
+| Google Images provider | To scrape | Broad candidate discovery. | Use with strict filters and review |
+| Fashion/editorial/lookbook sites | To scrape | High-quality outfit references. | Use where allowed |
+
+---
+
+## 1. Human-reviewed Vibe Dataset
+
+### Target
+
+| Field | Target |
+|---|---|
+| Vibes in v1 | 10 |
+| Approved positives per vibe | 300-500 minimum |
+| Hard negatives per vibe | 100-300 minimum |
+| Descriptions | Human-edited or VLM-generated + human-approved |
+| Review layer | Telegram |
+
+### V1 Labels
+
+```text
+streetwear
+old_money
+dark_academia
+techwear
+clean_girl
+quiet_luxury
+gorpcore
+y2k
+preppy
+cottagecore
+```
+
+### Export Format
+
+```text
+dataset/vibe_v1/
+├── images/
+├── train.jsonl
+├── valid.jsonl
+├── test.jsonl
+├── ambiguous.jsonl
+└── manifest.json
+```
+
+---
+
+## 2. Polyvore Outfits
 
 ### Summary
+
 | Field | Value |
 |---|---|
-| Source | Academic dataset (public) |
-| Total Items | ~250,000 |
-| Categories | 11 (tops, bottoms, shoes, dresses, outerwear, bags, accessories, hats, scarves, jewelry, sunglasses) |
-| Splits | nondisjoint/train.json, nondisjoint/valid.json |
-| Image format | JPEG, variable resolution |
-| Metadata | `polyvore_item_metadata.json` (semantic_category, title, url_name) |
-| Embeddings | FashionCLIP 512-dim (pre-computed, see `src/fclip_config.py`) |
-| Model trained | `models/model_epoch_15.pth` (TypeAwareNet, 15 epochs) |
+| Source | Academic/user-created outfit dataset |
+| Best use | Generic compatibility baseline |
+| Limitation | Not designed for vibe-conditioned style labels |
+| Existing repo use | Prior FashionCLIP + Polyvore experiment |
 
-### Category Distribution
+### Decision
+
+Use Polyvore for:
+- sanity checks,
+- outfit compatibility regression,
+- category/type-aware training references,
+- comparison against the old approach.
+
+Do not use Polyvore as the main success metric for Vibe AI.
+
+---
+
+## 3. Fashionpedia
+
+### Summary
+
+Fashionpedia is useful for:
+- garment segmentation,
+- category detection,
+- fine-grained attributes.
+
+### Decision
+
+Evaluate as a helper dataset for:
+- clothing type labels,
+- attribute extraction,
+- segmentation-assisted preprocessing.
+
+It does not directly solve vibe compatibility.
+
+---
+
+## 4. DeepFashion / DeepFashion Multimodal
+
+### Summary
+
+Useful for:
+- category labels,
+- attributes such as fabric/texture/shape,
+- text metadata where available.
+
+### Decision
+
+Evaluate after the Vibe taxonomy is defined. Use only if licensing and image availability are clear.
+
+Important: DeepFashion is not a style/vibe dataset for our goal. It can help normalize taxonomy, categories, and attributes, but it should not be used as the main label source for `old_money`, `techwear`, `clean_girl`, etc.
+
+---
+
+## 5. Scraped Candidate Data
+
+### Candidate DB Fields
+
+```sql
+CREATE TABLE images (
+    id TEXT PRIMARY KEY,
+    url TEXT UNIQUE,
+    local_path TEXT,
+    source TEXT,
+    source_query TEXT,
+    proposed_vibe TEXT,
+    final_vibe TEXT,
+    status TEXT DEFAULT 'pending',
+    description TEXT,
+    clothing_type TEXT,
+    phash TEXT,
+    reviewed_by TEXT,
+    reviewed_at TEXT,
+    created_at TEXT
+);
 ```
-| Category | Count | Percentage |
-|---|---|---|
-| tops | ~55,000 | 22% |
-| bottoms | ~40,000 | 16% |
-| shoes | ~35,000 | 14% |
-| outerwear | ~25,000 | 10% |
-| dresses | ~20,000 | 8% |
-| bags | ~22,000 | 9% |
-| accessories | ~35,000 | 14% |
-| hats/scarves/other | ~18,000 | 7% |
-```
 
-### Quality Notes
-- Polyvore data is the **gold standard** baseline. Never modify or delete.
-- All brand data is **additive** — mixed with Polyvore during training at controlled ratios.
-- Polyvore test set is the **regression benchmark**. If fine-tuning degrades Polyvore AUC → reject the model.
+### Quality Gates
 
----
+Before training:
 
-## 2. Brand Scrapes
-
-### Zara
-
-| Run Date | Items | Images | Outfit Images | Compatibility Pairs | Status |
-|---|---|---|---|---|---|
-| 2026-04-08 | 5 | 5 | 0 | 0 | ✅ Labeled (Botfather Intercept) |
-
-### H&M
-
-| Run Date | Items | Images | Outfit Images | Compatibility Pairs | Status |
-|---|---|---|---|---|---|
-| 2026-04-08 | 1 | 1 | 0 | 0 | ✅ Labeled (Mock) |
-
-### Uniqlo
-
-| Run Date | Items | Images | Outfit Images | Compatibility Pairs | Status |
-|---|---|---|---|---|---|
-| *No runs yet* | — | — | — | — | ⬜ |
-
----
-
-## 3. Training Data Mixes
-
-| Mix ID | Polyvore Pairs | Brand Pairs | Ratio | Used In Experiment | Result |
-|---|---|---|---|---|---|
-| *No mixes yet* | — | — | — | — | — |
-
----
-
-## 4. Quality Gates
-
-Before any scraped data enters training:
-
-- [ ] **Minimum volume**: ≥500 compatibility pairs from brands
-- [ ] **Label quality**: VLM confidence mean ≥ 0.8 across batch
-- [ ] **Category coverage**: At least 3 of 5 main categories (tops, bottoms, shoes, dresses, outerwear) represented
-- [ ] **No duplicates**: Deduplication pass on image hashes (perceptual hash, not MD5)
-- [ ] **Manual spot check**: 20 random labeled items manually verified by human
+- Minimum approved count per vibe.
+- pHash deduplication.
+- Human approval via Telegram.
+- Source URL retained.
+- VLM descriptions human-accepted or human-edited.
+- Hard negatives reviewed before use as strong negatives.
+- Ambiguous rows excluded from v1 supervised training.
 
 ---
 
 ## Data Pipeline Status
 
-```
-[⬜ SCRAPE] → [⬜ LABEL] → [⬜ VALIDATE] → [⬜ MIX] → [⬜ TRAIN] → [⬜ EVALUATE]
+```text
+[taxonomy] -> [source discovery] -> [scrape] -> [dedup] -> [VLM prelabel optional] -> [Telegram review] -> [export] -> [train] -> [evaluate]
 ```
 
-**Legend**: ⬜ Not started | 🟡 In progress | ✅ Complete | ❌ Failed
+Current status: taxonomy and source plan need implementation.

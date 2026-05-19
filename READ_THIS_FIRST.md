@@ -45,18 +45,27 @@ Before touching any code, read the files in the order shown below.
 
 ---
 
-## AI Team — Fast Onboarding
+## AI Team - Fast Onboarding
 
-**What you're building first**: A scraper + Telegram bot to collect and label fashion images by style keyword (streetwear, old money, dark academia…). This labeled dataset will train a DINOv2 style embedding model.
+**What you're building first**: a vibe-aware data pipeline for style understanding.
 
-**Start with**: `TASKS_AI.md` → TASK-AI-01 (Reddit scraper).
+The model goal is not generic fashion compatibility. The goal is to learn whether an image or outfit is compatible with a requested app "vibe" such as `old_money`, `streetwear`, `dark_academia`, `techwear`, or `clean_girl`.
 
-**Key env vars to set** (copy `.env.example` → `.env`):
+**Start with**: `TASKS_AI.md` -> TASK-AI-01 (vibe taxonomy), then dataset discovery, scraping, dedup, Telegram human review, optional local VLM descriptions, and model training.
+
+**Primary candidate sources**:
+- Pinterest-style boards/search results
+- Google Images via a compliant provider such as SerpAPI
+- Fashion/editorial sites and brand lookbooks when allowed
+- Existing datasets such as Polyvore, Fashionpedia, and DeepFashion as supplemental baselines
+
+**Key env vars to set** (copy `.env.example` -> `.env`):
 ```
-REDDIT_CLIENT_ID, REDDIT_CLIENT_SECRET   # register at reddit.com/prefs/apps (free)
-TELEGRAM_BOT_TOKEN                        # create via @BotFather
-TELEGRAM_APPROVAL_CHAT_ID                 # your private Telegram group ID
-UNSPLASH_ACCESS_KEY                       # unsplash.com/developers (free, 50 req/hr)
+TELEGRAM_BOT_TOKEN          # create via @BotFather
+TELEGRAM_APPROVAL_CHAT_ID   # private Telegram review group/channel ID
+SERPAPI_KEY                 # optional, for Google Images through SerpAPI
+OLLAMA_HOST                 # optional local VLM, default http://localhost:11434
+VLM_MODEL                   # optional, e.g. qwen2.5-vl:7b
 ```
 
 ---

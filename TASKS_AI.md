@@ -1,404 +1,379 @@
-# AI Features — Task Backlog
+# AI Features - Task Backlog
 
-> Updated: 2026-05-19  
-> Read `AI_FEATURES.md` before picking up any task — especially the "Phase 0" data pipeline section.  
-> Format: `[priority] Task — effort`  
-> Priorities: 🔴 High (start now) · 🟡 Medium · 🟢 Low (blocked/later)
-
----
-
-## 🔴 Phase 0 — Data Pipeline (START HERE)
-
-The model can't be trained without labeled data. This phase has no ML — just Python scripts and a Telegram bot. No GPU needed.
+> Updated: 2026-05-19
+> Read `AI_FEATURES.md` before picking up any task.
+> Format: `[priority] Task - effort`
 
 ---
 
-### TASK-AI-01 · Reddit Scraper `scripts/scraper/reddit_scraper.py` — 3h
+## Core Goal
 
-**Goal**: Scrape fashion images from Reddit by style keyword, store metadata in `scraper.db`.
+Build a vibe-aware fashion model that predicts whether an image or outfit is compatible with a requested style/vibe.
 
-**Subreddits to target**:
+This is not a generic compatibility project. Polyvore and FashionCLIP experiments are treated as prior baselines, not the final direction.
 
-| Keyword | Subreddit |
-|---|---|
-| streetwear | r/streetwear, r/streetwearstarterpacks |
-| old money | r/oldmoney, r/preppy |
-| dark academia | r/DarkAcademia |
-| techwear | r/techwear |
-| minimalist | r/minimalist_fashion |
-| general | r/malefashionadvice, r/femalefashionadvice, r/WDYWT |
+---
 
-**Implementation**:
-```python
-# pip install praw requests
-import praw, requests, hashlib
+## High Priority - Planning and Data Foundation
 
-reddit = praw.Reddit(
-    client_id=os.getenv("REDDIT_CLIENT_ID"),
-    client_secret=os.getenv("REDDIT_CLIENT_SECRET"),
-    user_agent=os.getenv("REDDIT_USER_AGENT"),
-)
+### TASK-AI-01 - Define Vibe Taxonomy `pipeline/taxonomy/vibes.yaml` - 2h
 
-def scrape_subreddit(subreddit_name: str, style_label: str, limit: int = 500):
-    sub = reddit.subreddit(subreddit_name)
-    for post in sub.hot(limit=limit):
-        if post.url.endswith((".jpg", ".jpeg", ".png", ".webp")):
-            download_and_store(post.url, style_label, source="reddit")
+**Goal**: Create the first controlled vocabulary for Vibe's style labels.
+
+Include:
+- `id`
+- `display_name`
+- `positive_cues`
+- `negative_cues`
+- `ambiguous_with`
+- query templates for scraping
+
+Initial labels:
+
+```text
+streetwear
+old_money
+dark_academia
+techwear
+clean_girl
+quiet_luxury
+gorpcore
+y2k
+preppy
+cottagecore
 ```
 
-**DB schema** (`scraper.db`):
+**Acceptance criteria**:
+- YAML parses correctly.
+- Each vibe has at least 5 positive cues and 5 negative cues.
+- Ambiguous labels are documented so reviewers know when to relabel vs mark uncertain.
+
+---
+
+### TASK-AI-02 - Dataset Discovery `pipeline/scraper/dataset_downloader.py` - 4h
+
+**Goal**: Find and document existing style/fashion datasets that can support vibe-aware training.
+
+Candidate datasets:
+- Polyvore Outfits: compatibility baseline and regression benchmark.
+- Fashionpedia: segmentation and fine-grained attributes.
+- DeepFashion / DeepFashion Multimodal: attributes and category grounding.
+- Pinterest Fashion Compatibility style datasets if license and access allow.
+
+**Implementation**:
+- Create a manifest entry for each dataset.
+- Record URL, license, fields, image availability, and whether labels map to Vibe taxonomy.
+- Do not download anything with unclear license or broken image availability.
+
+**Acceptance criteria**:
+- `docs/ai-stylist/dataset_manifest.md` has a dataset decision table.
+- At least 3 candidate datasets are evaluated.
+- Each dataset has a recommendation: use, maybe, or reject.
+
+---
+
+### TASK-AI-03 - Scraper DB and Dedup `pipeline/scraper/db.py`, `pipeline/scraper/dedup.py` - 3h
+
+**Goal**: Create the shared storage layer for scraped candidates.
+
+**DB schema**:
+
 ```sql
 CREATE TABLE images (
-    id          TEXT PRIMARY KEY,   -- sha256 of URL
-    url         TEXT UNIQUE,
-    local_path  TEXT,
-    style_label TEXT,
-    source      TEXT,               -- 'reddit' | 'unsplash' | 'pinterest'
-    phash       TEXT,
-    status      TEXT DEFAULT 'pending',  -- 'pending' | 'approved' | 'rejected'
+    id TEXT PRIMARY KEY,
+    url TEXT UNIQUE,
+    local_path TEXT,
+    source TEXT,
+    source_query TEXT,
+    proposed_vibe TEXT,
+    final_vibe TEXT,
+    status TEXT DEFAULT 'pending',
+    description TEXT,
+    clothing_type TEXT,
+    phash TEXT,
     reviewed_by TEXT,
     reviewed_at TEXT,
-    created_at  TEXT
+    created_at TEXT
 );
 ```
 
-**Acceptance criteria**:
-- `python scripts/scraper/reddit_scraper.py --keyword streetwear --limit 200` runs without error
-- Images saved to `data/raw/{style_label}/`
-- DB records created with `status='pending'`
-- Already-seen URLs skipped (idempotent re-runs)
-
----
-
-### TASK-AI-02 · Deduplication `scripts/scraper/dedup.py` — 2h
-
-**Goal**: Block near-duplicate images before they reach Telegram or the dataset.
-
-**Implementation**:
-```python
-# pip install imagehash Pillow
-import imagehash
-from PIL import Image
-
-PHASH_THRESHOLD = 5  # Hamming distance — tune if needed
-
-def compute_phash(image_path: str) -> str:
-    return str(imagehash.phash(Image.open(image_path)))
-
-def is_duplicate(phash: str, db_conn) -> bool:
-    """Check if phash is within threshold of any existing hash."""
-    h = imagehash.hex_to_hash(phash)
-    existing = db_conn.execute("SELECT phash FROM images WHERE status != 'rejected'").fetchall()
-    for row in existing:
-        if h - imagehash.hex_to_hash(row[0]) <= PHASH_THRESHOLD:
-            return True
-    return False
-```
-
-**Integration**: Call before inserting any image into DB. If duplicate, skip silently (log to file).
+**Statuses**:
+- `pending`
+- `sent`
+- `approved`
+- `rejected`
+- `ambiguous`
 
 **Acceptance criteria**:
-- Running the scraper twice on the same subreddit produces 0 new DB rows
-- Reposted images (common on Reddit) do not appear twice in Telegram queue
+- Idempotent insert by URL.
+- pHash near-duplicate check before Telegram review.
+- Stats command prints counts by source, status, and vibe.
 
 ---
 
-### TASK-AI-03 · Unsplash Scraper `scripts/scraper/unsplash_scraper.py` — 1h
+### TASK-AI-04 - Pinterest Scraper `pipeline/scraper/pinterest_scraper.py` - 1 day
 
-**Goal**: Supplement Reddit with higher-quality images from Unsplash free API.
+**Goal**: Scrape candidate images by vibe keyword/query from Pinterest-style boards/search pages.
 
-```python
-import requests
+**Notes**:
+- Respect rate limits and robots/terms.
+- Save source URL and query.
+- Expect noise; this source must always pass through Telegram review.
 
-BASE = "https://api.unsplash.com"
-HEADERS = {"Authorization": f"Client-ID {os.getenv('UNSPLASH_ACCESS_KEY')}"}
-
-def scrape_unsplash(query: str, style_label: str, pages: int = 5):
-    for page in range(1, pages + 1):
-        resp = requests.get(f"{BASE}/search/photos",
-            params={"query": query, "per_page": 30, "page": page},
-            headers=HEADERS)
-        for photo in resp.json()["results"]:
-            url = photo["urls"]["regular"]
-            download_and_store(url, style_label, source="unsplash")
-```
-
-Free tier: 50 requests/hour. 5 pages × 30 = 150 images per query per hour.
+**Acceptance criteria**:
+- Can run `python -m pipeline.scraper.pinterest_scraper --vibe old_money --limit 200`.
+- Images saved to `data/raw/{vibe}/`.
+- DB rows created with `status='pending'`.
+- Already-seen URLs and near-duplicates are skipped.
 
 ---
 
-### TASK-AI-04 · Telegram Approval Bot `scripts/telegram/bot.py` — 4h
+### TASK-AI-05 - Google Images / SerpAPI Scraper `pipeline/scraper/google_images_scraper.py` - 4h
 
-**Goal**: Send pending images to a Telegram chat for human review. Record approve/reject decisions in DB.
+**Goal**: Use query templates to collect broad candidate images.
 
-**Setup**:
-1. Create bot via @BotFather → get `TELEGRAM_BOT_TOKEN`
-2. Create a private Telegram group or channel → get `TELEGRAM_APPROVAL_CHAT_ID`
-3. Add bot as admin to that group
+Example query templates:
 
-**Bot behaviour**:
-```python
-# pip install python-telegram-bot
-
-from telegram import InlineKeyboardButton, InlineKeyboardMarkup
-from telegram.ext import Application, CallbackQueryHandler
-
-STYLE_LABELS = ["streetwear", "old_money", "dark_academia", "techwear",
-                "clean_girl", "quiet_luxury", "gorpcore", "y2k", "preppy", "minimalist"]
-
-async def send_pending_images(bot, chat_id: int, limit: int = 20):
-    """Send up to `limit` pending images from DB to Telegram for review."""
-    images = db.get_pending(limit=limit)
-    for img in images:
-        keyboard = [
-            [
-                InlineKeyboardButton("✅ Approve", callback_data=f"approve:{img.id}"),
-                InlineKeyboardButton("❌ Reject",  callback_data=f"reject:{img.id}"),
-            ],
-            [InlineKeyboardButton(f"🏷 Relabel ▸", callback_data=f"relabel_menu:{img.id}")]
-        ]
-        caption = f"Style: *{img.style_label}*\nSource: {img.source}\nID: `{img.id[:8]}`"
-        await bot.send_photo(
-            chat_id=chat_id,
-            photo=img.url,
-            caption=caption,
-            parse_mode="Markdown",
-            reply_markup=InlineKeyboardMarkup(keyboard)
-        )
-
-async def handle_callback(update, context):
-    query = update.callback_query
-    parts = query.data.split(":")
-    action, image_id = parts[0], parts[1]
-
-    if action == "approve":
-        db.set_status(image_id, "approved", reviewed_by=str(query.from_user.id))
-        await query.answer("✅ Approved")
-        await query.edit_message_caption(f"✅ APPROVED — {query.message.caption}")
-
-    elif action == "reject":
-        db.set_status(image_id, "rejected", reviewed_by=str(query.from_user.id))
-        await query.answer("❌ Rejected")
-        await query.delete_message()
-
-    elif action == "relabel_menu":
-        # Show style label buttons
-        keyboard = [[InlineKeyboardButton(lbl, callback_data=f"relabel:{image_id}:{lbl}")]
-                    for lbl in STYLE_LABELS]
-        await query.edit_message_reply_markup(InlineKeyboardMarkup(keyboard))
-
-    elif action == "relabel":
-        new_label = parts[2]
-        db.set_status(image_id, "approved", label=new_label, reviewed_by=str(query.from_user.id))
-        await query.answer(f"🏷 Relabeled: {new_label}")
-        await query.edit_message_caption(f"✅ APPROVED [{new_label}] — {query.message.caption}")
-```
-
-**Run bot**:
-```bash
-python scripts/telegram/bot.py --send 50    # send 50 pending images
-python scripts/telegram/bot.py --listen     # start callback listener
+```text
+"old money outfit aesthetic"
+"old money street style outfit"
+"old money fashion editorial"
+"old money outfit men"
+"old money outfit women"
 ```
 
 **Acceptance criteria**:
-- `--send N` pushes N images to Telegram with inline buttons
-- Approve → DB status becomes "approved" within 2 seconds
-- Reject → DB status becomes "rejected", message deleted from chat
-- Relabel → stores new label, original label logged in `relabel_from` column
-- Bot is idempotent: already-sent images are not re-sent
-- Reviewed count reported: `✅ 150 approved / ❌ 43 rejected / ⏳ 307 pending`
+- Uses `SERPAPI_KEY` or another compliant provider.
+- Stores image URL, page URL, query, and proposed vibe.
+- Quality filters remove tiny images, logos, obvious product-only thumbnails where not useful.
 
 ---
 
-### TASK-AI-05 · Dataset Export `scripts/export_dataset.py` — 1h
+### TASK-AI-06 - Fashion Site / Lookbook Scraper `pipeline/scraper/fashion_site_scraper.py` - 1 day
 
-**Goal**: Export approved images into training-ready directory structure.
+**Goal**: Collect high-quality outfit/editorial references from allowed fashion sites and brand lookbooks.
 
-```bash
-python scripts/export_dataset.py --min-per-class 100 --output dataset/
+**Target use**:
+- Better visual quality than broad image search.
+- More outfit-level examples.
+- Better source provenance.
 
-# Output:
-dataset/
-├── streetwear/         (e.g., 312 images)
-├── old_money/          (e.g., 287 images)
-├── dark_academia/      (e.g., 198 images)
-└── ...
-```
+**Acceptance criteria**:
+- Config-driven list of allowed domains.
+- Per-domain parser stores source URL, image URL, title/caption when available.
+- Every image still goes to Telegram review before training.
 
-```python
-# Also writes dataset/manifest.json:
+---
+
+## High Priority - Human Review
+
+### TASK-AI-07 - Telegram Approval Bot `pipeline/telegram/bot.py` - 1 day
+
+**Goal**: Human-in-the-loop approval before any image enters training.
+
+Reviewer sees:
+- Image.
+- Proposed vibe.
+- Source.
+- Query.
+- Optional VLM description.
+
+Actions:
+- Approve.
+- Reject.
+- Relabel.
+- Ambiguous.
+- Edit/add description.
+
+**Acceptance criteria**:
+- `--send N` sends pending images.
+- Button callbacks update DB within 2 seconds.
+- Relabel stores both `proposed_vibe` and `final_vibe`.
+- Ambiguous examples are excluded from first training export.
+- Reviewed stats are printed.
+
+---
+
+### TASK-AI-08 - Optional VLM Prelabel and Description `pipeline/vlm/prelabel.py` - 1 day
+
+**Goal**: Use a local vision-language model to pre-label and describe images before human review.
+
+Recommended fields:
+
+```json
 {
-  "exported_at": "2026-05-19T...",
-  "total_images": 2847,
-  "classes": {
-    "streetwear": 312,
-    "old_money": 287,
-    "dark_academia": 198,
-    ...
-  }
+  "description": "monochrome black technical outfit with cargo pockets and layered jacket",
+  "suggested_vibes": [{"vibe": "techwear", "confidence": 0.82}],
+  "clothing_type": "full_outfit",
+  "quality_flags": ["ok"]
 }
 ```
 
 **Acceptance criteria**:
-- Classes with < `--min-per-class` images are excluded (too few for training)
-- No duplicates (enforced by phash) in output
-- `manifest.json` written alongside dataset
+- VLM output is schema-validated.
+- Bad JSON is retried or marked for manual-only review.
+- Human-edited descriptions are stored as the final training text.
 
 ---
 
-### TASK-AI-06 · Scraper requirements file `scripts/requirements_scraper.txt` — 15min
+## Medium Priority - Dataset Export and Training
 
-```
-praw>=7.7.0
-requests>=2.31.0
-imagehash>=4.3.1
-Pillow>=10.0.0
-python-telegram-bot>=21.0
-playwright>=1.40.0
-```
+### TASK-AI-09 - Export Vibe Dataset `pipeline/export_dataset.py` - 4h
 
-Separate from the service `requirements.txt` — scraper runs outside Docker.
+**Goal**: Export approved examples into a training-ready multimodal dataset.
 
----
+Output:
 
-## 🟡 Phase 1 — Model Training (after ~500 images/class approved)
-
-### TASK-AI-07 · DINOv2 Style Classifier `scripts/train/train_classifier.py` — 1 day
-
-**Goal**: Fine-tune DINOv2-Base on the exported dataset to validate that style classes are learnable.
-
-```python
-# torch, torchvision, timm
-import torch
-import timm
-from torchvision import datasets, transforms
-
-model = timm.create_model("vit_base_patch14_dinov2", pretrained=True, num_classes=N_STYLES)
-
-# Training config:
-# LR: 1e-4 for head, 1e-5 for backbone
-# Epochs: 20, Batch: 32
-# Augmentation: RandomHorizontalFlip, ColorJitter, RandomCrop
-# Validation: 20% stratified split
+```text
+dataset/vibe_v1/
+├── images/
+├── train.jsonl
+├── valid.jsonl
+├── test.jsonl
+└── manifest.json
 ```
 
-Target: **top-1 accuracy > 70%** on validation set. If < 50%, data quality problem — check Telegram labels.
+JSONL row:
+
+```json
+{
+  "image_path": "images/abc.jpg",
+  "vibe": "old_money",
+  "label": 1,
+  "description": "tailored navy blazer, white shirt, classic loafers",
+  "source": "pinterest",
+  "review_status": "approved"
+}
+```
 
 **Acceptance criteria**:
-- `python scripts/train/train_classifier.py --dataset dataset/ --epochs 20` runs to completion
-- Checkpoint saved to `checkpoints/dinov2_style_v1.pth`
-- `val_acc` printed per epoch
-- Confusion matrix saved to `checkpoints/confusion_matrix_v1.png`
+- Stratified train/valid/test split by vibe.
+- Minimum per-vibe threshold enforced.
+- Ambiguous rows excluded from v1 training but saved separately.
 
 ---
 
-### TASK-AI-08 · Hard Negative Mining `scripts/train/mine_hard_negatives.py` — 4h
+### TASK-AI-10 - Hard Negative Mining `pipeline/train/mine_hard_negatives.py` - 1 day
 
-**Goal**: Find visually similar images from different style classes (the hardest training negatives).
+**Goal**: Build negative pairs/triples where the wrong vibe is plausible.
 
-```python
-# Strategy:
-# 1. Extract DINOv2 embeddings for all images
-# 2. Build FAISS index
-# 3. For each image in class A, find top-K nearest neighbours in other classes
-# 4. Store (anchor, positive, hard_negative) triplets in hard_triplets.csv
+Strategy:
+- Embed all approved images.
+- For each image, find nearest neighbors from other vibes.
+- Prioritize ambiguous vibe pairs from `vibes.yaml`.
+- Ask humans to review mined negatives before using them as strong labels.
 
-import faiss, numpy as np
+**Acceptance criteria**:
+- Produces `hard_negatives.jsonl`.
+- Includes `anchor_image`, `positive_vibe`, `negative_vibe`, `negative_image`, and distance.
+- Samples are reviewable in Telegram.
 
-def mine_hard_negatives(embeddings: dict, labels: dict, k: int = 10):
-    """embeddings: {img_id: np.array(768)}, labels: {img_id: style_str}"""
-    index = faiss.IndexFlatL2(768)
-    ids = list(embeddings.keys())
-    vecs = np.stack([embeddings[i] for i in ids]).astype("float32")
-    index.add(vecs)
-    
-    triplets = []
-    for i, anchor_id in enumerate(ids):
-        anchor_label = labels[anchor_id]
-        _, neighbour_idxs = index.search(vecs[i:i+1], k + 1)
-        for nidx in neighbour_idxs[0][1:]:  # skip self
-            neg_id = ids[nidx]
-            if labels[neg_id] != anchor_label:  # different style = hard negative
-                triplets.append((anchor_id, neg_id))
-                break
-    return triplets
+---
+
+### TASK-AI-11 - Train Vibe-Conditioned Classifier `pipeline/train/train_vibe_classifier.py` - 2 days
+
+**Goal**: Train the first model for:
+
+```text
+image + vibe text -> compatible / non-compatible / uncertain
 ```
 
----
+Recommended approach:
+- V0 without VLM: train `image -> vibe class` from approved scrape labels.
+- Build compatible/non-compatible labels from `requested_vibe == reviewed_vibe`.
+- Add random cross-vibe negatives first.
+- Add reviewed hard negatives later.
+- Then upgrade to SigLIP/OpenCLIP/FashionCLIP-like multimodal scoring with optional descriptions.
 
-### TASK-AI-09 · Connect trained embeddings to AI service — 3h
-
-**Goal**: Load DINOv2 checkpoint in ai-service and use embeddings for recommendations instead of Jaccard.
-
-- Load checkpoint in `main.py` lifespan
-- Add `POST /ai/embed-item` (internal) — encodes an image URL → stores embedding in `SwipeItem.embedding`
-- Update `/ai/recommendations` to use cosine similarity on embeddings instead of tag Jaccard
-
----
-
-## 🟢 Phase 2 — Metric Learning (after Phase 1 accuracy > 70%)
-
-- [ ] **SupCon loss training** — replace classifier head with contrastive loss (SupConLoss)
-- [ ] **FAISS index for production** — `GET /ai/similar?item_id=X`
-- [ ] **Visual similarity swipe feed** — `GET /swipe/feed?similar_to=ITEM_ID`
-- [ ] **Vibe match scoring** — score uploaded outfit against active vibe theme
+**Acceptance criteria**:
+- Prints per-vibe precision/recall/F1.
+- Saves confusion matrix.
+- Evaluates hard-negative accuracy.
+- Keeps rule-based recommender as production fallback.
 
 ---
 
-## 🟢 Low Priority / Future
+### TASK-AI-12 - Contrastive Fine-tuning `pipeline/train/train_contrastive.py` - 2 days
 
-- [ ] **Pinterest scraper** (Playwright) — higher quality than Reddit but harder to build
-- [ ] **SerpAPI Google Images** — broader coverage, paid
-- [ ] **Clothing type auto-labeling** — zero-shot with CLIP during Telegram review
-- [ ] **EVA-CLIP / SigLIP backbone** — upgrade if DINOv2 accuracy plateaus
-- [ ] **Outfit compatibility scoring** — top+bottom compatibility (needs taxonomy enforcement)
+**Goal**: Improve retrieval and clustering so vibe-compatible images are near each other semantically and visually.
 
----
+Losses to evaluate:
+- Supervised contrastive loss.
+- Binary vibe compatibility loss.
+- Optional text-image alignment distillation from VLM descriptions.
 
-## Technical Debt (existing AI service)
-
-- [ ] Make AI endpoints async (httpx.AsyncClient)
-- [ ] Cache style profile (TTL 5min)
-- [ ] Pagination for recommendations
+**Acceptance criteria**:
+- Retrieval top-K by vibe improves over zero-shot baseline.
+- Hard negatives separate better than the classifier-only baseline.
 
 ---
 
-## Done ✅
+### TASK-AI-13 - AI Service Integration - 1 day
 
-- [x] Swipe feed (unseen items, random order)
-- [x] Swipe actions (like/dislike/superlike/save)
-- [x] Swipe stats endpoint
-- [x] Auto-seed 20 items on startup
-- [x] Style profile (tag frequency)
-- [x] Jaccard tag-similarity recommendations
-- [x] Dev seed endpoint (`POST /swipe/seed?count=N`)
-- [x] Middleware, logging, health check
+**Goal**: Add vibe-aware scoring behind the current ai-service.
+
+Endpoints:
+- `POST /ai/vibe-score`
+- `POST /ai/embed-item` internal
+- `GET /ai/recommendations?vibe=old_money`
+
+Rules:
+- Keep tag/Jaccard fallback.
+- Do not block service startup if model weights are missing.
+- Log model version in responses.
+
+---
+
+## Low Priority / Later
+
+- Outfit-level pooling for multi-image posts.
+- User-personalized vibe adapters.
+- Active learning: send low-confidence production examples to Telegram.
+- Larger EVA-CLIP / SigLIP fine-tune if v1 plateaus.
+- Segmentation-assisted item decomposition for full outfit photos.
+
+---
+
+## Technical Debt
+
+- Make AI endpoints async.
+- Cache style profile.
+- Add pagination to recommendations.
+- Move large dataset paths and model registry into config.
+
+---
+
+## Done
+
+- Swipe feed.
+- Swipe actions.
+- Swipe stats endpoint.
+- Auto-seed items on startup.
+- Style profile from tags.
+- Jaccard tag-similarity recommendations.
+- Prior FashionCLIP + Polyvore experiment recorded as baseline attempt.
 
 ---
 
 ## Quick Start for AI Team
 
 ```bash
-# 1. Copy env template
-cp .env.example .env
-# Fill in: REDDIT_CLIENT_ID, REDDIT_CLIENT_SECRET, TELEGRAM_BOT_TOKEN, TELEGRAM_APPROVAL_CHAT_ID
+# 1. Create vibe taxonomy
+python -m pipeline.taxonomy.validate pipeline/taxonomy/vibes.yaml
 
-# 2. Install scraper dependencies (separate from service deps)
-pip install -r scripts/requirements_scraper.txt
+# 2. Install pipeline dependencies
+pip install -r pipeline/requirements.txt
 
-# 3. Scrape Reddit (start with streetwear)
-python scripts/scraper/reddit_scraper.py --keyword streetwear --limit 300
+# 3. Scrape candidates from approved sources
+python -m pipeline.scraper.style_image_scraper --vibe old_money --limit 50
 
-# 4. Send to Telegram for review
-python scripts/telegram/bot.py --send 50
+# 4. Optional: prelabel with local VLM
+python -m pipeline.vlm.prelabel --limit 100
 
-# 5. Start Telegram callback listener (keep running in background)
-python scripts/telegram/bot.py --listen
+# 5. Send to Telegram review
+python -m pipeline.telegram.bot --send 50
+python -m pipeline.telegram.bot --listen
 
-# 6. Check progress
-python scripts/scraper/db.py --stats
-# Output: ✅ 150 approved / ❌ 43 rejected / ⏳ 307 pending
-
-# 7. When ready (≥500 approved per class), export
-python scripts/export_dataset.py --min-per-class 100 --output dataset/
+# 6. Export reviewed data
+python -m pipeline.export_dataset --min-per-vibe 300 --output dataset/vibe_v1/
 ```

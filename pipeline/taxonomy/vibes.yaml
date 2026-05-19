@@ -1,0 +1,212 @@
+vibes:
+  - id: streetwear
+    display_name: Streetwear
+    positive_cues:
+      - oversized silhouettes
+      - sneakers
+      - hoodies
+      - graphic tees
+      - layered casual styling
+    negative_cues:
+      - formal tailoring
+      - evening gowns
+      - cottage florals
+      - heritage preppy styling
+      - office minimalism
+    ambiguous_with:
+      - techwear
+      - y2k
+      - gorpcore
+    queries:
+      - streetwear outfit aesthetic
+      - streetwear fashion editorial outfit
+      - streetwear outfit men women
+  - id: old_money
+    display_name: Old Money
+    positive_cues:
+      - tailored blazer
+      - neutral palette
+      - loafers
+      - knitwear
+      - classic understated styling
+    negative_cues:
+      - loud logos
+      - distressed streetwear
+      - neon clubwear
+      - tactical techwear
+      - cartoon graphics
+    ambiguous_with:
+      - quiet_luxury
+      - preppy
+    queries:
+      - old money outfit aesthetic
+      - old money style outfit
+      - old money fashion editorial
+  - id: dark_academia
+    display_name: Dark Academia
+    positive_cues:
+      - tweed
+      - dark wool coat
+      - plaid trousers
+      - turtleneck
+      - vintage scholarly styling
+    negative_cues:
+      - bright athleisure
+      - beachwear
+      - neon streetwear
+      - minimal clean girl styling
+      - futuristic utility wear
+    ambiguous_with:
+      - old_money
+      - preppy
+    queries:
+      - dark academia outfit aesthetic
+      - dark academia fashion outfit
+      - dark academia style editorial
+  - id: techwear
+    display_name: Techwear
+    positive_cues:
+      - black technical layers
+      - cargo pockets
+      - waterproof shell
+      - tactical straps
+      - utility silhouette
+    negative_cues:
+      - classic preppy blazer
+      - cottagecore dress
+      - pastel clean styling
+      - formal eveningwear
+      - bohemian prints
+    ambiguous_with:
+      - streetwear
+      - gorpcore
+    queries:
+      - techwear outfit aesthetic
+      - black techwear outfit
+      - technical streetwear fashion outfit
+  - id: clean_girl
+    display_name: Clean Girl
+    positive_cues:
+      - minimal basics
+      - slick hair styling
+      - neutral athleisure
+      - simple gold jewelry
+      - fresh polished outfit
+    negative_cues:
+      - heavy grunge layers
+      - tactical techwear
+      - maximalist prints
+      - dark academic tweed
+      - loud streetwear graphics
+    ambiguous_with:
+      - minimalist
+      - quiet_luxury
+    queries:
+      - clean girl outfit aesthetic
+      - clean girl style fashion
+      - clean girl outfit ideas
+  - id: quiet_luxury
+    display_name: Quiet Luxury
+    positive_cues:
+      - premium basics
+      - refined tailoring
+      - subtle texture
+      - neutral palette
+      - logo-free styling
+    negative_cues:
+      - loud branding
+      - distressed denim streetwear
+      - neon clubwear
+      - costume-like styling
+      - tactical straps
+    ambiguous_with:
+      - old_money
+      - clean_girl
+      - minimalist
+    queries:
+      - quiet luxury outfit aesthetic
+      - quiet luxury fashion outfit
+      - understated luxury outfit
+  - id: gorpcore
+    display_name: Gorpcore
+    positive_cues:
+      - hiking outerwear
+      - trail sneakers
+      - fleece
+      - technical shell
+      - outdoors utility styling
+    negative_cues:
+      - formal suiting
+      - clean girl athleisure
+      - eveningwear
+      - dark academia library styling
+      - old money loafers
+    ambiguous_with:
+      - techwear
+      - streetwear
+    queries:
+      - gorpcore outfit aesthetic
+      - gorpcore fashion outfit
+      - outdoor technical fashion outfit
+  - id: y2k
+    display_name: Y2K
+    positive_cues:
+      - low rise silhouettes
+      - baby tee
+      - metallic details
+      - playful accessories
+      - early 2000s styling
+    negative_cues:
+      - understated tailoring
+      - dark academia tweed
+      - quiet luxury basics
+      - hiking utility wear
+      - classic old money styling
+    ambiguous_with:
+      - streetwear
+      - maximalist
+    queries:
+      - y2k outfit aesthetic
+      - y2k fashion outfit
+      - early 2000s outfit style
+  - id: preppy
+    display_name: Preppy
+    positive_cues:
+      - pleated skirt
+      - polo shirt
+      - varsity sweater
+      - loafers
+      - collegiate styling
+    negative_cues:
+      - tactical black techwear
+      - distressed streetwear
+      - bohemian festival styling
+      - neon clubwear
+      - gorpcore hiking shell
+    ambiguous_with:
+      - old_money
+      - dark_academia
+    queries:
+      - preppy outfit aesthetic
+      - preppy fashion outfit
+      - collegiate preppy style
+  - id: cottagecore
+    display_name: Cottagecore
+    positive_cues:
+      - floral dress
+      - soft natural fabrics
+      - romantic sleeves
+      - prairie styling
+      - countryside palette
+    negative_cues:
+      - black technical outfit
+      - formal office tailoring
+      - loud streetwear graphics
+      - metallic y2k clubwear
+      - minimalist athleisure
+    ambiguous_with:
+      - bohemian
+    queries:
+      - cottagecore outfit aesthetic
+      - cottagecore fashion outfit
+      - romantic countryside outfit

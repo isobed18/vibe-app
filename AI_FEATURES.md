@@ -1,344 +1,320 @@
-# Vibe App — AI Features Guide
+# Vibe App - AI Features Guide
 
-> AI service deep-dive. Read `PROJECT_OVERVIEW.md` first, then `TASKS_AI.md` for the work queue.
+> AI recommendation and style-understanding plan. Read `PROJECT_OVERVIEW.md` first, then `TASKS_AI.md` for the work queue.
 
 ---
 
 ## Strategic Direction
 
-We are building a **style-aware fashion embedding model** — not a generic recommender.
+We are not building a generic fashion compatibility model.
 
-**Goal**: A model that understands *aesthetic style* (not just item categories or brand logos):
-- "This outfit is *old money*"
-- "This item belongs in *dark academia* space"
-- "These two pieces are *streetwear*-compatible"
+Fashion compatibility is subjective. A single global rule like "these two items match" is weak because it changes by user taste, culture, trend, context, and intended aesthetic. The tractable problem for Vibe is narrower and stronger:
 
-**Approach chosen**: **Pure style-based learning** — scrape images by style keyword, label via Telegram human-in-the-loop, train style embeddings.
+**Goal**: build a style-aware model that can decide whether an image or outfit is compatible with a requested **vibe**.
 
-**Why not luxury brand imitation**: Brand outfits are cleaner supervision but too narrow. Style keywords generalise better and cover real user behaviour.
+Examples:
+- "Does this outfit fit old money?"
+- "Is this item compatible with dark academia?"
+- "Which candidate is the least compatible with clean girl?"
+- "Given this user's taste history, which vibe labels are becoming personal positives?"
+
+The model must learn both:
+- **Visual fit**: silhouette, garment type, color palette, texture, styling, outfit composition.
+- **Semantic fit**: vibe keywords, descriptions, local fashion language, and human explanations.
+
+The output should support compatible / non-compatible decisions conditioned on a style label, not one universal compatibility score.
 
 ---
 
-## Phase 0 — Data Pipeline (AI Team's First Priority)
+## Decision Notes
 
-Before any model training, we need a labeled image dataset. The pipeline is:
+### Why Polyvore + FashionCLIP was not enough
+
+The repository already tried FashionCLIP + Polyvore fine-tuning. Polyvore has outfit descriptions and user-created compatible/non-compatible data, but the result was not satisfying for the product goal.
+
+The likely reason: Polyvore compatibility is mostly **outfit co-occurrence compatibility**, not **vibe-conditioned style understanding**. It helps with "does this top go with this bottom?" but it does not reliably answer "does this outfit express old money, techwear, y2k, or clean girl?"
+
+FashionCLIP is useful for retrieval and text-image alignment, but it often stays too close to surface semantics such as item type, color, or common product tags. We should keep CLIP-like models as a component, not treat them as the full answer.
+
+### What changes now
+
+The main training signal becomes:
+
+```text
+(image or outfit, vibe label, optional description) -> compatible | non-compatible | uncertain
+```
+
+That means the dataset must contain:
+- Positive examples for each vibe.
+- Hard negative examples that are visually close but stylistically wrong.
+- Human-reviewed labels.
+- Text descriptions that explain why an image does or does not fit a vibe.
+
+---
+
+## Target Pipeline
 
 ```
-[Scraper] → [Dedup] → [Telegram approval bot] → [Labeled dataset] → [Model training]
+Vibe taxonomy
+    -> Source discovery
+    -> Scrape/download candidates
+    -> Deduplicate + quality filters
+    -> Telegram human review
+    -> Optional local VLM pre-label/description
+    -> Dataset export
+    -> Multimodal training
+    -> Evaluation by vibe
+    -> AI service integration
 ```
 
-### Step 1 — Scraping
+### Phase 0 - Vibe Taxonomy
 
-**Style keywords to scrape** (start with these, expand later):
+Define the first version of the app's style language. These are "vibe" labels, not generic product categories.
 
-| Tier | Keywords |
+| Tier | Vibes |
 |---|---|
-| Core | streetwear, old money, dark academia, techwear, clean girl |
-| Expansion | quiet luxury, gorpcore, y2k, preppy, cottagecore |
-| Aesthetic | bohemian, minimalist, maximalist, coastal grandmother, mob wife |
+| Core | streetwear, old_money, dark_academia, techwear, clean_girl |
+| Expansion | quiet_luxury, gorpcore, y2k, preppy, cottagecore |
+| Later | bohemian, minimalist, maximalist, coastal_grandmother, mob_wife |
 
-**Sources** (in order of implementation ease):
+Each vibe needs a short definition file:
 
-| Source | Method | Notes |
+```yaml
+id: old_money
+display_name: Old Money
+positive_cues:
+  - tailored pieces
+  - restrained palette
+  - classic knitwear
+negative_cues:
+  - loud logos
+  - heavily distressed streetwear
+  - neon clubwear
+ambiguous_with:
+  - quiet_luxury
+  - preppy
+```
+
+This taxonomy matters because labels without definitions drift quickly.
+
+### Phase 1 - Data Acquisition
+
+Sources should be prioritized by visual quality and relevance to style labels.
+
+| Source | Role | Notes |
 |---|---|---|
-| Reddit fashion subreddits | Reddit API (free, PRAW) | r/malefashionadvice, r/femalefashionadvice, r/streetwear, r/oldmoney, r/DarkAcademia |
-| Pinterest | Playwright browser automation | Requires handling infinite scroll + login wall |
-| Google Images | SerpAPI or Playwright | SerpAPI is paid but reliable |
-| Unsplash | Free API | `GET /search/photos?query=streetwear` — good quality, CC0 license |
+| Pinterest | Primary discovery source | Strong style boards, high vibe density, requires careful scraping and approval. |
+| Google Images | Broad candidate discovery | Use query templates and strict review because noise is high. |
+| Fashion/editorial sites | High-quality reference data | Vogue, Who What Wear, Hypebeast, Highsnobiety, lookbooks, brand editorials when allowed. |
+| Brand/lookbook pages | Structured garment/outfit data | Zara, H&M, Uniqlo, SSENSE, etc. Useful for outfit composition and product metadata. |
+| Open datasets | Supplemental supervision | Use for attributes, segmentation, and compatibility baselines, not as the main style truth. |
 
-**Target**: 500–1000 images per style keyword, 10 keywords = ~7,000 images minimum.
+### Phase 2 - Human-in-the-loop Telegram Layer
 
-### Step 2 — Deduplication
+Every scraped candidate enters a review queue before training.
 
-Perceptual hashing prevents storing near-duplicate images (same photo, different crop/compression).
+Reviewer sees:
+- Image.
+- Proposed vibe label.
+- Source URL/domain.
+- Optional local VLM description.
+- Optional VLM suggested labels.
 
-```python
-# Library: imagehash (pip install imagehash Pillow)
-import imagehash
-from PIL import Image
+Reviewer actions:
+- Approve.
+- Reject.
+- Relabel to another vibe.
+- Mark as ambiguous.
+- Edit description.
+- Add clothing type if needed.
 
-def is_duplicate(img_path: str, seen_hashes: set, threshold: int = 5) -> bool:
-    """Return True if image is too similar to one already seen."""
-    h = imagehash.phash(Image.open(img_path))
-    for seen in seen_hashes:
-        if h - seen <= threshold:   # Hamming distance ≤ 5 = near-duplicate
-            return True
-    seen_hashes.add(h)
-    return False
+Store both original and final labels:
+
+```sql
+CREATE TABLE images (
+    id TEXT PRIMARY KEY,
+    url TEXT UNIQUE,
+    local_path TEXT,
+    source TEXT,
+    source_query TEXT,
+    proposed_vibe TEXT,
+    final_vibe TEXT,
+    status TEXT DEFAULT 'pending',
+    description TEXT,
+    clothing_type TEXT,
+    phash TEXT,
+    reviewed_by TEXT,
+    reviewed_at TEXT,
+    created_at TEXT
+);
 ```
 
-Store hashes in `scraper.db` — SQLite table `image_hashes(url TEXT, phash TEXT, style_keyword TEXT, status TEXT)`.
+Approved images are positives for `final_vibe`. Rejected images can become negatives only if the reviewer marks why they are wrong; blind rejects should not be used as strong negatives.
 
-### Step 3 — Telegram Approval Bot
+### Phase 3 - Local VLM / LLM Decision
 
-**Purpose**: Human review before images enter the training dataset.  
-An image that looks like "streetwear" on Google Images may actually be a meme, low quality, or mislabeled.
+LLM/VLM integration is not mandatory for the first dataset pass, but it is likely valuable.
 
-**Workflow**:
+Recommended use:
+- A local vision model pre-filters obvious junk.
+- It writes short descriptions: "black oversized cargo outfit, technical jacket, monochrome palette".
+- It suggests likely vibe labels and confidence.
+- Human reviewer approves, edits, or rejects.
 
-```
-Scraper stores image → Bot sends to Telegram channel
-                                ↓
-            Reviewer sees: image + scraped style keyword
-                                ↓
-              [✅ Approve] [❌ Reject] [🏷 Relabel ▸ ...]
-                                ↓
-         Approved → status="approved" in DB
-         Rejected → status="rejected" (never used for training)
-         Relabeled → status="approved", label=new_label
-```
+This creates knowledge distillation data:
 
-**Telegram bot setup** (python-telegram-bot library):
-
-```python
-# Bot receives inline keyboard callbacks:
-# callback_data: "approve:{image_id}" | "reject:{image_id}" | "relabel:{image_id}:{new_label}"
-
-async def handle_callback(update, context):
-    query = update.callback_query
-    parts = query.data.split(":")
-    action = parts[0]
-    image_id = parts[1]
-
-    if action == "approve":
-        db.update_status(image_id, "approved")
-    elif action == "reject":
-        db.update_status(image_id, "rejected")
-    elif action == "relabel":
-        db.update_status(image_id, "approved", label=parts[2])
-
-    await query.answer("✅ Logged")
+```text
+image -> human-approved vibe label
+image -> human-edited natural language description
+image + vibe -> compatible/non-compatible explanation
 ```
 
-**Telegram environment variables** (add to `.env`):
+Later, a smaller CLIP/SigLIP-style model can learn from these descriptions and labels.
 
-```
-TELEGRAM_BOT_TOKEN=your_bot_token_here
-TELEGRAM_APPROVAL_CHAT_ID=your_channel_or_group_id
-```
+### Phase 4 - Model Strategy
 
-**Throughput**: One reviewer can process ~200 images/hour with inline buttons. Target: 500 approved images per style label before starting training.
+Use a multimodal, vibe-conditioned architecture rather than a pair-only outfit model.
 
-### Step 4 — Dataset Export
+### Minimum baseline without VLM
 
-Once enough images are approved, export training dataset:
+The first useful model should not wait for a perfect VLM or expert fashion reviewers.
 
-```python
-# scripts/export_dataset.py
-# Output structure:
-dataset/
-├── streetwear/
-│   ├── img_001.jpg
-│   ├── img_002.jpg
-│   └── ...
-├── old_money/
-│   └── ...
-└── dark_academia/
-    └── ...
-```
+Base assumptions:
+- Scraper proposes the vibe from the search query.
+- Human review only checks: "is this actually a fashion image and not completely unrelated?"
+- Human can reject junk or relabel obvious misses, but does not need to write descriptions.
+- VLM descriptions are optional and can be added later.
 
-Each directory = one style class. This format works directly with `ImageFolder` in PyTorch/torchvision.
+Training v0:
+1. Approved images become positive examples for their reviewed vibe.
+2. Random images from distant vibes become easy negatives.
+3. Nearest-neighbor images from ambiguous vibes become hard negatives after a second review pass.
+4. Train `image -> vibe class` first to prove that style labels are learnable.
+5. Convert that into `image + vibe -> compatible/non-compatible` by scoring whether the requested vibe matches the predicted/retrieved vibe neighborhood.
+
+This baseline is intentionally simple. It answers: "Can our scraped + reviewed style keyword data produce a model that separates old_money from techwear/streetwear/etc. better than zero-shot CLIP?"
+
+Baseline path:
+1. Start with a strong image-text model backbone such as SigLIP, OpenCLIP, FashionCLIP variant, or EVA-CLIP if hardware allows.
+2. Train a projection/head for vibe-conditioned binary classification:
+   - input: image embedding + text/vibe embedding
+   - output: compatible, non-compatible, uncertain
+3. Train with supervised contrastive loss so same-vibe examples cluster while hard negatives separate.
+4. Add outfit-level pooling for multiple images/items.
+
+Important: CLIP-based does not mean "use zero-shot CLIP and stop." It means use a multimodal backbone, then fine-tune or distill on our human-reviewed vibe dataset.
+
+### Phase 5 - Hard Negatives
+
+Hard negatives are central.
+
+For each vibe:
+- Positive: approved examples for that vibe.
+- Easy negative: random examples from distant vibes.
+- Hard negative: visually similar images from a different vibe.
+- Human negative: reviewer says "not this vibe" and optionally chooses the correct vibe.
+
+Examples:
+- `old_money` vs `quiet_luxury`: visually close, semantic difference matters.
+- `techwear` vs `streetwear`: black outfit overlap, function/detail difference matters.
+- `clean_girl` vs `minimalist`: close palette, different styling cues.
+
+Do not build negatives only from item category mismatch. A shoe and a coat are different structures, not necessarily different style.
+
+### Phase 6 - Evaluation
+
+Evaluation must match the product goal.
+
+Metrics:
+- Per-vibe binary AUC / F1.
+- Confusion matrix across vibes.
+- Hard-negative accuracy.
+- Retrieval: given a vibe text, do top K results fit the vibe?
+- Human spot check: 50 random predictions per release.
+- User-feedback proxy after launch: superlike/save rate by predicted vibe.
+
+Do not promote a model only because generic compatibility improved on Polyvore. Polyvore remains a regression benchmark, not the north star.
 
 ---
 
-## Phase 1 — Model Training
+## Candidate External Datasets
 
-### Backbone choice
+Use these as supplemental sources:
 
-Based on our Reddit post discussion, **do not use FashionCLIP** for style understanding:
-- FashionCLIP learns semantic similarity (item type, color), not aesthetic style
-- It confuses "black blazer = old money" with "black blazer = streetwear"
+| Dataset | Best use |
+|---|---|
+| Polyvore Outfits | Compatibility baseline, FITB, regression checks. |
+| Fashionpedia | Clothing segmentation and fine-grained attributes. |
+| DeepFashion / DeepFashion Multimodal | Category and attribute grounding; not style/vibe supervision. |
+| Pinterest Fashion Compatibility style datasets, if license allows | Scene-product compatibility and richer real-world visuals. |
 
-**Recommended backbone**: **DINOv2-Base** (ViT-B/14)
-
-| Model | Params | Why |
-|---|---|---|
-| DINOv2-Base | 86M | Self-supervised, strong visual features, no text bias |
-| SigLIP | 400M+ | Good but overkill for Phase 1 |
-| EVA-CLIP | 1B+ | GPU-heavy, save for Phase 3 |
-| FashionCLIP | 149M | ❌ Too semantic, not aesthetic |
-
-### Training approach — Supervised style classification first
-
-Phase 1 = simple classifier to validate that the data pipeline works.
-
-```python
-# Supervised: DINOv2 backbone + linear head → N style classes
-# Loss: CrossEntropyLoss
-# Batch: 32, LR: 1e-4, Epochs: 20
-# Target metric: top-1 accuracy > 70% on held-out validation set
-```
-
-### Phase 2 — Metric learning
-
-Once the classifier works, switch to **contrastive learning** for embeddings:
-
-**Loss**: SupConLoss (Supervised Contrastive Loss)
-- Positive pairs = same style keyword
-- Hard negatives = visually similar items from different styles (e.g. two black jackets, different aesthetics)
-
-**Hard negative strategy** (from Reddit discussion):
-1. Train Phase 1 classifier first
-2. Find items where classifier is confused (low confidence, wrong prediction) → these are natural hard negatives
-3. Mine cross-style pairs with high visual similarity (small L2 distance in DINOv2 embedding space) but different style labels
-
-```python
-# Hard negative mining: for each anchor in style A,
-# find the item in style B with SMALLEST DINOv2 embedding distance
-# These are "visually similar but stylistically different" — ideal hard negatives
-```
-
-### Clothing taxonomy
-
-Required for triplet construction (don't compare top vs pants as negatives — they're incompatible by structure, not style):
-
-```
-Level 1 (required):
-  outerwear | tops | bottoms | dresses | footwear | accessories
-
-Level 2 (optional later):
-  tops → shirt | tee | hoodie | blouse | knit
-  bottoms → jeans | trousers | shorts | skirt
-  outerwear → jacket | coat | blazer
-```
-
-Add `clothing_type` column to `ImageMetadata` DB table. Auto-label with a zero-shot classifier (DINOv2 + CLIP) or manually during Telegram approval step.
+Before use, verify license, image availability, and whether the annotations actually map to Vibe's style labels.
 
 ---
 
 ## Current AI Service State
 
-The `ai-service` (`:8004`) currently runs a **rule-based recommender** — no ML, no GPU.  
-It works and is production-ready as a placeholder.
+The `ai-service` (`:8004`) currently runs a rule-based recommender. It is a placeholder and should stay until the first vibe-aware model is measurable.
 
-### What exists
+Current behavior:
+- Swipe feed.
+- Swipe actions.
+- Swipe stats.
+- Style profile from tags.
+- Jaccard tag-similarity recommendations.
 
-| Feature | Status | Notes |
-|---|---|---|
-| Swipe feed | ✅ Done | Filters already-swiped items |
-| Swipe actions (like/dislike/superlike/save) | ✅ Done | |
-| Swipe stats | ✅ Done | |
-| 20 seed items on startup | ✅ Done | |
-| Style profile | ✅ Done | Tag frequency counts |
-| Recommendations | ✅ Done | Jaccard tag similarity — basic but works |
-
-### Current recommendation algorithm
-
-```python
-# ai_svc/routers/ai.py → /ai/recommendations
-# 1. Liked item IDs → extract style_tags → liked_tags set
-# 2. For unseen items: score = Jaccard(liked_tags, item_tags)
-# 3. Return top-N by score
-```
-
-This **stays in production** until Phase 1 model is ready to replace it.
+The replacement should be incremental:
+1. Keep tag-based recommendations as fallback.
+2. Add an internal endpoint for embedding images/items.
+3. Add vibe-conditioned scoring.
+4. Use the model only when confidence is high.
+5. Log human/user feedback for the next training cycle.
 
 ---
 
-## SwipeItem DB Model
-
-```python
-class SwipeItem(Base):
-    id           = Column(String, PK)
-    name         = Column(String)
-    image_url    = Column(String)
-    category     = Column(String)      # outerwear/tops/bottoms/shoes/dresses/accessories
-    subcategory  = Column(String, nullable=True)
-    brand        = Column(String, nullable=True)
-    style_tags   = Column(Text)        # JSON array: ["streetwear", "techwear"]
-    colors       = Column(Text)        # JSON array: ["black", "grey"]
-    pattern      = Column(String, nullable=True)
-    season       = Column(String, nullable=True)
-    formality    = Column(String, nullable=True)
-    price        = Column(Float, nullable=True)
-    source       = Column(String)      # "seed" | "scraped" | "user"
-    embedding    = Column(Text, nullable=True)  # reserved: DINOv2 vector (JSON)
-```
-
----
-
-## API Endpoints (current)
+## File Reference - New Pipeline Target
 
 ```
-GET  /swipe/feed?limit=20&category=tops
-POST /swipe/
-     Body: {item_id, action: "like"|"dislike"|"superlike"|"save"}
-GET  /swipe/stats
-GET  /ai/style-profile
-GET  /ai/recommendations?limit=10
-POST /swipe/seed?count=N    # dev only, no auth
-```
-
----
-
-## Infrastructure Requirements
-
-| Phase | GPU | RAM | Storage |
-|---|---|---|---|
-| Phase 0 (scraping + Telegram) | None | 2GB | ~10GB for images |
-| Phase 1 (DINOv2 classifier) | Recommended (8GB VRAM) | 16GB | +5GB checkpoints |
-| Phase 2 (metric learning) | Required (16GB VRAM) | 32GB | +10GB |
-
-**Minimum for Phase 0**: Any laptop. Scraping + Telegram bot runs on CPU.
-
----
-
-## File Reference — Current AI Service
-
-```
-services/ai-service/
-├── main.py
-├── ai_svc/
-│   ├── config.py
-│   ├── database.py            WAL mode SQLite
-│   ├── core/
-│   │   ├── auth.py
-│   │   └── middleware.py
-│   ├── models/
-│   │   └── swipe.py           SwipeItem, SwipeAction
-│   ├── routers/
-│   │   ├── swipe.py
-│   │   └── ai.py
-│   └── schemas/
-│       └── swipe.py
-```
-
-## File Reference — Scraping Pipeline (to be created)
-
-```
-scripts/
+pipeline/
+├── taxonomy/
+│   └── vibes.yaml
 ├── scraper/
-│   ├── __init__.py
-│   ├── reddit_scraper.py      PRAW-based Reddit image scraper
-│   ├── unsplash_scraper.py    Unsplash API scraper
-│   ├── pinterest_scraper.py   Playwright-based Pinterest scraper
-│   ├── dedup.py               pHash deduplication
-│   └── db.py                  scraper.db SQLite operations
+│   ├── pinterest_scraper.py
+│   ├── google_images_scraper.py
+│   ├── style_image_scraper.py
+│   ├── fashion_site_scraper.py
+│   ├── dataset_downloader.py
+│   ├── dedup.py
+│   └── db.py
 ├── telegram/
-│   ├── __init__.py
-│   ├── bot.py                 Telegram approval bot
-│   └── keyboards.py           Inline keyboard builder
-├── export_dataset.py          Export approved images to dataset/
-└── requirements_scraper.txt   praw, imagehash, Pillow, playwright, python-telegram-bot
+│   ├── bot.py
+│   └── keyboards.py
+├── vlm/
+│   ├── describe_image.py
+│   ├── prelabel.py
+│   └── prompts/
+├── export_dataset.py
+├── train/
+│   ├── train_vibe_classifier.py
+│   ├── train_contrastive.py
+│   ├── mine_hard_negatives.py
+│   └── evaluate_vibes.py
+└── requirements.txt
 ```
 
 ---
 
-## Environment Variables (new — add to .env)
+## Environment Variables
 
 ```bash
 # Telegram approval bot
 TELEGRAM_BOT_TOKEN=
 TELEGRAM_APPROVAL_CHAT_ID=
 
-# Reddit API (free — register at reddit.com/prefs/apps)
-REDDIT_CLIENT_ID=
-REDDIT_CLIENT_SECRET=
-REDDIT_USER_AGENT=vibe-scraper/1.0
-
-# Unsplash API (free tier: 50 req/hour)
-UNSPLASH_ACCESS_KEY=
-
-# SerpAPI (optional, paid — for Google Images)
+# Google Images via SerpAPI or another compliant provider
 SERPAPI_KEY=
+
+# Optional local VLM
+OLLAMA_HOST=http://localhost:11434
+VLM_MODEL=qwen2.5-vl:7b
 ```
