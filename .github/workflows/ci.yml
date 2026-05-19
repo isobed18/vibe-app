@@ -1,0 +1,83 @@
+name: Vibe Microservices CI
+
+on:
+  push:
+    branches: [main, master, feature/**, develop]
+  pull_request:
+    branches: [main, master]
+
+jobs:
+  # ── Lint ──────────────────────────────────────────────────────────────────
+  lint:
+    name: Lint Python services
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install ruff
+        run: pip install ruff==0.6.9
+
+      - name: Lint all service packages
+        run: |
+          ruff check services/user-service/user_svc/ \
+                       services/content-service/content_svc/ \
+                       services/league-service/league_svc/ \
+                       services/ai-service/ai_svc/ \
+                       --select E,F,W --ignore E501
+
+  # ── Integration tests ──────────────────────────────────────────────────────
+  integration-tests:
+    name: Integration tests (docker-compose)
+    runs-on: ubuntu-latest
+    needs: lint
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install test dependencies
+        run: pip install -r requirements-test.txt
+
+      - name: Start services
+        run: |
+          docker compose up -d --build
+          # Wait for services to be healthy (up to 90s)
+          echo "Waiting for services to start..."
+          for i in $(seq 1 30); do
+            if curl -sf http://localhost:8000/health > /dev/null 2>&1; then
+              echo "Gateway is up!"
+              break
+            fi
+            echo "Attempt $i/30 — waiting..."
+            sleep 3
+          done
+
+      - name: Verify all services are up
+        run: |
+          curl -sf http://localhost:8000/health || exit 1
+          curl -sf http://localhost:8001/health || exit 1
+          curl -sf http://localhost:8002/health || exit 1
+          curl -sf http://localhost:8003/health || exit 1
+          curl -sf http://localhost:8004/health || exit 1
+
+      - name: Run integration tests
+        env:
+          VIBE_TEST_URL: http://localhost:8000
+        run: pytest tests/ -v --tb=short -x
+
+      - name: Show service logs on failure
+        if: failure()
+        run: docker compose logs --tail=100
+
+      - name: Stop services
+        if: always()
+        run: docker compose down -v
