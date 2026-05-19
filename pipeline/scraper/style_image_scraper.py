@@ -140,17 +140,20 @@ def candidate_sources(query: str, limit: int, provider: str) -> list[dict]:
     if provider == "serpapi":
         return serpapi_image_urls(query, limit)
     if provider == "duckduckgo":
+        print("WARNING: duckduckgo provider is probe-only; every result needs human review.")
         return duckduckgo_image_urls(query, limit)
     if provider == "bing":
+        print("WARNING: bing provider is probe-only; every result needs human review.")
         return bing_image_urls(query, limit)
 
     results = serpapi_image_urls(query, limit)
     if results:
         return results
-    results = bing_image_urls(query, limit)
-    if results:
-        return results
-    return duckduckgo_image_urls(query, limit)
+
+    raise RuntimeError(
+        "No production image provider configured. Set SERPAPI_KEY or explicitly pass "
+        "--provider bing/duckduckgo for a noisy probe-only scrape."
+    )
 
 
 def extension_from_url(url: str) -> str:

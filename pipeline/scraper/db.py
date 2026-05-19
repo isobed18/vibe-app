@@ -109,6 +109,31 @@ def stats(conn: sqlite3.Connection) -> list[sqlite3.Row]:
     ).fetchall()
 
 
+def rows_for_review(
+    conn: sqlite3.Connection,
+    vibe: str | None = None,
+    status: str = "pending",
+    limit: int = 200,
+) -> list[sqlite3.Row]:
+    filters = ["status = ?"]
+    params: list[str | int] = [status]
+    if vibe:
+        filters.append("proposed_vibe = ?")
+        params.append(vibe)
+    params.append(limit)
+
+    return conn.execute(
+        f"""
+        SELECT id, url, local_path, source, source_query, proposed_vibe, description, created_at
+        FROM images
+        WHERE {" AND ".join(filters)}
+        ORDER BY created_at DESC
+        LIMIT ?
+        """,
+        params,
+    ).fetchall()
+
+
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--db", default=str(DEFAULT_DB_PATH))

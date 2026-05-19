@@ -79,6 +79,8 @@ Target sources:
 
 All scraped images enter the same candidate DB and must be reviewed before training.
 
+Generic no-key search fallbacks are audit/probe tools. Production collection should use controlled providers, allowed sources, or curated datasets, then pass through review.
+
 ### 3. Candidate DB + Dedup
 
 Path:

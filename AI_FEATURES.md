@@ -151,6 +151,8 @@ CREATE TABLE images (
 
 Approved images are positives for `final_vibe`. Rejected images can become negatives only if the reviewer marks why they are wrong; blind rejects should not be used as strong negatives.
 
+No-key generic image search fallbacks are only probe tools. If a provider returns random or unrelated images, those records stay pending/rejected and must not enter training exports.
+
 ### Phase 3 - Local VLM / LLM Decision
 
 LLM/VLM integration is not mandatory for the first dataset pass, but it is likely valuable.

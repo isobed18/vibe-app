@@ -146,6 +146,7 @@ Example query templates:
 - Uses `SERPAPI_KEY` or another compliant provider.
 - Stores image URL, page URL, query, and proposed vibe.
 - Quality filters remove tiny images, logos, obvious product-only thumbnails where not useful.
+- No-key generic search fallbacks are probe-only and must not be treated as training data.
 
 ---
 
@@ -366,6 +367,10 @@ pip install -r pipeline/requirements.txt
 
 # 3. Scrape candidates from approved sources
 python -m pipeline.scraper.style_image_scraper --vibe old_money --limit 50
+
+# No-key probe only; noisy, useful only to inspect what a source returns
+python -m pipeline.scraper.style_image_scraper --vibe old_money --limit 20 --provider bing
+python -m pipeline.scraper.export_review_html --vibe old_money
 
 # 4. Optional: prelabel with local VLM
 python -m pipeline.vlm.prelabel --limit 100

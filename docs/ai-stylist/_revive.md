@@ -42,6 +42,8 @@ Keep prior code and experiments as baselines. Do not optimize the new roadmap ar
 9. Convert it into vibe compatibility scoring, then train a stronger vibe-conditioned/contrastive model with hard negatives.
 10. Integrate behind `ai-service` with fallback to current tag-based recommender.
 
+Important: no-key generic search providers are probe-only. If they return unrelated images, that is expected; do not export those records into a training dataset.
+
 ## Next Move
 
 Start with `TASKS_AI.md`:
