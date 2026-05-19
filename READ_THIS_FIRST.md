@@ -38,7 +38,26 @@ Before touching any code, read the files in the order shown below.
 | Auth / Users / Follows / Notifications / XP | `PROJECT_OVERVIEW.md` + `SOCIAL_FEATURES.md` | `TASKS_SOCIAL.md` |
 | Posts / Ratings / Vibes / Battle feed | `PROJECT_OVERVIEW.md` + `SOCIAL_FEATURES.md` | `TASKS_SOCIAL.md` |
 | Leagues / Seasons / Matchups / WebSocket | `PROJECT_OVERVIEW.md` + `SOCIAL_FEATURES.md` | `TASKS_SOCIAL.md` |
-| Swipe / Style profile / Recommendations | `PROJECT_OVERVIEW.md` + `AI_FEATURES.md` | `TASKS_AI.md` |
+| **Swipe / Style embeddings / Scraping / Telegram labeling** | `PROJECT_OVERVIEW.md` + `AI_FEATURES.md` | **`TASKS_AI.md` ← AI team starts here** |
+
+> **Current focus**: AI team is building the style-based data pipeline (scraping + Telegram approval bot).  
+> Social service is stable and in PR — AI work is the active track.
+
+---
+
+## AI Team — Fast Onboarding
+
+**What you're building first**: A scraper + Telegram bot to collect and label fashion images by style keyword (streetwear, old money, dark academia…). This labeled dataset will train a DINOv2 style embedding model.
+
+**Start with**: `TASKS_AI.md` → TASK-AI-01 (Reddit scraper).
+
+**Key env vars to set** (copy `.env.example` → `.env`):
+```
+REDDIT_CLIENT_ID, REDDIT_CLIENT_SECRET   # register at reddit.com/prefs/apps (free)
+TELEGRAM_BOT_TOKEN                        # create via @BotFather
+TELEGRAM_APPROVAL_CHAT_ID                 # your private Telegram group ID
+UNSPLASH_ACCESS_KEY                       # unsplash.com/developers (free, 50 req/hr)
+```
 
 ---
 
