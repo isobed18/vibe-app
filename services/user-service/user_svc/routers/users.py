@@ -12,6 +12,8 @@ from user_svc.schemas.follow import PublicProfileOut
 router = APIRouter(prefix="/users", tags=["users"])
 
 
+# ── Auth user endpoints ───────────────────────────────────────────────────────
+
 @router.get("/me", response_model=UserOut)
 def get_me(current_user: User = Depends(get_current_user)):
     """Return the current user's full profile including XP level progress."""

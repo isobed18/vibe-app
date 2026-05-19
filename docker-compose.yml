@@ -55,11 +55,11 @@ services:
     networks:
       - vibe-net
     healthcheck:
-      test: ["CMD", "curl", "-f", "http://localhost:8001/health"]
+      test: ["CMD", "python3", "-c", "import urllib.request, sys; urllib.request.urlopen('http://localhost:8001/health') or sys.exit(1)"]
       interval: 30s
       timeout: 10s
       retries: 3
-      start_period: 10s
+      start_period: 15s
 
   # ── Content Service ────────────────────────────────────────────────────────
   content-service:
@@ -81,11 +81,11 @@ services:
     networks:
       - vibe-net
     healthcheck:
-      test: ["CMD", "curl", "-f", "http://localhost:8002/health"]
+      test: ["CMD", "python3", "-c", "import urllib.request, sys; urllib.request.urlopen('http://localhost:8002/health') or sys.exit(1)"]
       interval: 30s
       timeout: 10s
       retries: 3
-      start_period: 10s
+      start_period: 15s
 
   # ── League Service ─────────────────────────────────────────────────────────
   league-service:
@@ -105,11 +105,11 @@ services:
     networks:
       - vibe-net
     healthcheck:
-      test: ["CMD", "curl", "-f", "http://localhost:8003/health"]
+      test: ["CMD", "python3", "-c", "import urllib.request, sys; urllib.request.urlopen('http://localhost:8003/health') or sys.exit(1)"]
       interval: 30s
       timeout: 10s
       retries: 3
-      start_period: 10s
+      start_period: 15s
 
   # ── AI Service ─────────────────────────────────────────────────────────────
   ai-service:
@@ -129,11 +129,11 @@ services:
     networks:
       - vibe-net
     healthcheck:
-      test: ["CMD", "curl", "-f", "http://localhost:8004/health"]
+      test: ["CMD", "python3", "-c", "import urllib.request, sys; urllib.request.urlopen('http://localhost:8004/health') or sys.exit(1)"]
       interval: 30s
       timeout: 10s
       retries: 3
-      start_period: 10s
+      start_period: 15s
 
 # ─── Volumes ────────────────────────────────────────────────────────────────
 volumes:

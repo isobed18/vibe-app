@@ -2,11 +2,20 @@ from datetime import datetime, timezone
 from sqlalchemy.orm import Session
 from league_svc.config import POINTS, CONTENT_SERVICE_URL
 from league_svc.models.league import LeagueMember, MatchupStatus
+from league_svc.core.services import award_user
 
 import httpx
 import logging
 
 logger = logging.getLogger("league_svc.points")
+
+# XP / RP constants for matchup outcomes
+XP_WIN = 50
+XP_LOSS = 10
+XP_DRAW = 15
+RP_WIN = 25
+RP_LOSS = -10
+RP_DRAW = 5
 
 
 def _fetch_post_avg_rating(post_id: str) -> float:
@@ -64,12 +73,13 @@ def resolve_matchup(db: Session, matchup):
         winner_id = matchup.opponent_id
         loser_id = matchup.challenger_id
     else:
-        # Draw
+        # Draw — both get small XP and RP
         matchup.resolved_at = datetime.now(timezone.utc)
         matchup.status = MatchupStatus.resolved
-        # TODO: award participation XP to both via user-service
-        # POST {USER_SERVICE_URL}/internal/users/{user_id}/xp with {"delta": xp_amount, "reason": "matchup_draw"}
         db.flush()
+        # Award draw XP/RP via user-service (fire-and-forget, don't block DB commit)
+        award_user(matchup.challenger_id, xp=XP_DRAW, rp=RP_DRAW, reason="matchup_draw")
+        award_user(matchup.opponent_id, xp=XP_DRAW, rp=RP_DRAW, reason="matchup_draw")
         return
 
     matchup.winner_id = winner_id
@@ -92,15 +102,11 @@ def resolve_matchup(db: Session, matchup):
     if loser_member:
         loser_member.losses += 1
 
-    # TODO: award XP via user-service
-    # POST {USER_SERVICE_URL}/internal/users/{winner_id}/xp {"delta": XP_GAINS["matchup_win"], "reason": "matchup_win"}
-    # POST {USER_SERVICE_URL}/internal/users/{loser_id}/xp {"delta": XP_GAINS["matchup_loss"], "reason": "matchup_loss"}
-
-    # TODO: award rank points via user-service
-    # POST {USER_SERVICE_URL}/internal/users/{winner_id}/rank-points {"delta": rp_win}
-    # POST {USER_SERVICE_URL}/internal/users/{loser_id}/rank-points {"delta": RP_LOSS}
-
     db.flush()
+
+    # Award XP and RP via user-service (after DB flush so league state is consistent)
+    award_user(winner_id, xp=XP_WIN, rp=RP_WIN, reason="matchup_win")
+    award_user(loser_id, xp=XP_LOSS, rp=RP_LOSS, reason="matchup_loss")
 
 
 def _update_league_member_points(db: Session, user_id: str, league_id: str, delta: int):

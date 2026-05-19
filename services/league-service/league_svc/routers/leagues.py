@@ -6,6 +6,7 @@ from typing import List, Optional
 
 from league_svc.database import get_db
 from league_svc.core.auth import get_current_user_id, get_admin_user_id
+from league_svc.core.services import fetch_usernames
 from league_svc.models.league import League, LeagueMember, LeagueType, Matchup, MatchupStatus
 from league_svc.schemas.league import LeagueCreate, LeagueOut, LeagueDetailOut, LeagueMemberOut, MatchupOut
 
@@ -86,17 +87,21 @@ def get_league(
         .all()
     )
 
+    # Batch-fetch usernames from user-service
+    user_ids = [m.user_id for m in members]
+    user_profiles = fetch_usernames(user_ids)
+
     member_outs = [
         LeagueMemberOut(
             user_id=m.user_id,
-            username=m.user_id,   # username fetched from user-service in production
-            avatar_url=None,
+            username=user_profiles.get(m.user_id, {}).get("username", m.user_id),
+            avatar_url=user_profiles.get(m.user_id, {}).get("avatar_url"),
             points=m.points,
             rank=m.rank,
             wins=m.wins,
             losses=m.losses,
             xp_earned=m.xp_earned,
-            rank_tier=None,
+            rank_tier=user_profiles.get(m.user_id, {}).get("rank_tier"),
         )
         for m in members
     ]
@@ -185,11 +190,15 @@ def generate_matchups(
     db.commit()
     for m in matchups:
         db.refresh(m)
+    all_user_ids = list({uid for m in matchups for uid in [m.challenger_id, m.opponent_id]})
+    profiles = fetch_usernames(all_user_ids)
     return [
         MatchupOut(
             id=m.id, league_id=m.league_id, vibe_id=m.vibe_id,
-            challenger_id=m.challenger_id, challenger_username=m.challenger_id,
-            opponent_id=m.opponent_id, opponent_username=m.opponent_id,
+            challenger_id=m.challenger_id,
+            challenger_username=profiles.get(m.challenger_id, {}).get("username", m.challenger_id),
+            opponent_id=m.opponent_id,
+            opponent_username=profiles.get(m.opponent_id, {}).get("username", m.opponent_id),
             winner_id=m.winner_id, status=m.status,
             created_at=m.created_at, resolved_at=m.resolved_at,
         )
@@ -227,9 +236,18 @@ def resolve_league_matchups(
         .order_by(LeagueMember.points.desc())
         .all()
     )
+    user_ids = [m.user_id for m in members]
+    user_profiles = fetch_usernames(user_ids)
     standings = [
-        {"user_id": m.user_id, "username": m.user_id, "points": m.points,
-         "rank": m.rank, "wins": m.wins, "losses": m.losses}
+        {
+            "user_id": m.user_id,
+            "username": user_profiles.get(m.user_id, {}).get("username", m.user_id),
+            "avatar_url": user_profiles.get(m.user_id, {}).get("avatar_url"),
+            "points": m.points,
+            "rank": m.rank,
+            "wins": m.wins,
+            "losses": m.losses,
+        }
         for m in members
     ]
     from league_svc.routers.websocket import manager
@@ -249,11 +267,15 @@ def get_matchups(
     if vibe_id:
         q = q.filter(Matchup.vibe_id == vibe_id)
     matchups = q.all()
+    all_user_ids = list({uid for m in matchups for uid in [m.challenger_id, m.opponent_id]})
+    profiles = fetch_usernames(all_user_ids) if all_user_ids else {}
     return [
         MatchupOut(
             id=m.id, league_id=m.league_id, vibe_id=m.vibe_id,
-            challenger_id=m.challenger_id, challenger_username=m.challenger_id,
-            opponent_id=m.opponent_id, opponent_username=m.opponent_id,
+            challenger_id=m.challenger_id,
+            challenger_username=profiles.get(m.challenger_id, {}).get("username", m.challenger_id),
+            opponent_id=m.opponent_id,
+            opponent_username=profiles.get(m.opponent_id, {}).get("username", m.opponent_id),
             winner_id=m.winner_id, status=m.status,
             created_at=m.created_at, resolved_at=m.resolved_at,
         )

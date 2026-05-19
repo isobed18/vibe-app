@@ -5,6 +5,7 @@ from sqlalchemy.orm import Session
 
 from league_svc.database import get_db
 from league_svc.core.auth import decode_token
+from league_svc.core.services import fetch_usernames
 from league_svc.models.league import League, LeagueMember
 
 router = APIRouter(tags=["websocket"])
@@ -86,16 +87,25 @@ async def league_websocket(
 
     await manager.connect_league(websocket, league_id, user_id)
 
-    # Send current standings on connect
+    # Send current standings on connect — hydrate usernames from user-service
     members = (
         db.query(LeagueMember)
         .filter(LeagueMember.league_id == league_id)
         .order_by(LeagueMember.points.desc())
         .all()
     )
+    user_ids = [m.user_id for m in members]
+    user_profiles = fetch_usernames(user_ids)
     standings = [
-        {"user_id": m.user_id, "username": m.user_id, "points": m.points,
-         "rank": m.rank, "wins": m.wins, "losses": m.losses}
+        {
+            "user_id": m.user_id,
+            "username": user_profiles.get(m.user_id, {}).get("username", m.user_id),
+            "avatar_url": user_profiles.get(m.user_id, {}).get("avatar_url"),
+            "points": m.points,
+            "rank": m.rank,
+            "wins": m.wins,
+            "losses": m.losses,
+        }
         for m in members
     ]
     await websocket.send_text(json.dumps({
