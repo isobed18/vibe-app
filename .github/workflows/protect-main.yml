@@ -4,12 +4,16 @@ on:
   push:
     branches: [main]
 
+# Minimum permissions — only needs read for checkout
+permissions:
+  contents: read
+
 jobs:
   check-direct-push:
     name: Block direct pushes to main
     runs-on: ubuntu-latest
-    # Only warn when it's NOT a merge commit from a PR
-    # (PR merges are always merge commits with 2 parents)
+    # Only fail when it's NOT a merge commit from a PR
+    # (PR merges always produce merge commits with 2 parents)
     steps:
       - uses: actions/checkout@v4
         with:
@@ -18,11 +22,36 @@ jobs:
       - name: Check if this is a direct push (not a PR merge)
         run: |
           PARENTS=$(git log -1 --pretty=format:'%P' | wc -w)
+          COMMIT=$(git log -1 --pretty=format:'%H')
+          AUTHOR=$(git log -1 --pretty=format:'%an <%ae>')
+          MSG=$(git log -1 --pretty=format:'%s')
+
           if [ "$PARENTS" -eq "1" ]; then
-            echo "::error::Direct push to main detected!"
-            echo "::error::All changes must go through a PR on a feature/ or fix/ branch."
+            echo "::error title=Direct push to main detected::Commit $COMMIT by $AUTHOR"
+            echo "::error::Subject: $MSG"
+            echo "::error::All changes MUST go through a PR on a feature/ or fix/ branch."
             echo "::error::See AGENTS.md for the required workflow."
+            echo ""
+            echo "=== HOW TO FIX ==="
+            echo "1. git checkout -b fix/revert-direct-push"
+            echo "2. git revert HEAD --no-edit"
+            echo "3. git push origin fix/revert-direct-push"
+            echo "4. Open a PR from that branch"
             exit 1
           else
-            echo "OK: This is a merge commit from a PR (${PARENTS} parents). Proceeding."
+            echo "OK: Merge commit with ${PARENTS} parents — came through a PR. Proceeding."
           fi
+
+  # ── Reminder: branch protection status ─────────────────────────────────────
+  # GitHub Free plan does not allow API-enforced branch protection for
+  # private repos. This workflow is the enforcement mechanism.
+  #
+  # To enable real branch protection (blocks pushes at the git protocol level):
+  #   Option A: Make this repository public (Settings → Danger Zone → Change visibility)
+  #   Option B: Upgrade to GitHub Pro ($4/month)
+  #
+  # Either option lets you set:
+  #   Settings → Branches → Add rule → main
+  #   ☑ Require a pull request before merging
+  #   ☑ Require status checks to pass (select "ci / test")
+  #   ☑ Do not allow bypassing the above settings

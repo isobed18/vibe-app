@@ -48,12 +48,53 @@ Before touching any code, read the files in the order shown below.
 # Start everything
 docker compose up --build -d
 
-# Run all tests
-pytest tests/ -v
+# Run all tests (gateway must be up first)
+pytest tests/ -v --tb=short
 
-# Lint
-ruff check services/*/user_svc/ services/*/content_svc/ services/*/league_svc/ services/*/ai_svc/ --select E,F,W --ignore E501
+# Lint (zero errors required before any commit)
+ruff check \
+  services/user-service/user_svc/ \
+  services/content-service/content_svc/ \
+  services/league-service/league_svc/ \
+  services/ai-service/ai_svc/ \
+  --select E,F,W --ignore E501
 
 # Logs
 docker compose logs -f user-service
+
+# Check CI status
+gh run list --limit 5
+
+# Open PR (always from a feature/ or fix/ branch)
+gh pr create --base main --reviewer yusufduman78
 ```
+
+---
+
+## CI / Test quick reference
+
+| What | Where |
+|---|---|
+| CI pipeline | `.github/workflows/ci.yml` |
+| Test suite | `tests/` (4 files, ~50 tests) |
+| Shared fixtures | `tests/conftest.py` |
+| Auth tests | `tests/test_auth_flow.py` |
+| League/battle tests | `tests/test_battle_flow.py` |
+| Gateway routing tests | `tests/test_gateway_routes.py` |
+| Production-readiness tests | `tests/test_production.py` |
+
+**Key rules for test authors:**
+- Test emails → `@example.com` only (email-validator rejects `.test` TLD)
+- Never hardcode `localhost` ports — use `client` fixture (points at gateway `:8000`)
+- Direct service ports (`8001–8004`) only in `TestHealthEndpoints` parametrize
+- See `AGENTS.md → CI Pipeline` for full details
+
+---
+
+## Branch protection status
+
+> ⚠️ Real branch protection requires **public repo** or **GitHub Pro** (private + free = no API access).
+>
+> Currently enforced via `.github/workflows/protect-main.yml` — fails CI when a direct push (single-parent commit) to `main` is detected.
+>
+> **Never push directly to `main`.** Always: `feature/` or `fix/` branch → PR → CI green → merge.
