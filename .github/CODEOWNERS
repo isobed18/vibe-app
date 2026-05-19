@@ -1,0 +1,27 @@
+# CODEOWNERS — required reviewers per path
+# Format: pattern  @owner
+# Docs: https://docs.github.com/en/repositories/managing-your-repositorys-settings-and-features/customizing-your-repository/about-code-owners
+
+# Default owner for everything
+*                               @isobed18
+
+# Documentation — either owner can review
+*.md                            @isobed18 @yusufduman78
+READ_THIS_FIRST.md              @isobed18
+AGENTS.md                       @isobed18
+
+# CI / infrastructure — extra care
+.github/workflows/              @isobed18
+docker-compose.yml              @isobed18
+services/gateway/               @isobed18
+
+# Social backend
+services/user-service/          @isobed18
+services/content-service/       @isobed18
+services/league-service/        @isobed18
+
+# AI backend
+services/ai-service/            @isobed18
+
+# Tests — always require review
+tests/                          @isobed18 @yusufduman78

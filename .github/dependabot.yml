@@ -1,0 +1,50 @@
+version: 2
+updates:
+  # Python dependencies — check weekly
+  - package-ecosystem: pip
+    directory: "/services/user-service"
+    schedule:
+      interval: weekly
+      day: monday
+    labels:
+      - dependencies
+      - security
+    open-pull-requests-limit: 3
+
+  - package-ecosystem: pip
+    directory: "/services/content-service"
+    schedule:
+      interval: weekly
+      day: monday
+    labels:
+      - dependencies
+    open-pull-requests-limit: 3
+
+  - package-ecosystem: pip
+    directory: "/services/league-service"
+    schedule:
+      interval: weekly
+      day: monday
+    labels:
+      - dependencies
+    open-pull-requests-limit: 3
+
+  - package-ecosystem: pip
+    directory: "/services/ai-service"
+    schedule:
+      interval: weekly
+      day: monday
+    labels:
+      - dependencies
+    open-pull-requests-limit: 3
+
+  # GitHub Actions — keep actions up to date
+  - package-ecosystem: github-actions
+    directory: "/"
+    schedule:
+      interval: weekly
+      day: monday
+    labels:
+      - dependencies
+      - ci
+    open-pull-requests-limit: 5
