@@ -1,0 +1,28 @@
+name: Enforce branch policy
+
+on:
+  push:
+    branches: [main]
+
+jobs:
+  check-direct-push:
+    name: Block direct pushes to main
+    runs-on: ubuntu-latest
+    # Only warn when it's NOT a merge commit from a PR
+    # (PR merges are always merge commits with 2 parents)
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+
+      - name: Check if this is a direct push (not a PR merge)
+        run: |
+          PARENTS=$(git log -1 --pretty=format:'%P' | wc -w)
+          if [ "$PARENTS" -eq "1" ]; then
+            echo "::error::Direct push to main detected!"
+            echo "::error::All changes must go through a PR on a feature/ or fix/ branch."
+            echo "::error::See AGENTS.md for the required workflow."
+            exit 1
+          else
+            echo "OK: This is a merge commit from a PR (${PARENTS} parents). Proceeding."
+          fi
