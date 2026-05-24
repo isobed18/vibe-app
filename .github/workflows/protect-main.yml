@@ -12,8 +12,8 @@ jobs:
   check-direct-push:
     name: Block direct pushes to main
     runs-on: ubuntu-latest
-    # Only fail when it's NOT a merge commit from a PR
-    # (PR merges always produce merge commits with 2 parents)
+    # Only fail when it's NOT a merge commit from a PR.
+    # Dependabot squash merges are single-parent commits, so allow those.
     steps:
       - uses: actions/checkout@v6
         with:
@@ -27,6 +27,11 @@ jobs:
           MSG=$(git log -1 --pretty=format:'%s')
 
           if [ "$PARENTS" -eq "1" ]; then
+            if [ "$AUTHOR" = "dependabot[bot] <49699333+dependabot[bot]@users.noreply.github.com>" ] && echo "$MSG" | grep -q '^build(deps):'; then
+              echo "OK: Dependabot squash merge detected. Proceeding."
+              exit 0
+            fi
+
             echo "::error title=Direct push to main detected::Commit $COMMIT by $AUTHOR"
             echo "::error::Subject: $MSG"
             echo "::error::All changes MUST go through a PR on a feature/ or fix/ branch."
