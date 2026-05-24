@@ -15,7 +15,7 @@ jobs:
     # Only fail when it's NOT a merge commit from a PR
     # (PR merges always produce merge commits with 2 parents)
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
         with:
           fetch-depth: 2
 
