@@ -21,7 +21,7 @@ import random
 import string
 import pytest
 import httpx
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 
 
 def random_suffix(n=6) -> str:
@@ -150,6 +150,137 @@ class TestMatchupFlow:
         )
         assert resp.status_code == 200
         assert isinstance(resp.json(), list)
+
+
+class TestBattlePostLinking:
+    def test_post_upload_attaches_to_matchup_and_battle_feed(self, client, auth_headers, registered_user, second_user):
+        # Create a league with exactly the two test users.
+        league_resp = client.post("/leagues", json={
+            "name": f"Post Link League {random_suffix()}",
+            "description": "Post linking integration test",
+            "league_type": "public",
+            "max_members": 10,
+        }, headers=auth_headers)
+        assert league_resp.status_code == 201, league_resp.text
+        league = league_resp.json()
+
+        second_headers = {"Authorization": f"Bearer {second_user['token']}"}
+        join_resp = client.post(f"/leagues/{league['id']}/join", headers=second_headers)
+        assert join_resp.status_code in (200, 201), join_resp.text
+
+        # Create an active vibe through content-service.
+        now = datetime.now(timezone.utc)
+        vibe_resp = client.post("/vibes", json={
+            "week_number": random.randint(1000, 9999),
+            "prompt_text": f"Battle Linking {random_suffix()}",
+            "emoji": "⚔️",
+            "description": "Integration test vibe",
+            "start_at": now.isoformat(),
+            "end_at": (now + timedelta(days=1)).isoformat(),
+        }, headers=auth_headers)
+        assert vibe_resp.status_code == 201, vibe_resp.text
+        vibe = vibe_resp.json()
+
+        matchup_resp = client.post(
+            f"/leagues/{league['id']}/matchups/generate",
+            params={"vibe_id": vibe["id"]},
+            headers=auth_headers,
+        )
+        assert matchup_resp.status_code == 200, matchup_resp.text
+        matchups = matchup_resp.json()
+        assert len(matchups) == 1
+        matchup = matchups[0]
+        assert {matchup["challenger_id"], matchup["opponent_id"]} == {
+            registered_user["user_id"],
+            second_user["user_id"],
+        }
+
+        first_post = client.post(
+            "/posts",
+            data={
+                "vibe_id": vibe["id"],
+                "league_id": league["id"],
+                "caption": "First linked post",
+                "visibility": "public",
+            },
+            files={"video": ("first.mp4", b"\x00" * 256, "video/mp4")},
+            headers=auth_headers,
+        )
+        assert first_post.status_code == 201, first_post.text
+        first_post_id = first_post.json()["id"]
+
+        after_first = client.get(
+            f"/leagues/{league['id']}/matchups",
+            params={"vibe_id": vibe["id"]},
+            headers=auth_headers,
+        )
+        assert after_first.status_code == 200
+        linked_once = after_first.json()[0]
+        first_side = "challenger" if linked_once["challenger_id"] == registered_user["user_id"] else "opponent"
+        first_slot = f"{first_side}_post_id"
+        assert linked_once[first_slot] == first_post_id
+        assert linked_once["status"] == "pending"
+
+        # The same attach is idempotent.
+        with httpx.Client(base_url=LEAGUE_SERVICE_URL, timeout=10.0) as league_client:
+            idempotent = league_client.post("/internal/matchups/attach-post", json={
+                "league_id": league["id"],
+                "vibe_id": vibe["id"],
+                "user_id": registered_user["user_id"],
+                "post_id": first_post_id,
+            })
+            assert idempotent.status_code == 200, idempotent.text
+            assert idempotent.json()["side"] == first_side
+
+            conflict = league_client.post("/internal/matchups/attach-post", json={
+                "league_id": league["id"],
+                "vibe_id": vibe["id"],
+                "user_id": registered_user["user_id"],
+                "post_id": f"conflicting-{random_suffix()}",
+            })
+            assert conflict.status_code == 409
+
+        second_post = client.post(
+            "/posts",
+            data={
+                "vibe_id": vibe["id"],
+                "league_id": league["id"],
+                "caption": "Second linked post",
+                "visibility": "public",
+            },
+            files={"video": ("second.mp4", b"\x00" * 256, "video/mp4")},
+            headers=second_headers,
+        )
+        assert second_post.status_code == 201, second_post.text
+        second_post_id = second_post.json()["id"]
+
+        after_second = client.get(
+            f"/leagues/{league['id']}/matchups",
+            params={"vibe_id": vibe["id"]},
+            headers=auth_headers,
+        )
+        assert after_second.status_code == 200
+        linked = after_second.json()[0]
+        assert linked["challenger_post_id"] is not None
+        assert linked["opponent_post_id"] is not None
+        assert {linked["challenger_post_id"], linked["opponent_post_id"]} == {first_post_id, second_post_id}
+        assert linked["status"] == "active"
+
+        battle_feed = client.get(
+            "/feed/battles",
+            params={"league_id": league["id"]},
+            headers=auth_headers,
+        )
+        assert battle_feed.status_code == 200, battle_feed.text
+        battles = [b for b in battle_feed.json() if b["matchup_id"] == linked["id"]]
+        assert len(battles) == 1
+        battle = battles[0]
+        assert battle["challenger_post"] is not None
+        assert battle["opponent_post"] is not None
+        assert {battle["challenger_post"]["id"], battle["opponent_post"]["id"]} == {
+            first_post_id,
+            second_post_id,
+        }
 
 
 class TestRatingAndXP:

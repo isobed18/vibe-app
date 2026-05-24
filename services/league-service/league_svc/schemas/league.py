@@ -79,3 +79,18 @@ class MatchupOut(BaseModel):
     resolved_at: Optional[datetime]
 
     model_config = {"from_attributes": True}
+
+
+class AttachPostRequest(BaseModel):
+    league_id: str
+    vibe_id: str
+    user_id: str
+    post_id: str
+
+
+class AttachPostOut(BaseModel):
+    matchup_id: str
+    side: str
+    status: str
+    challenger_post_id: Optional[str] = None
+    opponent_post_id: Optional[str] = None

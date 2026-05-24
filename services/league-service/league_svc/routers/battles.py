@@ -3,14 +3,16 @@ Battle feed endpoints for league-service.
 Posts are fetched via HTTP from content-service when needed.
 """
 import httpx
+from datetime import datetime, timedelta
 from fastapi import APIRouter, Depends, HTTPException, Query
+from jose import jwt
 from sqlalchemy.orm import Session
 from typing import List, Optional
 
 from league_svc.database import get_db
 from league_svc.core.auth import get_current_user_id
 from league_svc.models.league import Matchup, MatchupStatus, LeagueMember
-from league_svc.config import CONTENT_SERVICE_URL
+from league_svc.config import ALGORITHM, CONTENT_SERVICE_URL, SECRET_KEY
 
 router = APIRouter(prefix="", tags=["battles"])
 
@@ -18,7 +20,16 @@ router = APIRouter(prefix="", tags=["battles"])
 def _fetch_post(post_id: str, rater_id: str) -> Optional[dict]:
     """Fetch post data from content-service."""
     try:
-        r = httpx.get(f"{CONTENT_SERVICE_URL}/posts/{post_id}", timeout=3.0)
+        token = jwt.encode(
+            {"sub": rater_id, "exp": datetime.utcnow() + timedelta(minutes=5)},
+            SECRET_KEY,
+            algorithm=ALGORITHM,
+        )
+        r = httpx.get(
+            f"{CONTENT_SERVICE_URL}/posts/{post_id}",
+            headers={"Authorization": f"Bearer {token}"},
+            timeout=3.0,
+        )
         if r.status_code == 200:
             return r.json()
     except Exception:

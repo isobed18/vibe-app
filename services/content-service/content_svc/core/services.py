@@ -9,7 +9,7 @@ from typing import Dict, List
 
 import httpx
 
-from content_svc.config import USER_SERVICE_URL
+from content_svc.config import LEAGUE_SERVICE_URL, USER_SERVICE_URL
 
 logger = logging.getLogger("vibe.content")
 
@@ -70,4 +70,32 @@ def award_xp(user_id: str, xp: int, reason: str) -> bool:
         return resp.status_code == 200
     except Exception as exc:
         logger.warning("award_xp failed for %s: %s", user_id, exc)
+    return False
+
+
+def attach_post_to_matchup(league_id: str, vibe_id: str, user_id: str, post_id: str) -> bool:
+    """
+    Best-effort battle linkage after post creation.
+    Returns True on success; callers must not roll back post creation on failure.
+    """
+    try:
+        resp = httpx.post(
+            f"{LEAGUE_SERVICE_URL}/internal/matchups/attach-post",
+            json={
+                "league_id": league_id,
+                "vibe_id": vibe_id,
+                "user_id": user_id,
+                "post_id": post_id,
+            },
+            timeout=_TIMEOUT,
+        )
+        if resp.status_code == 200:
+            return True
+        logger.warning(
+            "attach_post_to_matchup failed: status=%s body=%s",
+            resp.status_code,
+            resp.text[:200],
+        )
+    except Exception as exc:
+        logger.warning("attach_post_to_matchup failed for post %s: %s", post_id, exc)
     return False

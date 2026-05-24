@@ -215,6 +215,8 @@ def generate_matchups(
             opponent_id=m.opponent_id,
             opponent_username=profiles.get(m.opponent_id, {}).get("username", m.opponent_id),
             winner_id=m.winner_id, status=m.status,
+            challenger_post_id=m.challenger_post_id,
+            opponent_post_id=m.opponent_post_id,
             created_at=m.created_at, resolved_at=m.resolved_at,
         )
         for m in matchups
@@ -292,6 +294,8 @@ def get_matchups(
             opponent_id=m.opponent_id,
             opponent_username=profiles.get(m.opponent_id, {}).get("username", m.opponent_id),
             winner_id=m.winner_id, status=m.status,
+            challenger_post_id=m.challenger_post_id,
+            opponent_post_id=m.opponent_post_id,
             created_at=m.created_at, resolved_at=m.resolved_at,
         )
         for m in matchups

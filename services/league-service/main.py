@@ -6,7 +6,7 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from league_svc.config import CORS_ORIGINS
 from league_svc.database import init_db
-from league_svc.routers import leagues, seasons, battles, websocket
+from league_svc.routers import leagues, seasons, battles, websocket, internal
 from league_svc.core.middleware import LoggingMiddleware, add_exception_handlers
 
 logging.basicConfig(
@@ -49,6 +49,7 @@ app.include_router(leagues.router)
 app.include_router(seasons.router)
 app.include_router(battles.router)
 app.include_router(websocket.router)
+app.include_router(internal.router)
 
 
 @app.get("/health", tags=["ops"])
