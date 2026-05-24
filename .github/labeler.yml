@@ -1,0 +1,42 @@
+# GitHub Actions Labeler configuration
+# Automatically labels PRs based on changed files
+
+user-service:
+  - changed-files:
+    - any-glob-to-any-file: "services/user-service/**"
+
+content-service:
+  - changed-files:
+    - any-glob-to-any-file: "services/content-service/**"
+
+league-service:
+  - changed-files:
+    - any-glob-to-any-file: "services/league-service/**"
+
+ai-service:
+  - changed-files:
+    - any-glob-to-any-file: "services/ai-service/**"
+
+gateway:
+  - changed-files:
+    - any-glob-to-any-file: "services/gateway/**"
+
+ci:
+  - changed-files:
+    - any-glob-to-any-file: ".github/workflows/**"
+    - any-glob-to-any-file: "docker-compose.yml"
+    - any-glob-to-any-file: "**/Dockerfile"
+
+tests:
+  - changed-files:
+    - any-glob-to-any-file: "tests/**"
+
+documentation:
+  - changed-files:
+    - any-glob-to-any-file: "*.md"
+    - any-glob-to-any-file: "docs/**"
+
+dependencies:
+  - changed-files:
+    - any-glob-to-any-file: "**/requirements*.txt"
+    - any-glob-to-any-file: ".github/dependabot.yml"

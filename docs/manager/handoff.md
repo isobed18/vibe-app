@@ -1,92 +1,56 @@
-# 🤝 CROSS-AGENT HANDOFF TRACKER
+# Cross-Agent Handoff Tracker
 
-> **Owner**: VIBE-ORCHESTRATOR  
-> **Protocol**: Request → Spec → Deliver → Verify  
-> **Statuses**: `📋 REQUESTED` → `📐 SPECIFIED` → `📦 DELIVERED` → `✅ VERIFIED` | `❌ REJECTED`
-
----
+> Owner: VIBE-ORCHESTRATOR
 
 ## Active Handoffs
 
-### HO-001: AI Style Score API Endpoint
+### HO-001: Vibe Score API Endpoint
 
 | Field | Value |
 |---|---|
-| **Requested By** | VIBE-SOCIAL |
-| **Provided By** | VIBE-AI |
-| **Status** | `📋 REQUESTED` |
-| **Target Week** | Week 3 |
-| **Priority** | 🟡 High |
+| Requested By | VIBE-SOCIAL |
+| Provided By | VIBE-AI |
+| Status | REQUESTED |
+| Priority | High |
 
-**Description**: VIBE-SOCIAL needs an API endpoint that accepts a battle video (or extracted frames) and returns a numerical "AI Style Score" (0–100) based on TypeAwareNet compatibility analysis.
+**Description**: VIBE-SOCIAL needs an endpoint that accepts a battle image/video frame set plus the active vibe label, then returns whether the submission fits that vibe.
 
 **Spec**:
-```
-POST /ai/style-score
+
+```text
+POST /ai/vibe-score
 Content-Type: multipart/form-data
 
 Request:
-  - video_url: str          # HLS manifest URL or direct video URL
-  - OR frames: List[File]   # Pre-extracted outfit frames (JPEG)
-  
+  - vibe: str
+  - video_url: str optional
+  - frames: List[File] optional
+
 Response:
   {
     "score": 87.3,
+    "decision": "compatible",
+    "confidence": 0.82,
+    "model_version": "vibe_v1",
     "breakdown": {
-      "top_bottom_compat": 92.1,
-      "bottom_shoes_compat": 85.6,
-      "top_shoes_compat": 84.2
-    },
-    "detected_items": [
-      {"category": "tops", "confidence": 0.95},
-      {"category": "bottoms", "confidence": 0.91},
-      {"category": "shoes", "confidence": 0.88}
-    ]
+      "visual_fit": 0.79,
+      "semantic_fit": 0.86,
+      "hard_negative_margin": 0.21
+    }
   }
 ```
 
-**Notes**: VIBE-AI can use SegFormer to extract clothing items from video frames, then FashionCLIP for embeddings, then TypeAwareNet for compatibility scoring.
-
----
+**Notes**: Low-confidence predictions should return `uncertain`. The current tag/Jaccard recommender remains the fallback until the model is validated.
 
 ### HO-002: Battle Video Frame Extraction
 
 | Field | Value |
 |---|---|
-| **Requested By** | VIBE-AI |
-| **Provided By** | VIBE-SOCIAL |
-| **Status** | `📋 REQUESTED` |
-| **Target Week** | Week 3 |
-| **Priority** | 🟢 Normal |
+| Requested By | VIBE-AI |
+| Provided By | VIBE-SOCIAL |
+| Status | REQUESTED |
+| Priority | Normal |
 
-**Description**: VIBE-AI needs access to battle video frames for AI style analysis. Either VIBE-SOCIAL extracts key frames during FFmpeg transcoding, or VIBE-AI pulls the HLS stream directly.
+**Description**: VIBE-AI needs access to representative frames from battle videos for vibe-fit analysis.
 
-**Preferred Option**: VIBE-SOCIAL adds a Celery task during transcoding that extracts 3 key frames (start, middle, end) and saves them alongside the HLS output. Paths stored in `video_submissions.frame_urls` (JSONB field).
-
----
-
-## Completed Handoffs
-
-*None yet.*
-
----
-
-## Handoff Template
-
-```
-### HO-XXX: [Title]
-
-| Field | Value |
-|---|---|
-| **Requested By** | VIBE-SOCIAL | VIBE-AI |
-| **Provided By** | VIBE-AI | VIBE-SOCIAL |
-| **Status** | `📋 REQUESTED` |
-| **Target Week** | Week N |
-| **Priority** | 🔴 Critical | 🟡 High | 🟢 Normal |
-
-**Description**: 
-
-**Spec**:
-
-**Notes**:
-```
+Preferred option: VIBE-SOCIAL extracts 3 key frames during transcoding and stores the frame URLs with the submission.
