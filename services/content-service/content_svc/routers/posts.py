@@ -13,7 +13,12 @@ from content_svc.models.vibe import Vibe
 from content_svc.models.rating import Rating
 from content_svc.schemas.post import PostOut, PostFeedPage
 from content_svc.core.auth import get_current_user_id
-from content_svc.core.services import fetch_user_profiles, fetch_followed_ids, award_xp
+from content_svc.core.services import (
+    attach_post_to_matchup,
+    award_xp,
+    fetch_followed_ids,
+    fetch_user_profiles,
+)
 from content_svc.services.storage import save_video, save_image
 
 logger = logging.getLogger("vibe.content")
@@ -96,6 +101,13 @@ async def create_post(
 
     # Award XP for post creation (fire-and-forget)
     award_xp(current_user_id, XP_POST_CREATE, "post_create")
+    if league_id:
+        attach_post_to_matchup(
+            league_id=league_id,
+            vibe_id=vibe_id,
+            user_id=current_user_id,
+            post_id=post.id,
+        )
 
     profiles = fetch_user_profiles([current_user_id])
     return _build_post_out(post, db, current_user_id, profiles)
