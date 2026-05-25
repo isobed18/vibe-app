@@ -1,0 +1,35 @@
+version: 1
+
+default_backbone: marqo-fashionclip
+challenger_backbone: marqo-fashionsiglip
+
+backbones:
+  marqo-fashionclip:
+    hf_id: Marqo/marqo-fashionCLIP
+    family: openclip
+    embedding_dim: 512
+    license: apache-2.0
+    role: default_fashion_embedding_backbone
+    train_policy: frozen_encoder_train_head_first
+  marqo-fashionsiglip:
+    hf_id: Marqo/marqo-fashionSigLIP
+    family: siglip
+    embedding_dim: 512
+    license: apache-2.0
+    role: challenger_fashion_embedding_backbone
+    train_policy: frozen_encoder_train_head_first
+  siglip2-base:
+    hf_id: google/siglip2-base-patch16-224
+    family: siglip2
+    embedding_dim: unknown_until_loaded
+    license: apache-2.0
+    role: general_semantic_challenger
+    train_policy: frozen_encoder_or_lora_later
+  openclip-dfn:
+    hf_id: hf-hub:apple/DFN5B-CLIP-ViT-H-14
+    family: openclip
+    embedding_dim: unknown_until_loaded
+    license: check_model_card
+    role: general_retrieval_challenger
+    train_policy: frozen_encoder_train_head_first
+

@@ -46,10 +46,35 @@ Important: no-key generic search providers are probe-only. If they return unrela
 
 ## Next Move
 
-Start with `TASKS_AI.md`:
+Start with `docs/ai-stylist/AI_OVERVIEW.md`, then `TASKS_AI.md`:
 
 ```text
-TASK-AI-01 - Define Vibe Taxonomy
-TASK-AI-02 - Dataset Discovery
-TASK-AI-03 - Scraper DB and Dedup
+TASK-AI-04/05 - Replace noisy probe scraping with structured provider-based scraping
+TASK-AI-07/08 - Add Telegram review and optional VLM descriptions
+TASK-AI-09 - Export only approved reviewed examples
 ```
+
+Useful new references:
+
+- `docs/ai-stylist/AI_OVERVIEW.md`
+- `docs/ai-stylist/scrape_status_report.md`
+- `docs/ai-stylist/style_pipeline_gallery.ipynb`
+- `docs/ai-stylist/scraping_vlm_strategy.md`
+- `pipeline/scraper/source_strategy.yaml`
+- `pipeline/vlm/model_registry.yaml`
+- `pipeline/vlm/prompts/vibe_description.txt`
+- `docs/ai-stylist/research_report.md`
+- `docs/ai-stylist/system_report.md`
+- `pipeline/train/backbone_registry.yaml`
+- `docs/ai-stylist/training_strategy.md`
+- `pipeline/train/training_strategy.yaml`
+- `docs/ai-stylist/problem_definition_tr.md`
+- `docs/ai-stylist/outfit_compatibility_repo_review.md`
+
+Current practical status:
+
+- Pinterest `gallery-dl` scraping works locally and has produced 24k+ pending candidates across 50+ styles.
+- One-shot scraper processes stop normally after their limit/query batch is exhausted.
+- Continuous scrape can stay alive in the background and should be used for long-running collection.
+- SAM2 mask preview is working well through `pipeline.segmentation.sam2_mask_preview`; do not change its model path unless there is a clear regression or replacement test.
+- FASHN human parser works as a fashion-domain semantic mask/taxonomy helper.

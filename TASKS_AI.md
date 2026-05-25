@@ -147,6 +147,8 @@ Example query templates:
 - Stores image URL, page URL, query, and proposed vibe.
 - Quality filters remove tiny images, logos, obvious product-only thumbnails where not useful.
 - No-key generic search fallbacks are probe-only and must not be treated as training data.
+- Reads source/query/filter policy from `pipeline/scraper/source_strategy.yaml`.
+- Loose queries such as only `old money` are not used for training collection; all training queries include outfit/editorial/lookbook intent.
 
 ---
 
@@ -214,6 +216,9 @@ Recommended fields:
 - VLM output is schema-validated.
 - Bad JSON is retried or marked for manual-only review.
 - Human-edited descriptions are stored as the final training text.
+- Default local model follows `pipeline/vlm/model_registry.yaml`.
+- Prompt follows `pipeline/vlm/prompts/vibe_description.txt`.
+- VLM labels are suggestions only; reviewed `final_vibe` remains source of truth.
 
 ---
 
@@ -372,6 +377,10 @@ python -m pipeline.scraper.style_image_scraper --vibe old_money --limit 50
 python -m pipeline.scraper.style_image_scraper --vibe old_money --limit 20 --provider bing
 python -m pipeline.scraper.export_review_html --vibe old_money
 
+# Local Pinterest keyword path; best current free/local source, still requires review
+python -m pipeline.scraper.pinterest_gallerydl_scraper --vibe old_money --limit 50
+python -m pipeline.scraper.export_review_html --vibe old_money
+
 # 4. Optional: prelabel with local VLM
 python -m pipeline.vlm.prelabel --limit 100
 
@@ -381,4 +390,8 @@ python -m pipeline.telegram.bot --listen
 
 # 6. Export reviewed data
 python -m pipeline.export_dataset --min-per-vibe 300 --output dataset/vibe_v1/
+
+# 7. Extract Marqo FashionCLIP pairs and train the first vibe head
+python -m pipeline.train.extract_embedding_pairs --dataset-dir dataset/vibe_v1 --split train
+python -m pipeline.train.train_vibe_head --train-jsonl dataset/vibe_v1/train_pairs.jsonl
 ```

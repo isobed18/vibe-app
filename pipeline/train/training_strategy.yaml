@@ -1,0 +1,61 @@
+version: 1
+
+primary_task: outfit_style_fit
+
+tasks:
+  outfit_style_fit:
+    implemented: true
+    input: full_image_or_collage_embedding_plus_vibe_embedding
+    labels:
+      positive: approved_image_final_vibe
+      easy_negative: same_image_random_distant_vibe
+      hard_negative: same_image_ambiguous_or_neighbor_vibe
+    losses:
+      - cross_entropy
+      - supervised_contrastive_later
+      - triplet_later
+  item_style_fit:
+    implemented: true
+    current_input: vlm_extracted_item_set_plus_vibe
+    future_input: item_crop_embedding_plus_vibe_embedding
+    requires:
+      - item_extraction
+      - segmentation_or_crop_boxes
+    losses:
+      - cross_entropy
+      - supervised_contrastive
+  item_together_compatibility:
+    implemented: false
+    input: set_or_pair_of_item_embeddings
+    labels:
+      positive: same_approved_outfit_items_or_polyvore_positive
+      negative: mined_mismatched_items
+    losses:
+      - bpr
+      - triplet
+      - graph_or_transformer_classification_later
+
+score_fusion_v1:
+  outfit_style_fit: 0.55
+  pooled_item_style_fit: 0.25
+  item_together_compatibility: 0.20
+
+hard_negative_sources:
+  - ambiguous_vibe_pairs
+  - nearest_neighbors_from_other_vibes
+  - vlm_disagreement_cases
+  - human_relabels
+  - same_category_wrong_vibe
+
+segmentation_stages:
+  v1: vlm_item_extraction_only
+  v2: groundingdino_or_florence_boxes_plus_sam_masks
+  v3: trained_item_crop_heads
+
+active_training_views:
+  full_image_style_fit:
+    exporter: pipeline.export_dataset
+    status: implemented
+  item_set_style_fit:
+    exporter: pipeline.train.export_item_style_pairs
+    status: implemented_with_vlm_items

@@ -157,6 +157,8 @@ No-key generic image search fallbacks are only probe tools. If a provider return
 
 LLM/VLM integration is not mandatory for the first dataset pass, but it is likely valuable.
 
+For the current project timeline, using a local VLM directly for scoring and explanation is acceptable inside this project. It can answer "does this outfit fit this vibe?" fast enough for a first product loop while the reviewed dataset and smaller distilled model are still being built. Long term, the stronger path is still to train a style-aware FashionCLIP/FashionSigLIP-based model from scraped, segmented, reviewed, and VLM-described examples.
+
 Recommended use:
 - A local vision model pre-filters obvious junk.
 - It writes short descriptions: "black oversized cargo outfit, technical jacket, monochrome palette".
