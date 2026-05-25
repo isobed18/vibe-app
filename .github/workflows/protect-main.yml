@@ -7,19 +7,22 @@ on:
 # Minimum permissions — only needs read for checkout
 permissions:
   contents: read
+  pull-requests: read
 
 jobs:
   check-direct-push:
     name: Block direct pushes to main
     runs-on: ubuntu-latest
-    # Only fail when it's NOT a merge commit from a PR
-    # (PR merges always produce merge commits with 2 parents)
+    # Only fail when the pushed main commit is not associated with a PR.
+    # Squash merges are single-parent commits, so parent count alone is not enough.
     steps:
       - uses: actions/checkout@v6
         with:
           fetch-depth: 2
 
       - name: Check if this is a direct push (not a PR merge)
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           PARENTS=$(git log -1 --pretty=format:'%P' | wc -w)
           COMMIT=$(git log -1 --pretty=format:'%H')
@@ -27,6 +30,16 @@ jobs:
           MSG=$(git log -1 --pretty=format:'%s')
 
           if [ "$PARENTS" -eq "1" ]; then
+            PR_COUNT=$(gh api \
+              -H "Accept: application/vnd.github+json" \
+              "/repos/${GITHUB_REPOSITORY}/commits/${COMMIT}/pulls" \
+              --jq 'length')
+
+            if [ "$PR_COUNT" -gt "0" ]; then
+              echo "OK: Single-parent commit is associated with ${PR_COUNT} PR(s) - likely a squash merge."
+              exit 0
+            fi
+
             echo "::error title=Direct push to main detected::Commit $COMMIT by $AUTHOR"
             echo "::error::Subject: $MSG"
             echo "::error::All changes MUST go through a PR on a feature/ or fix/ branch."
