@@ -1,6 +1,6 @@
 import React, { createContext, useContext, useEffect, useState } from "react";
 import * as SecureStore from "expo-secure-store";
-import { authApi } from "../services/api";
+import { authApi, isAuthExpiredError } from "../services/api";
 
 export type RankTier = "iron" | "bronze" | "silver" | "gold" | "platinum" | "diamond";
 
@@ -23,6 +23,8 @@ export type User = {
 type AuthCtx = {
   user: User | null;
   loading: boolean;
+  authUnavailable: boolean;
+  hasStoredToken: boolean;
   login: (email: string, password: string) => Promise<void>;
   register: (username: string, email: string, password: string) => Promise<void>;
   logout: () => Promise<void>;
@@ -34,16 +36,26 @@ const AuthContext = createContext<AuthCtx | null>(null);
 export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [user, setUser] = useState<User | null>(null);
   const [loading, setLoading] = useState(true);
+  const [authUnavailable, setAuthUnavailable] = useState(false);
+  const [hasStoredToken, setHasStoredToken] = useState(false);
 
   useEffect(() => {
     (async () => {
       const token = await SecureStore.getItemAsync("vibe_token");
+      setHasStoredToken(Boolean(token));
       if (token) {
         try {
           const { data } = await authApi.me();
           setUser(data);
-        } catch {
-          await SecureStore.deleteItemAsync("vibe_token");
+          setAuthUnavailable(false);
+        } catch (err) {
+          if (isAuthExpiredError(err)) {
+            await SecureStore.deleteItemAsync("vibe_token");
+            setHasStoredToken(false);
+            setUser(null);
+          } else {
+            setAuthUnavailable(true);
+          }
         }
       }
       setLoading(false);
@@ -53,29 +65,42 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const login = async (email: string, password: string) => {
     const { data } = await authApi.login({ email, password });
     await SecureStore.setItemAsync("vibe_token", data.access_token);
+    setHasStoredToken(true);
+    setAuthUnavailable(false);
     setUser(data.user);
   };
 
   const register = async (username: string, email: string, password: string) => {
     const { data } = await authApi.register({ username, email, password });
     await SecureStore.setItemAsync("vibe_token", data.access_token);
+    setHasStoredToken(true);
+    setAuthUnavailable(false);
     setUser(data.user);
   };
 
   const logout = async () => {
     await SecureStore.deleteItemAsync("vibe_token");
+    setHasStoredToken(false);
+    setAuthUnavailable(false);
     setUser(null);
   };
 
   const refresh = async () => {
     try {
       const { data } = await authApi.me();
+      setAuthUnavailable(false);
       setUser(data);
-    } catch {}
+    } catch (err) {
+      if (isAuthExpiredError(err)) {
+        await logout();
+      } else {
+        setAuthUnavailable(true);
+      }
+    }
   };
 
   return (
-    <AuthContext.Provider value={{ user, loading, login, register, logout, refresh }}>
+    <AuthContext.Provider value={{ user, loading, authUnavailable, hasStoredToken, login, register, logout, refresh }}>
       {children}
     </AuthContext.Provider>
   );

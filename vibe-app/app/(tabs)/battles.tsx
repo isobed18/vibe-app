@@ -17,7 +17,7 @@ import {
 } from "react-native";
 import { useFocusEffect } from "expo-router";
 import { VideoView, useVideoPlayer } from "expo-video";
-import { COLORS } from "../../src/constants/config";
+import { COLORS, normalizeMediaUrl } from "../../src/constants/config";
 import { battlesApi, ratingsApi } from "../../src/services/api";
 import { useLeagueSocket } from "../../src/context/SocketContext";
 
@@ -52,6 +52,19 @@ type Battle = {
   winner_id: string | null;
   resolved_at: string | null;
 };
+
+function AutoVideo({ uri }: { uri: string }) {
+  const player = useVideoPlayer(uri, (p) => {
+    p.loop = true;
+    p.muted = true;
+  });
+
+  useEffect(() => {
+    player.play();
+  }, [player]);
+
+  return <VideoView player={player} style={styles.video} contentFit="cover" />;
+}
 
 // ── Star Rating ────────────────────────────────────────────────────────────
 
@@ -104,34 +117,37 @@ function BattlePostCard({
   post,
   isWinner,
   isLoser,
+  isActive,
+  onActivate,
   onRated,
 }: {
   post: BattlePost;
   isWinner: boolean;
   isLoser: boolean;
+  isActive: boolean;
+  onActivate: () => void;
   onRated: (postId: string, score: number, newAvg: number, count: number) => void;
 }) {
-  const API_BASE = require("../../src/constants/config").API_URL;
-  const videoUrl = post.video_url.startsWith("http")
-    ? post.video_url
-    : `${API_BASE}${post.video_url}`;
-
-  const player = useVideoPlayer(videoUrl, (p) => {
-    p.loop = true;
-    p.muted = true;
-  });
+  const videoUrl = normalizeMediaUrl(post.video_url) ?? post.video_url;
 
   return (
     <View style={[styles.postCard, isWinner && styles.winnerCard, isLoser && styles.loserCard]}>
       {/* Video */}
-      <View style={styles.videoWrap}>
-        <VideoView player={player} style={styles.video} contentFit="cover" />
+      <TouchableOpacity style={styles.videoWrap} activeOpacity={0.9} onPress={onActivate}>
+        {isActive ? (
+          <AutoVideo uri={videoUrl} />
+        ) : (
+          <View style={styles.videoPlaceholder}>
+            <Text style={styles.playIcon}>▶</Text>
+            <Text style={styles.playText}>Oynat</Text>
+          </View>
+        )}
         {isWinner && (
           <View style={styles.winnerBadge}>
             <Text style={styles.winnerBadgeText}>🏆 KAZANAN</Text>
           </View>
         )}
-      </View>
+      </TouchableOpacity>
 
       {/* User info */}
       <View style={styles.postInfo}>
@@ -179,6 +195,8 @@ function BattleCard({
   onRated: (postId: string, score: number) => void;
 }) {
   const isResolved = battle.status === "resolved";
+  const firstPostId = battle.challenger_post?.id ?? battle.opponent_post?.id ?? null;
+  const [activePostId, setActivePostId] = useState<string | null>(firstPostId);
 
   const handleRated = (postId: string, score: number) => {
     onRated(postId, score);
@@ -212,6 +230,8 @@ function BattleCard({
             post={battle.challenger_post}
             isWinner={isResolved && battle.winner_id === battle.challenger_post.user_id}
             isLoser={isResolved && battle.winner_id !== null && battle.winner_id !== battle.challenger_post.user_id}
+            isActive={activePostId === battle.challenger_post.id}
+            onActivate={() => setActivePostId(battle.challenger_post?.id ?? null)}
             onRated={handleRated}
           />
         ) : (
@@ -225,6 +245,8 @@ function BattleCard({
             post={battle.opponent_post}
             isWinner={isResolved && battle.winner_id === battle.opponent_post.user_id}
             isLoser={isResolved && battle.winner_id !== null && battle.winner_id !== battle.opponent_post.user_id}
+            isActive={activePostId === battle.opponent_post.id}
+            onActivate={() => setActivePostId(battle.opponent_post?.id ?? null)}
             onRated={handleRated}
           />
         ) : (
@@ -235,6 +257,10 @@ function BattleCard({
       </View>
     </View>
   );
+}
+
+function hasBattleContent(battle: Battle): boolean {
+  return Boolean(battle.challenger_post || battle.opponent_post);
 }
 
 // ── Main Screen ────────────────────────────────────────────────────────────
@@ -251,10 +277,10 @@ export default function BattlesScreen() {
       const p = reset ? 1 : page;
       const { data } = await battlesApi.battleFeed({ page: p, limit: 5 });
       if (reset) {
-        setBattles(data);
+        setBattles(data.filter(hasBattleContent));
         setPage(2);
       } else {
-        setBattles((prev) => [...prev, ...data]);
+        setBattles((prev) => [...prev, ...data.filter(hasBattleContent)]);
         setPage(p + 1);
       }
       setHasMore(data.length === 5);
@@ -397,6 +423,15 @@ const styles = StyleSheet.create({
   loserCard: { opacity: 0.8 },
   videoWrap: { height: 220, position: "relative" },
   video: { width: "100%", height: "100%" },
+  videoPlaceholder: {
+    width: "100%",
+    height: "100%",
+    backgroundColor: "#050505",
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  playIcon: { color: "rgba(255,255,255,0.8)", fontSize: 34, marginBottom: 6 },
+  playText: { color: COLORS.textMuted, fontSize: 12, fontWeight: "600" },
   winnerBadge: {
     position: "absolute", top: 8, right: 8,
     backgroundColor: "#f59e0b", paddingHorizontal: 10, paddingVertical: 4, borderRadius: 8,

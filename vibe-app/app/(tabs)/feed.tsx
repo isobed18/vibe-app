@@ -5,7 +5,7 @@ import {
 } from "react-native";
 import { useVideoPlayer, VideoView } from "expo-video";
 import { postsApi, ratingsApi, vibesApi } from "../../src/services/api";
-import { COLORS } from "../../src/constants/config";
+import { COLORS, normalizeMediaUrl } from "../../src/constants/config";
 import { Ionicons } from "@expo/vector-icons";
 import { useFocusEffect } from "expo-router";
 
@@ -23,6 +23,26 @@ type Post = {
   vibe_match_score: number | null;
   user_rating: number | null;
 };
+
+function AutoVideo({ uri }: { uri: string }) {
+  const player = useVideoPlayer(uri, (p) => {
+    p.loop = true;
+    p.muted = true;
+  });
+
+  useEffect(() => {
+    player.play();
+  }, [player]);
+
+  return (
+    <VideoView
+      player={player}
+      style={pc.video}
+      contentFit="cover"
+      nativeControls={false}
+    />
+  );
+}
 
 function StarRating({
   postId,
@@ -68,21 +88,9 @@ function StarRating({
 }
 
 function PostCard({ post, isVisible }: { post: Post; isVisible: boolean }) {
-  const player = useVideoPlayer(post.video_url, (p) => {
-    p.loop = true;
-    p.muted = false;
-  });
-
   const [avgRating, setAvgRating] = useState(post.avg_rating);
   const [ratingCount, setRatingCount] = useState(post.rating_count);
-
-  useEffect(() => {
-    if (isVisible) {
-      player.play();
-    } else {
-      player.pause();
-    }
-  }, [isVisible]);
+  const videoUrl = normalizeMediaUrl(post.video_url) ?? post.video_url;
 
   const handleRated = (score: number) => {
     const n = ratingCount + 1;
@@ -92,14 +100,13 @@ function PostCard({ post, isVisible }: { post: Post; isVisible: boolean }) {
 
   return (
     <View style={pc.container}>
-      <VideoView
-        player={player}
-        style={pc.video}
-        contentFit="cover"
-        nativeControls={false}
-        allowsFullscreen={false}
-        allowsPictureInPicture={false}
-      />
+      {isVisible ? (
+        <AutoVideo uri={videoUrl} />
+      ) : (
+        <View style={pc.videoPlaceholder}>
+          <Ionicons name="play-circle-outline" size={56} color="rgba(255,255,255,0.72)" />
+        </View>
+      )}
 
       <View style={pc.overlay}>
         <View style={pc.userRow}>
@@ -142,6 +149,12 @@ function PostCard({ post, isVisible }: { post: Post; isVisible: boolean }) {
 const pc = StyleSheet.create({
   container: { height: SCREEN_HEIGHT, backgroundColor: "#000" },
   video: { ...StyleSheet.absoluteFillObject },
+  videoPlaceholder: {
+    ...StyleSheet.absoluteFillObject,
+    backgroundColor: "#050505",
+    alignItems: "center",
+    justifyContent: "center",
+  },
   overlay: { position: "absolute", bottom: 80, left: 0, right: 0, paddingHorizontal: 16 },
   userRow: { flexDirection: "row", alignItems: "center", marginBottom: 8 },
   avatar: {
@@ -265,6 +278,10 @@ export default function FeedScreen() {
             <PostCard post={item} isVisible={index === visibleIndex} />
           )}
           pagingEnabled
+          initialNumToRender={1}
+          maxToRenderPerBatch={1}
+          windowSize={2}
+          removeClippedSubviews
           showsVerticalScrollIndicator={false}
           onViewableItemsChanged={onViewableItemsChanged.current}
           viewabilityConfig={{ itemVisiblePercentThreshold: 60 }}

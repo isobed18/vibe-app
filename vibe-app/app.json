@@ -9,7 +9,9 @@
       "resizeMode": "contain",
       "backgroundColor": "#0a0a0a"
     },
-    "assetBundlePatterns": ["**/*"],
+    "assetBundlePatterns": [
+      "**/*"
+    ],
     "ios": {
       "supportsTablet": false,
       "infoPlist": {
@@ -36,9 +38,9 @@
           "photosPermission": "Allow Vibe to access your photos.",
           "cameraPermission": "Allow Vibe to record outfit videos."
         }
-      ]
+      ],
+      "expo-font"
     ],
-    "scheme": "vibe",
-    "newArchEnabled": false
+    "scheme": "vibe"
   }
 }

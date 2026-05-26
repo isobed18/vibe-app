@@ -10,11 +10,12 @@
   "dependencies": {
     "@expo/vector-icons": "^15.0.2",
     "axios": "^1.7.9",
-    "expo": "~55.0.18",
+    "expo": "~55.0.26",
     "expo-constants": "^55.0.15",
+    "expo-font": "~55.0.8",
     "expo-image-picker": "~55.0.19",
     "expo-linking": "^55.0.14",
-    "expo-router": "~55.0.13",
+    "expo-router": "~55.0.16",
     "expo-secure-store": "~55.0.13",
     "expo-status-bar": "~55.0.5",
     "expo-video": "~55.0.15",
@@ -31,7 +32,7 @@
   },
   "devDependencies": {
     "@babel/core": "^7.25.2",
-    "@types/react": "~19.0.0",
+    "@types/react": "~19.2.10",
     "babel-preset-expo": "~55.0.18",
     "typescript": "^5.3.3"
   }
