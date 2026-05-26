@@ -330,6 +330,7 @@ envs/ai/.venv/
 # Video pipeline artifacts
 *.m3u8
 *.ts
+!vibe-app/src/utils/xpUtils.ts
 *.mp4
 raw-videos/
 hls-videos/

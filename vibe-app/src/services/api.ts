@@ -4,6 +4,10 @@ import { API_URL } from "../constants/config";
 
 const api = axios.create({ baseURL: API_URL });
 
+export function isAuthExpiredError(err: unknown) {
+  return axios.isAxiosError(err) && [401, 403].includes(err.response?.status ?? 0);
+}
+
 api.interceptors.request.use(async (config) => {
   const token = await SecureStore.getItemAsync("vibe_token");
   if (token) config.headers.Authorization = `Bearer ${token}`;
@@ -13,9 +17,6 @@ api.interceptors.request.use(async (config) => {
 api.interceptors.response.use(
   (r) => r,
   (err) => {
-    if (err.response?.status === 401) {
-      SecureStore.deleteItemAsync("vibe_token");
-    }
     return Promise.reject(err);
   }
 );
