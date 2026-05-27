@@ -354,3 +354,13 @@ pgdata/
 
 # Local research clones used for AI reading/probing.
 external/research_models/
+external_repos/
+
+# Local Python venvs
+.venv312/
+
+# Local SQLite DBs from dev runs
+*.db
+*.db-shm
+*.db-wal
+!data/scraper.db

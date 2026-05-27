@@ -7,7 +7,7 @@ from collections import defaultdict
 from pathlib import Path
 
 
-IMAGE_EXTENSIONS = {".jpg", ".jpeg", ".png", ".webp"}
+from pipeline.paths import IMAGE_EXTENSIONS
 
 
 def collect_raw_images(raw_root: Path) -> dict[str, list[Path]]:

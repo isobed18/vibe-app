@@ -7,7 +7,7 @@ from pathlib import Path
 from urllib.parse import quote
 
 from pipeline.scraper.db import ImageCandidate, connect, existing_hashes, insert_candidate, url_exists
-from pipeline.scraper.dedup import compute_ahash, is_near_duplicate
+from pipeline.scraper.dedup import HashIndex, compute_ahash
 from pipeline.scraper.style_image_scraper import download_image, load_vibe_config
 from pipeline.scraper.strategy import DEFAULT_STRATEGY_PATH, load_source_strategy
 
@@ -110,7 +110,7 @@ def scrape_pinterest_search(
 ) -> dict:
     queries = build_pinterest_queries(vibe, taxonomy_path, strategy_path)
     conn = connect(db_path)
-    hashes = existing_hashes(conn)
+    hash_index = HashIndex(existing_hashes(conn))
     summary = {"seen": 0, "downloaded": 0, "inserted": 0, "duplicates": 0, "failed": 0}
 
     per_query_limit = max(1, limit // max(1, len(queries)) + 1)
@@ -137,11 +137,11 @@ def scrape_pinterest_search(
                 summary["failed"] += 1
                 continue
             phash = compute_ahash(local_path)
-            if is_near_duplicate(phash, hashes):
+            if hash_index.is_near_duplicate(phash):
                 local_path.unlink(missing_ok=True)
                 summary["duplicates"] += 1
                 continue
-            hashes.append(phash)
+            hash_index.add(phash)
             summary["downloaded"] += 1
             candidate = ImageCandidate(
                 id=local_path.stem,
@@ -152,9 +152,10 @@ def scrape_pinterest_search(
                 proposed_vibe=vibe,
                 phash=phash,
             )
-            if insert_candidate(conn, candidate):
+            if insert_candidate(conn, candidate, auto_commit=False):
                 summary["inserted"] += 1
 
+    conn.commit()
     return summary
 
 

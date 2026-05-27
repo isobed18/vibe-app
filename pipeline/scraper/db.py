@@ -83,7 +83,7 @@ def ensure_columns(conn: sqlite3.Connection) -> None:
             conn.execute(f"ALTER TABLE images ADD COLUMN {name} {column_type}")
 
 
-def insert_candidate(conn: sqlite3.Connection, candidate: ImageCandidate) -> bool:
+def insert_candidate(conn: sqlite3.Connection, candidate: ImageCandidate, auto_commit: bool = True) -> bool:
     cursor = conn.execute(
         """
         INSERT OR IGNORE INTO images (
@@ -108,8 +108,23 @@ def insert_candidate(conn: sqlite3.Connection, candidate: ImageCandidate) -> boo
             utc_now(),
         ),
     )
-    conn.commit()
+    if auto_commit:
+        conn.commit()
     return cursor.rowcount == 1
+
+
+def non_rejected_local_paths(conn: sqlite3.Connection, vibe: str | None = None) -> set[str]:
+    """Return local_path set for images not rejected — used to filter segmentation input."""
+    filters = ["status != 'rejected'", "local_path IS NOT NULL"]
+    params: list[str] = []
+    if vibe:
+        filters.append("proposed_vibe = ?")
+        params.append(vibe)
+    rows = conn.execute(
+        f"SELECT local_path FROM images WHERE {' AND '.join(filters)}",
+        params,
+    ).fetchall()
+    return {row["local_path"] for row in rows}
 
 
 def existing_hashes(conn: sqlite3.Connection) -> list[str]:

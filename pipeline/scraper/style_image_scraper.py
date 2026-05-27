@@ -22,7 +22,7 @@ from pipeline.scraper.db import (
     insert_candidate,
     url_exists,
 )
-from pipeline.scraper.dedup import compute_ahash, is_near_duplicate
+from pipeline.scraper.dedup import HashIndex, compute_ahash
 from pipeline.scraper.strategy import DEFAULT_STRATEGY_PATH, SourceStrategy, load_source_strategy
 
 
@@ -170,7 +170,13 @@ def extension_from_url(url: str) -> str:
     return ".jpg"
 
 
-def download_image(url: str, out_dir: Path, min_short_side: int, timeout: int = 25) -> Path | None:
+def download_image(
+    url: str,
+    out_dir: Path,
+    min_short_side: int,
+    max_aspect_ratio: float = 2.5,
+    timeout: int = 25,
+) -> Path | None:
     out_dir.mkdir(parents=True, exist_ok=True)
     image_id = hashlib.sha256(url.encode("utf-8")).hexdigest()
     path = out_dir / f"{image_id}{extension_from_url(url)}"
@@ -187,6 +193,10 @@ def download_image(url: str, out_dir: Path, min_short_side: int, timeout: int = 
         with Image.open(path) as image:
             width, height = image.size
             if min(width, height) < min_short_side:
+                path.unlink(missing_ok=True)
+                return None
+            aspect = max(width, height) / max(min(width, height), 1)
+            if aspect > max_aspect_ratio:
                 path.unlink(missing_ok=True)
                 return None
         return path
@@ -214,7 +224,7 @@ def scrape_vibe(
     else:
         queries = list(vibe_config.get("queries", []))
     conn = connect(db_path)
-    hashes = existing_hashes(conn)
+    hash_index = HashIndex(existing_hashes(conn))
     summary = {
         "seen": 0,
         "downloaded": 0,
@@ -261,12 +271,12 @@ def scrape_vibe(
                 continue
 
             phash = compute_ahash(local_path)
-            if is_near_duplicate(phash, hashes):
+            if hash_index.is_near_duplicate(phash):
                 local_path.unlink(missing_ok=True)
                 summary["duplicates"] += 1
                 continue
 
-            hashes.append(phash)
+            hash_index.add(phash)
             summary["downloaded"] += 1
             candidate = ImageCandidate(
                 id=local_path.stem,
@@ -278,11 +288,12 @@ def scrape_vibe(
                 phash=phash,
                 description=result.get("title") or None,
             )
-            if insert_candidate(conn, candidate):
+            if insert_candidate(conn, candidate, auto_commit=False):
                 summary["inserted"] += 1
 
         time.sleep(per_query_delay)
 
+    conn.commit()
     return summary
 
 

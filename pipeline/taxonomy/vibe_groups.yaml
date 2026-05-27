@@ -1,0 +1,190 @@
+# Symbolic grouping of 117 vibes into ~30 macro groups for training.
+# Raw data stays as-is (117 vibes). This mapping is used only during training
+# to merge similar/overlapping vibes into broader categories.
+#
+# Principles:
+#   - mens_X and X merge (gender is not a style)
+#   - old_money_men/women merge into old_money
+#   - streetwear_men/women merge into streetwear
+#   - visually near-identical vibes merge (quiet_luxury + old_money, etc.)
+#   - keep vibes with strong distinct visual identity separate
+
+groups:
+  streetwear:
+    - streetwear
+    - streetwear_men
+    - streetwear_women
+    - mens_streetwear
+    - luxury_streetwear
+    - mens_luxury_streetwear
+    - quiet_streetwear
+    - blokecore
+    - mens_blokecore
+
+  techwear:
+    - techwear
+    - mens_techwear
+    - cyberpunk
+
+  gorpcore:
+    - gorpcore
+    - mens_gorpcore
+    - mountain_chic
+    - apres_ski
+    - ski_lodge
+
+  old_money:
+    - old_money
+    - old_money_men
+    - old_money_women
+    - mens_old_money
+    - quiet_luxury
+    - mens_quiet_luxury
+    - parisian_chic
+    - mens_parisian_chic
+
+  dark_academia:
+    - dark_academia
+    - mens_dark_academia
+    - academia
+    - light_academia
+    - romantic_academia
+
+  preppy:
+    - preppy
+    - mens_preppy
+    - ivy_league
+    - mens_ivy_league
+    - rugby_prep
+    - mens_rugby_prep
+    - tenniscore
+
+  minimalist:
+    - minimalist
+    - mens_minimalist
+    - clean_minimal
+    - scandi_minimal
+    - mens_scandi_minimal
+    - japanese_minimal
+    - mens_japanese_minimal
+    - monochrome
+    - mens_monochrome
+
+  clean_girl:
+    - clean_girl
+    - pilates_princess
+    - soft_girl
+
+  cottagecore:
+    - cottagecore
+    - fairycore
+
+  bohemian:
+    - bohemian
+    - festival
+
+  y2k:
+    - y2k
+    - mens_y2k
+    - mcbling
+
+  grunge:
+    - grunge
+    - mens_grunge
+    - soft_grunge
+    - emo
+    - indie_sleaze
+
+  punk:
+    - punk
+    - mens_punk
+    - street_goth
+    - pastel_goth
+
+  biker:
+    - biker
+    - mens_biker
+
+  athleisure:
+    - athleisure
+    - mens_athleisure
+    - workleisure
+
+  normcore:
+    - normcore
+    - mens_normcore
+    - casual_chic
+    - smart_casual
+    - mens_smart_casual
+
+  business:
+    - business_casual
+    - mens_business_casual
+    - classic_menswear
+    - mens_classic_menswear
+    - office_siren
+
+  western:
+    - western
+    - mens_western
+    - vintage_americana
+
+  workwear:
+    - workwear
+    - mens_workwear
+    - utilitarian
+    - military_inspired
+
+  korean_street:
+    - korean_street
+    - mens_korean_street
+
+  archive_fashion:
+    - archive_fashion
+    - mens_archive_fashion
+    - avant_garde
+    - deconstructed
+
+  retro:
+    - 90s_minimalism
+    - mens_90s_minimalism
+    - old_hollywood
+
+  coquette:
+    - coquette
+    - balletcore
+    - dark_feminine
+
+  coastal:
+    - coastal_grandmother
+    - resort_wear
+    - euro_summer
+    - coconut_girl
+    - summer_core
+    - mermaidcore
+
+  safari:
+    - safari_chic
+
+  hijabi:
+    - hijabi_style
+    - modest_fashion
+
+  mob_wife:
+    - mob_wife
+    - date_night
+
+  clubwear:
+    - clubwear
+    - maximalist
+
+  art_hoe:
+    - art_hoe
+    - downtown_girl
+
+  androgynous:
+    - androgynous
+    - genderless_fashion
+
+  winter:
+    - winter_layering

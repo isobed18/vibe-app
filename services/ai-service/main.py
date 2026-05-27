@@ -9,7 +9,7 @@ from sqlalchemy.orm import Session
 
 from ai_svc.config import CORS_ORIGINS
 from ai_svc.database import init_db, SessionLocal
-from ai_svc.routers import swipe, ai
+from ai_svc.routers import swipe, ai, vibe_check
 from ai_svc.core.middleware import LoggingMiddleware, add_exception_handlers
 
 logging.basicConfig(
@@ -105,6 +105,7 @@ add_exception_handlers(app)
 
 app.include_router(swipe.router)
 app.include_router(ai.router)
+app.include_router(vibe_check.router)
 
 
 @app.get("/health", tags=["ops"])

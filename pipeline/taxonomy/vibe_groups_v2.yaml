@@ -1,0 +1,159 @@
+groups:
+  # GÜÇLÜ SOKAK KÜLTÜRÜ (Oversize, grafik baskı ve sneaker odaklı)
+  streetwear:
+    - streetwear
+    - streetwear_men
+    - streetwear_women
+    - mens_streetwear
+    - luxury_streetwear
+    - mens_luxury_streetwear
+    - quiet_streetwear
+    - blokecore
+    - mens_blokecore
+    - korean_street
+    - mens_korean_street
+
+  # FONKSİYONEL VE TEKNİK (Cepler, koruyucu katmanlar, teknik dokular)
+  # Winter_layering ve military/workwear öğeleri bu güçlü gruba entegre edildi
+  gorpcore_and_techwear:
+    - gorpcore
+    - mens_gorpcore
+    - mountain_chic
+    - apres_ski
+    - ski_lodge
+    - techwear
+    - mens_techwear
+    - cyberpunk
+    - workwear
+    - mens_workwear
+    - utilitarian
+    - military_inspired
+
+  # CLASSY & OLD MONEY (Dikiş kalitesi, lüks kumaşlar ve resmiyet)
+  # Business, Old Money ve Mob Wife (date_night) bu çatı altında birleşti
+  high_end_classy:
+    - old_money
+    - old_money_men
+    - old_money_women
+    - mens_old_money
+    - quiet_luxury
+    - mens_quiet_luxury
+    - parisian_chic
+    - mens_parisian_chic
+    - business_casual
+    - mens_business_casual
+    - classic_menswear
+    - mens_classic_menswear
+    - office_siren
+    - mob_wife
+    - date_night
+
+  # ACADEMIA & PREPPY (Kolej stili, trikolar, gömlek ve blazerlar)
+  academia_and_preppy:
+    - dark_academia
+    - mens_dark_academia
+    - academia
+    - light_academia
+    - romantic_academia
+    - preppy
+    - mens_preppy
+    - ivy_league
+    - mens_ivy_league
+    - rugby_prep
+    - mens_rugby_prep
+    - tenniscore
+
+  # CLEAN & MINIMAL (Düşük kontrast, düz renkler, desensiz ve sade silüetler)
+  # Modelin en çok çuvalladığı Normcore ve Androgynous bu güçlü gruba absorbe edildi
+  clean_minimalist:
+    - minimalist
+    - mens_minimalist
+    - clean_minimal
+    - scandi_minimal
+    - mens_scandi_minimal
+    - japanese_minimal
+    - mens_japanese_minimal
+    - monochrome
+    - mens_monochrome
+    - normcore
+    - mens_normcore
+    - casual_chic
+    - smart_casual
+    - mens_smart_casual
+    - 90s_minimalism
+    - mens_90s_minimalism
+    - androgynous
+    - genderless_fashion
+
+  # ALTERNATİF / DARK SUB-CULTURE (Deri, yırtık dokular ve koyu palet)
+  # Biker zaten %76 ile çok güçlüydü, yanına görsel akrabalarını ekledik
+  grunge_and_biker:
+    - grunge
+    - mens_grunge
+    - soft_grunge
+    - emo
+    - indie_sleaze
+    - punk
+    - mens_punk
+    - street_goth
+    - pastel_goth
+    - biker
+    - mens_biker
+
+  # RESORT & COASTAL (Keten, hasır, açık renkler ve yazlık eforsuzluk)
+  coastal_and_resort:
+    - coastal_grandmother
+    - resort_wear
+    - euro_summer
+    - coconut_girl
+    - summer_core
+    - mermaidcore
+    - safari_chic
+
+  # SOFT & ROMANTIC (Pastel tonlar, fırfırlar, tül ve feminen detaylar)
+  soft_coquette:
+    - coquette
+    - balletcore
+    - dark_feminine
+    - clean_girl
+    - pilates_princess
+    - soft_girl
+    - cottagecore
+    - fairycore
+
+  # RETRO & WESTERN (Vintage esintili Amerikan kültürü ve dönem kıyafetleri)
+  retro_americana:
+    - western
+    - mens_western
+    - vintage_americana
+    - old_hollywood
+
+  # BOHEMIAN & ARTISTIC (Etnik desenler, salaş katmanlar ve festival ruhu)
+  boho_artistic:
+    - bohemian
+    - festival
+    - art_hoe
+    - downtown_girl
+
+  # ATHLEISURE (Spor salonu şıklığı ve günlük aktif giyim)
+  athleisure:
+    - athleisure
+    - mens_athleisure
+    - workleisure
+
+  # HIGH-CONTRAST MAXIMALIST (Parti kıyafetleri ve yoğun parıltı/gece kulübü)
+  clubwear_maximalist:
+    - clubwear
+    - maximalist
+
+  # MODEST (Görsel kapama biçimi ve silüeti tamamen kendine has olan grup)
+  modest_hijabi:
+    - hijabi_style
+    - modest_fashion
+
+  # ARCHIVE & AVANT-GARDE (Dekonstrüktif ve deneysel kesimler)
+  archive_fashion:
+    - archive_fashion
+    - mens_archive_fashion
+    - avant_garde
+    - deconstructed

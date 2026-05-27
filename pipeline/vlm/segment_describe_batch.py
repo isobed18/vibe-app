@@ -14,7 +14,7 @@ from pipeline.vlm.segmentation_item_preview import (
 )
 
 
-IMAGE_EXTENSIONS = {".jpg", ".jpeg", ".png", ".webp"}
+from pipeline.paths import IMAGE_EXTENSIONS
 
 
 def image_candidates(root: Path, vibes: list[str], limit_per_vibe: int, seed: int) -> list[tuple[str, Path]]:

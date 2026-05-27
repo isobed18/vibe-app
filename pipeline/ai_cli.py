@@ -8,7 +8,7 @@ import sys
 from pathlib import Path
 
 
-IMAGE_EXTENSIONS = {".jpg", ".jpeg", ".png", ".webp"}
+from pipeline.paths import IMAGE_EXTENSIONS
 
 
 def run_module(module: str, args: list[str]) -> int:
@@ -156,6 +156,8 @@ def command_segmentation_batch(args: argparse.Namespace) -> int:
         base_args.append("--save-crops")
     if args.allow_download:
         base_args.append("--allow-download")
+    if args.use_db:
+        base_args.extend(["--use-db", str(args.use_db)])
 
     if not args.background:
         for shard_index in range(args.workers):
@@ -294,6 +296,7 @@ def build_parser() -> argparse.ArgumentParser:
     seg_batch.add_argument("--mask-format", choices=["npz", "npy"], default="npz")
     seg_batch.add_argument("--save-crops", action="store_true")
     seg_batch.add_argument("--allow-download", action="store_true")
+    seg_batch.add_argument("--use-db", type=Path, default=None, help="Filter images through scraper DB, skipping rejected.")
     seg_batch.add_argument("--background", action="store_true")
     seg_batch.add_argument("--log-dir", type=Path, default=Path("logs/segmentation"))
     seg_batch.set_defaults(func=command_segmentation_batch)

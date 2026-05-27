@@ -1,0 +1,33 @@
+name: vibe
+channels:
+  - pytorch
+  - nvidia
+  - conda-forge
+  - defaults
+dependencies:
+  - python=3.13
+  - numpy>=2.0
+  - pyyaml
+  - pillow>=10.0
+  - pip
+  - pip:
+    # Deep learning
+    - torch>=2.12
+    - torchvision
+    - open-clip-torch
+    - transformers>=5.0
+    - timm
+    # API & web
+    - fastapi>=0.130
+    - uvicorn[standard]
+    - httpx>=0.28
+    - python-multipart
+    # Data & image processing
+    - opencv-python-headless>=4.10
+    - scipy
+    # Database
+    - sqlalchemy>=2.0
+    - aiosqlite
+    # Dev tools
+    - ruff
+    - pytest

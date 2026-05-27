@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import logging
 import random
 from pathlib import Path
 
@@ -11,11 +12,11 @@ from PIL import Image
 from transformers import Owlv2ForObjectDetection, Owlv2Processor
 from ultralytics import SAM
 
+from pipeline.paths import IMAGE_EXTENSIONS
 from pipeline.segmentation.sam2_mask_preview import _clean_detections, _draw_boxed, _overlay_masks
 from pipeline.segmentation.zero_shot_item_boxes import DEFAULT_LABELS
 
-
-IMAGE_EXTENSIONS = {".jpg", ".jpeg", ".png", ".webp"}
+logger = logging.getLogger(__name__)
 
 
 class BatchSegmenter:
@@ -138,7 +139,7 @@ class BatchSegmenter:
             nms_iou_threshold=self.nms_iou_threshold,
         )
         if not detections:
-            raise RuntimeError("OWLv2 did not return usable boxes.")
+            return {"image_path": str(image_path), "status": "no_detections", "json_path": str(json_path)}
 
         bboxes = [detection["box"] for detection in detections]
         results = self.sam_model(str(image_path), bboxes=bboxes, verbose=False)
@@ -177,7 +178,12 @@ class BatchSegmenter:
         return {"status": "ok", **payload}
 
 
-def collect_images(root: Path, vibes: list[str] | None, seed: int) -> list[tuple[str, Path]]:
+def collect_images(
+    root: Path,
+    vibes: list[str] | None,
+    seed: int,
+    allowed_paths: set[str] | None = None,
+) -> list[tuple[str, Path]]:
     rng = random.Random(seed)
     vibe_dirs = [root / vibe for vibe in vibes] if vibes else [path for path in root.iterdir() if path.is_dir()]
     items = []
@@ -185,6 +191,8 @@ def collect_images(root: Path, vibes: list[str] | None, seed: int) -> list[tuple
         if not vibe_dir.exists():
             continue
         images = [path for path in vibe_dir.rglob("*") if path.suffix.lower() in IMAGE_EXTENSIONS]
+        if allowed_paths is not None:
+            images = [p for p in images if str(p) in allowed_paths]
         rng.shuffle(images)
         items.extend((vibe_dir.name, image_path) for image_path in images)
     rng.shuffle(items)
@@ -212,6 +220,7 @@ def main() -> int:
     parser.add_argument("--no-raw-masks", action="store_true")
     parser.add_argument("--save-crops", action="store_true")
     parser.add_argument("--mask-format", choices=["npz", "npy"], default="npz")
+    parser.add_argument("--use-db", type=Path, default=None, help="Filter images through scraper DB, skipping rejected ones.")
     args = parser.parse_args()
 
     if args.num_shards < 1:
@@ -219,7 +228,14 @@ def main() -> int:
     if not 0 <= args.shard_index < args.num_shards:
         raise ValueError("--shard-index must satisfy 0 <= shard_index < num_shards")
 
-    images = collect_images(args.root, args.vibes, args.seed)
+    allowed_paths: set[str] | None = None
+    if args.use_db:
+        from pipeline.scraper.db import connect, non_rejected_local_paths
+        conn = connect(args.use_db)
+        allowed_paths = non_rejected_local_paths(conn)
+        logger.info("DB filter: %d non-rejected paths loaded", len(allowed_paths))
+
+    images = collect_images(args.root, args.vibes, args.seed, allowed_paths=allowed_paths)
     images = [item for idx, item in enumerate(images) if idx % args.num_shards == args.shard_index]
     if args.limit > 0:
         images = images[: args.limit]
