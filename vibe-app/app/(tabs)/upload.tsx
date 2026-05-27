@@ -4,7 +4,6 @@ import {
   ActivityIndicator, TextInput, ScrollView, Switch,
 } from "react-native";
 import * as ImagePicker from "expo-image-picker";
-import { useVideoPlayer, VideoView } from "expo-video";
 import { postsApi, vibesApi, leaguesApi } from "../../src/services/api";
 import { COLORS } from "../../src/constants/config";
 import { Ionicons } from "@expo/vector-icons";
@@ -13,24 +12,17 @@ type Vibe = { id: string; prompt_text: string; emoji: string | null; hours_remai
 type League = { id: string; name: string };
 
 function VideoPreview({ uri, onRemove }: { uri: string; onRemove: () => void }) {
-  const player = useVideoPlayer(uri, (p) => {
-    p.loop = true;
-    p.play();
-  });
+  const filename = uri.split("/").pop() ?? "Selected video";
 
   return (
-    <View>
-      <VideoView
-        player={player}
-        style={s.preview}
-        contentFit="contain"
-        nativeControls={true}
-        allowsFullscreen={false}
-        allowsPictureInPicture={false}
-      />
+    <View style={s.selectedVideo}>
+      <Ionicons name="film-outline" size={32} color={COLORS.primary} />
+      <View style={{ flex: 1 }}>
+        <Text style={s.selectedTitle}>Video selected</Text>
+        <Text style={s.selectedName} numberOfLines={1}>{filename}</Text>
+      </View>
       <TouchableOpacity style={s.clearBtn} onPress={onRemove}>
         <Ionicons name="close-circle" size={24} color={COLORS.danger} />
-        <Text style={{ color: COLORS.danger, marginLeft: 6 }}>Remove</Text>
       </TouchableOpacity>
     </View>
   );
@@ -262,8 +254,14 @@ const s = StyleSheet.create({
   videoBtn: { flex: 1, alignItems: "center", justifyContent: "center", padding: 32, gap: 8 },
   videoBtnText: { color: COLORS.primary, fontWeight: "600" },
   divider: { width: 1, backgroundColor: COLORS.border },
-  preview: { width: "100%", height: 320, borderRadius: 14, backgroundColor: "#000" },
-  clearBtn: { flexDirection: "row", alignItems: "center", marginTop: 8 },
+  selectedVideo: {
+    flexDirection: "row", alignItems: "center", gap: 12,
+    backgroundColor: COLORS.surface, borderRadius: 14, padding: 16,
+    borderWidth: 1, borderColor: COLORS.border,
+  },
+  selectedTitle: { color: COLORS.text, fontWeight: "700", fontSize: 14 },
+  selectedName: { color: COLORS.textMuted, fontSize: 12, marginTop: 3 },
+  clearBtn: { padding: 4 },
   input: {
     backgroundColor: COLORS.surface, borderRadius: 12, padding: 14,
     color: COLORS.text, borderWidth: 1, borderColor: COLORS.border,

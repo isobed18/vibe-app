@@ -14,6 +14,7 @@ import {
   Gesture,
 } from "react-native-gesture-handler";
 import Animated, {
+  type SharedValue,
   useAnimatedStyle,
   useSharedValue,
   withSpring,
@@ -51,7 +52,7 @@ function OverlayLabel({
   text: string;
   color: string;
   icon: string;
-  opacity: Animated.SharedValue<number>;
+  opacity: SharedValue<number>;
 }) {
   const style = useAnimatedStyle(() => ({
     opacity: opacity.value,

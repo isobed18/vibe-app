@@ -1,4 +1,17 @@
-export const API_URL = process.env.EXPO_PUBLIC_API_URL ?? "http://192.168.1.5:8000";
+const DEFAULT_API_URL = "http://192.168.1.5:8000";
+
+export const API_URL = process.env.EXPO_PUBLIC_API_URL ?? DEFAULT_API_URL;
+
+if (!process.env.EXPO_PUBLIC_API_URL) {
+  console.warn(`EXPO_PUBLIC_API_URL is not set. Falling back to ${DEFAULT_API_URL}`);
+}
+
+export function normalizeMediaUrl(url: string | null | undefined) {
+  if (!url) return url;
+  if (/^https?:\/\//i.test(url)) return url;
+  const path = url.startsWith("/") ? url : `/${url}`;
+  return `${API_URL}${path}`;
+}
 
 export const COLORS = {
   bg: "#0a0a0a",
