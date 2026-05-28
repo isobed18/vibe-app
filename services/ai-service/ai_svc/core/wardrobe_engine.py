@@ -109,36 +109,38 @@ class WardrobeEngine:
         import os
         from ai_svc.config import PROJECT_ROOT
 
-        # Search for models/ dir: env override → Docker mount → PROJECT_ROOT
-        models_dir: Optional[Path] = None
-        for candidate in [
-            os.getenv("MODELS_DIR"),
-            "/models",
-            str(PROJECT_ROOT / "models"),
-        ]:
-            if candidate and Path(candidate).exists():
-                models_dir = Path(candidate)
-                logger.info("Using models dir: %s", models_dir)
-                break
-
-        if models_dir is None:
-            logger.warning("models/ directory not found — using fallback style groups")
+        if torch is None:
+            logger.warning("torch not available — using fallback style groups only")
         else:
-            sm_path = models_dir / "item_set_style_fit_cross_negative_v1" / "best_model.pt"
-            if sm_path.exists():
-                self._style_match_model = self._load_fit_model(sm_path)
-                logger.info("Style match model loaded from %s", sm_path)
-            else:
-                logger.warning("Style match model not found at %s", sm_path)
+            # Search for models/ dir: env override → Docker mount → PROJECT_ROOT
+            models_dir: Optional[Path] = None
+            for candidate in [
+                os.getenv("MODELS_DIR"),
+                "/models",
+                str(PROJECT_ROOT / "models"),
+            ]:
+                if candidate and Path(candidate).exists():
+                    models_dir = Path(candidate)
+                    logger.info("Using models dir: %s", models_dir)
+                    break
 
-            int_path = models_dir / "item_fit_experiments_v2" / "exp03_intrusion_pw2_itemcount" / "best_model.pt"
-            if not int_path.exists():
-                int_path = models_dir / "item_set_style_fit_intrusion_negative_v1" / "best_model.pt"
-            if int_path.exists():
-                self._integrity_model = self._load_fit_model(int_path)
-                logger.info("Integrity model loaded from %s", int_path)
+            if models_dir is None:
+                logger.warning("models/ directory not found — using fallback style groups")
             else:
-                logger.warning("Integrity model not found at %s", int_path)
+                try:
+                    sm_path = models_dir / "item_set_style_fit_cross_negative_v1" / "best_model.pt"
+                    if sm_path.exists():
+                        self._style_match_model = self._load_fit_model(sm_path)
+                        logger.info("Style match model loaded from %s", sm_path)
+
+                    int_path = models_dir / "item_fit_experiments_v2" / "exp03_intrusion_pw2_itemcount" / "best_model.pt"
+                    if not int_path.exists():
+                        int_path = models_dir / "item_set_style_fit_intrusion_negative_v1" / "best_model.pt"
+                    if int_path.exists():
+                        self._integrity_model = self._load_fit_model(int_path)
+                        logger.info("Integrity model loaded from %s", int_path)
+                except Exception as exc:
+                    logger.warning("Could not load fit models: %s", exc)
 
         # Fallback: if no model found, build groups from our known vibe list
         if not self._group_to_idx:
@@ -149,7 +151,7 @@ class WardrobeEngine:
             ]
             self._group_to_idx = {g: i for i, g in enumerate(fallback_groups)}
             self._idx_to_group = {i: g for i, g in enumerate(fallback_groups)}
-            logger.info("Using fallback style groups (no model checkpoint found)")
+            logger.info("Using fallback style groups")
 
         self._groups_loaded = True
         logger.info("WardrobeEngine groups ready in %.2fs", time.perf_counter() - t0)
@@ -225,31 +227,44 @@ class WardrobeEngine:
         """Score an item set against a target style group.
 
         Returns dict with style_match_score, integrity_score, combined_score.
+        Falls back to cosine-similarity heuristic when torch is not available.
         """
         self._ensure_groups_loaded()  # no open_clip needed for scoring
         if not item_embeddings:
             return {"style_match_score": 0.0, "integrity_score": 0.0, "combined_score": 0.0}
 
-        # Mean pool
+        # Mean pool (numpy only)
         stacked = np.stack(item_embeddings, axis=0)
         pooled = stacked.mean(axis=0)
-        pooled = pooled / max(np.linalg.norm(pooled), 1e-8)
-        pooled_t = torch.tensor(pooled, dtype=torch.float32).unsqueeze(0).to(self._device)
-
-        group_idx = self._group_to_idx.get(target_group, 0)
-        target_t = torch.tensor([group_idx], dtype=torch.long).to(self._device)
-        count_t = torch.tensor([len(item_embeddings)], dtype=torch.float32).to(self._device)
+        pooled = pooled / max(float(np.linalg.norm(pooled)), 1e-8)
 
         style_score = 0.5
         integrity_score = 0.5
 
-        if self._style_match_model:
-            logit = self._style_match_model["model"](pooled_t, target_t, count_t)
-            style_score = float(torch.sigmoid(logit).item())
+        if torch is not None and (self._style_match_model or self._integrity_model):
+            pooled_t = torch.tensor(pooled, dtype=torch.float32).unsqueeze(0).to(self._device)
+            group_idx = self._group_to_idx.get(target_group, 0)
+            target_t = torch.tensor([group_idx], dtype=torch.long).to(self._device)
+            count_t = torch.tensor([len(item_embeddings)], dtype=torch.float32).to(self._device)
 
-        if self._integrity_model:
-            logit = self._integrity_model["model"](pooled_t, target_t, count_t)
-            integrity_score = float(torch.sigmoid(logit).item())
+            if self._style_match_model:
+                logit = self._style_match_model["model"](pooled_t, target_t, count_t)
+                style_score = float(torch.sigmoid(logit).item())
+
+            if self._integrity_model:
+                logit = self._integrity_model["model"](pooled_t, target_t, count_t)
+                integrity_score = float(torch.sigmoid(logit).item())
+        else:
+            # Heuristic: score by pairwise cosine similarity between items
+            if len(stacked) > 1:
+                norms = np.linalg.norm(stacked, axis=1, keepdims=True)
+                normed = stacked / np.maximum(norms, 1e-8)
+                sim_matrix = normed @ normed.T
+                n = len(stacked)
+                # Mean off-diagonal similarity → integrity proxy
+                off_diag = (sim_matrix.sum() - np.trace(sim_matrix)) / max(n * (n - 1), 1)
+                integrity_score = float(np.clip((off_diag + 1) / 2, 0.0, 1.0))
+                style_score = integrity_score  # no style model, use same proxy
 
         combined = style_score * 0.6 + integrity_score * 0.4
         return {
