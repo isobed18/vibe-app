@@ -35,6 +35,31 @@ def get_db():
         db.close()
 
 
+def _apply_migrations():
+    """
+    Lightweight SQLite column migrations for iterative development.
+    Idempotent: adds columns only if they don't already exist.
+    In a production environment, replace this with Alembic.
+    """
+    if not DATABASE_URL.startswith("sqlite"):
+        return
+    _MIGRATIONS = [
+        ("users", "push_token", "VARCHAR(500)"),
+    ]
+    with engine.connect() as conn:
+        for table, column, col_type in _MIGRATIONS:
+            try:
+                conn.execute(
+                    __import__("sqlalchemy").text(
+                        f"ALTER TABLE {table} ADD COLUMN {column} {col_type}"
+                    )
+                )
+                conn.commit()
+            except Exception:
+                pass  # Column already exists
+
+
 def init_db():
     from user_svc.models import user, follow, notification  # noqa: F401
     Base.metadata.create_all(bind=engine)
+    _apply_migrations()
