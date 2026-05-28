@@ -299,3 +299,95 @@ def list_styles():
     engine = get_wardrobe_engine()
     styles = engine.get_style_groups()
     return {"styles": styles, "count": len(styles)}
+
+
+# ── Dev / Seed endpoint ────────────────────────────────────────────────────────
+
+from pydantic import BaseModel  # noqa: E402 — intentional late import
+
+
+class WardrobeSeedItem(BaseModel):
+    label: str
+    name: str
+    image_b64: str          # base64-encoded JPEG display image
+    embedding_b64: str      # base64-encoded float32 embedding bytes (hex)
+    dominant_colors: list[str] = []
+    style_tags: list[str] = []
+    pixel_ratio: float = 0.0
+    source: str = "segmented"
+
+
+class WardrobeSeedRequest(BaseModel):
+    items: list[WardrobeSeedItem]
+    clear_existing: bool = True
+
+
+@router.post("/items/seed", tags=["dev"])
+def seed_wardrobe_items(
+    body: WardrobeSeedRequest,
+    user_id: str = Depends(get_current_user_id),
+    db: Session = Depends(get_db),
+):
+    """Bulk insert pre-computed wardrobe items (dev/seed use only).
+
+    Accepts pre-computed embeddings as hex strings — no FashionSigLIP needed.
+    Images are provided as base64 JPEG. Useful for seeding demo data.
+    """
+    import base64
+
+    if body.clear_existing:
+        db.query(WardrobeItem).filter(WardrobeItem.user_id == user_id).delete()
+        db.commit()
+
+    upload_root = Path("/app/data/wardrobe_uploads") / user_id
+    upload_root.mkdir(parents=True, exist_ok=True)
+
+    inserted = 0
+    for seed_item in body.items:
+        if seed_item.label not in VALID_LABELS:
+            continue
+
+        item_id = str(uuid.uuid4())
+        # Decode and save display image
+        try:
+            img_bytes = base64.b64decode(seed_item.image_b64)
+            img_path = upload_root / f"{item_id}.jpg"
+            thumb_path = upload_root / f"{item_id}_thumb.jpg"
+            img_path.write_bytes(img_bytes)
+            # Generate thumbnail
+            pil = Image.open(io.BytesIO(img_bytes)).convert("RGB")
+            thumb = pil.copy()
+            thumb.thumbnail((256, 256), Image.Resampling.LANCZOS)
+            thumb_buf = io.BytesIO()
+            thumb.save(thumb_buf, "JPEG", quality=85)
+            thumb_path.write_bytes(thumb_buf.getvalue())
+        except Exception as exc:
+            logger.warning("Could not process image for seed item %s: %s", seed_item.name, exc)
+            continue
+
+        # Decode embedding
+        try:
+            emb_bytes = bytes.fromhex(seed_item.embedding_b64)
+        except Exception:
+            emb_bytes = None
+
+        item = WardrobeItem(
+            id=item_id,
+            user_id=user_id,
+            label=seed_item.label,
+            name=seed_item.name,
+            image_url=f"/ai/wardrobe-uploads/{user_id}/{item_id}.jpg",
+            thumbnail_url=f"/ai/wardrobe-uploads/{user_id}/{item_id}_thumb.jpg",
+            embedding_blob=emb_bytes,
+            embedding_dim=768 if emb_bytes else None,
+            dominant_colors=json.dumps(seed_item.dominant_colors),
+            style_tags=json.dumps(seed_item.style_tags),
+            pixel_ratio=seed_item.pixel_ratio,
+            source=seed_item.source,
+        )
+        db.add(item)
+        inserted += 1
+
+    db.commit()
+    return {"inserted": inserted, "user_id": user_id}
+
