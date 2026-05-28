@@ -12,7 +12,7 @@ from sqlalchemy.orm import Session
 
 from ai_svc.config import CORS_ORIGINS
 from ai_svc.database import init_db, SessionLocal
-from ai_svc.routers import swipe, ai, vibe_check
+from ai_svc.routers import swipe, ai, vibe_check, wardrobe
 from ai_svc.core.middleware import LoggingMiddleware, add_exception_handlers
 
 logging.basicConfig(
@@ -163,9 +163,15 @@ add_exception_handlers(app)
 if RAW_STYLE_DIR.exists():
     app.mount("/ai/style-images", StaticFiles(directory=str(RAW_STYLE_DIR)), name="style-images")
 
+# Mount wardrobe uploads directory for serving item images
+WARDROBE_UPLOADS_DIR = Path("data/wardrobe_uploads")
+WARDROBE_UPLOADS_DIR.mkdir(parents=True, exist_ok=True)
+app.mount("/ai/wardrobe-uploads", StaticFiles(directory=str(WARDROBE_UPLOADS_DIR)), name="wardrobe-uploads")
+
 app.include_router(swipe.router)
 app.include_router(ai.router)
 app.include_router(vibe_check.router)
+app.include_router(wardrobe.router)
 
 
 @app.get("/health", tags=["ops"])

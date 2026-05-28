@@ -36,4 +36,5 @@ def get_db():
 
 def init_db():
     from ai_svc.models import swipe  # noqa: F401
+    from ai_svc.models import wardrobe  # noqa: F401
     Base.metadata.create_all(bind=engine)
