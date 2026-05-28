@@ -42,6 +42,9 @@ class User(Base):
     followers_count = Column(Integer, default=0, nullable=False)
     following_count = Column(Integer, default=0, nullable=False)
 
+    # Push notifications
+    push_token = Column(String(500), nullable=True)
+
     notifications = relationship("Notification", back_populates="user", foreign_keys="Notification.user_id")
     followers = relationship("UserFollow", back_populates="following", foreign_keys="UserFollow.following_id")
     following = relationship("UserFollow", back_populates="follower", foreign_keys="UserFollow.follower_id")

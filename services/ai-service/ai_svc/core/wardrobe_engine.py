@@ -342,6 +342,124 @@ class WardrobeEngine:
         suggestions.sort(key=lambda s: s.combined_score, reverse=True)
         return suggestions[:top_k]
 
+    def find_best_style(self, embeddings: list[np.ndarray]) -> dict:
+        """Score combo across all styles, return the best match."""
+        best_style = "unknown"
+        best_scores = {"style_match_score": 0.0, "integrity_score": 0.0, "combined_score": 0.0}
+        for style in self.get_style_groups():
+            scores = self.score_outfit(embeddings, style)
+            if scores["combined_score"] > best_scores["combined_score"]:
+                best_scores = scores
+                best_style = style
+        return {"style": best_style, "scores": best_scores}
+
+    def suggest_random_outfits(
+        self,
+        items: list[WardrobeItemInfo],
+        max_combos: int = 100,
+        top_k_per_style: int = 2,
+        fixed_item_id: Optional[str] = None,
+    ) -> list[OutfitSuggestion]:
+        """Generate random combos, infer best style for each, return diverse top outfits."""
+        self._ensure_groups_loaded()
+        if not items:
+            return []
+
+        by_label: dict[str, list[WardrobeItemInfo]] = {}
+        item_by_id = {}
+        for item in items:
+            by_label.setdefault(item.label, []).append(item)
+            item_by_id[item.id] = item
+
+        # Verify fixed item
+        fixed_item = None
+        if fixed_item_id and fixed_item_id in item_by_id:
+            fixed_item = item_by_id[fixed_item_id]
+
+        all_combos = []
+        for template in OUTFIT_TEMPLATES:
+            # If a fixed item is given, skip templates that don't match its label
+            if fixed_item:
+                # Find valid slots for fixed_item
+                matched_slot = None
+                for slot in template:
+                    aliases = SLOT_ALIASES.get(slot, {slot})
+                    if fixed_item.label in aliases:
+                        matched_slot = slot
+                        break
+                if not matched_slot:
+                    continue
+
+            slot_items: list[list[WardrobeItemInfo]] = []
+            valid = True
+            for slot in template:
+                aliases = SLOT_ALIASES.get(slot, {slot})
+                candidates = []
+                for alias in aliases:
+                    candidates.extend(by_label.get(alias, []))
+
+                # If this slot matches the fixed item, ONLY use the fixed item for this slot
+                if fixed_item and fixed_item.label in aliases:
+                    candidates = [fixed_item]
+
+                if not candidates:
+                    valid = False
+                    break
+                slot_items.append(candidates)
+
+            if not valid:
+                continue
+
+            # Randomize order of items to produce random combinations when taking a slice
+            import random
+            for slot_list in slot_items:
+                if len(slot_list) > 1:
+                    random.shuffle(slot_list)
+
+            # Cap combos to avoid explosion
+            max_per_template = max(1, max_combos // len(OUTFIT_TEMPLATES))
+            combos = list(itertools.islice(itertools.product(*slot_items), max_per_template * 10))
+
+            seen = set()
+            for combo in combos:
+                key = tuple(sorted(item.id for item in combo))
+                if key not in seen and len(set(item.id for item in combo)) == len(combo):
+                    seen.add(key)
+                    all_combos.append({"items": list(combo), "template": template})
+
+        # Score them
+        import random
+        random.shuffle(all_combos)
+        all_combos = all_combos[:max_combos]
+
+        suggestions_by_style: dict[str, list[OutfitSuggestion]] = {}
+
+        for c in all_combos:
+            combo_items = c["items"]
+            embeddings = [item.embedding for item in combo_items]
+            best = self.find_best_style(embeddings)
+
+            sug = OutfitSuggestion(
+                items=combo_items,
+                template=c["template"],
+                style_match_score=best["scores"]["style_match_score"],
+                integrity_score=best["scores"]["integrity_score"],
+                combined_score=best["scores"]["combined_score"],
+            )
+            sug.best_style = best["style"]  # Attach dynamic style
+
+            suggestions_by_style.setdefault(sug.best_style, []).append(sug)
+
+        # Pick top K per style
+        final_suggestions = []
+        for style, sugs in suggestions_by_style.items():
+            sugs.sort(key=lambda x: x.combined_score, reverse=True)
+            final_suggestions.extend(sugs[:top_k_per_style])
+
+        # Overall sort
+        final_suggestions.sort(key=lambda x: x.combined_score, reverse=True)
+        return final_suggestions
+
     def get_style_groups(self) -> list[str]:
         """Return available style group names. No open_clip needed."""
         self._ensure_groups_loaded()

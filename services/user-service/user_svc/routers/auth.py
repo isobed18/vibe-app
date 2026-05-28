@@ -1,4 +1,5 @@
 from fastapi import APIRouter, Depends, HTTPException, status
+from pydantic import BaseModel
 from sqlalchemy.orm import Session
 from user_svc.database import get_db
 from user_svc.models.user import User
@@ -53,3 +54,19 @@ def update_me(body: UserUpdate, current_user: User = Depends(get_current_user), 
     db.commit()
     db.refresh(current_user)
     return current_user
+
+
+class PushTokenBody(BaseModel):
+    push_token: str
+
+
+@router.post("/push-token", status_code=200)
+def register_push_token(
+    body: PushTokenBody,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """Store the Expo push token for the authenticated user."""
+    current_user.push_token = body.push_token
+    db.commit()
+    return {"ok": True}

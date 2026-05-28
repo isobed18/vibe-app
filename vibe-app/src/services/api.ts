@@ -30,6 +30,8 @@ export const authApi = {
   me: () => api.get("/auth/me"),
   updateMe: (data: { bio?: string; avatar_url?: string }) =>
     api.patch("/auth/me", data),
+  registerPushToken: (push_token: string) =>
+    api.post("/auth/push-token", { push_token }),
 };
 
 // ── Vibes ─────────────────────────────────────────────────────────────
@@ -93,11 +95,13 @@ export const wardrobeApi = {
     api.post("/ai/wardrobe/items", formData, { headers: { "Content-Type": "multipart/form-data" }, timeout: 60000 }),
   deleteItem: (id: string) => api.delete(`/ai/wardrobe/items/${id}`),
   styles: () => api.get("/ai/wardrobe/styles"),
-  suggest: (target_style: string, top_k = 5) =>
-    api.post("/ai/wardrobe/suggest", null, {
-      params: { target_style, top_k },
-      timeout: 30000,
-    }),
+  suggest: (top_k_per_style = 2) =>
+    api.get("/ai/wardrobe/suggest", { params: { top_k_per_style }, timeout: 45000 }),
+  complete: (item_id: string, top_k_per_style = 2) =>
+    api.get("/ai/wardrobe/complete", { params: { item_id, top_k_per_style }, timeout: 45000 }),
+  react: (outfit_hash: string, reaction: "saved" | "rejected", item_ids: string, style?: string, combined_score?: number) =>
+    api.post("/ai/wardrobe/react", null, { params: { outfit_hash, reaction, item_ids, style, combined_score } }),
+  saved: () => api.get("/ai/wardrobe/saved"),
 };
 
 // ── Likes ─────────────────────────────────────────────────────────────
@@ -134,10 +138,11 @@ export const followsApi = {
 
 // ── Battles ───────────────────────────────────────────────────────────
 export const battlesApi = {
-  battleFeed: (params?: { page?: number; limit?: number; league_id?: string }) =>
-    api.get("/feed/battles", { params }),
+  feed: (params: { page: number; limit: number; league_id?: string }) => api.get("/feed/battles", { params }),
   active: () => api.get("/battles/active"),
-  get: (matchupId: string) => api.get(`/battles/${matchupId}`),
+  rankedStatus: (vibeId?: string) => api.get(`/battles/ranked/status${vibeId ? `?vibe_id=${vibeId}` : ''}`),
+  rankedEnter: (vibeId: string, postId: string) => api.post("/battles/ranked/enter", { vibe_id: vibeId, post_id: postId }),
+  get: (id: string) => api.get(`/battles/${id}`),
 };
 
 // ── Seasons ───────────────────────────────────────────────────────────

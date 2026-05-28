@@ -1,21 +1,56 @@
+"""
+Points and ranking logic for league-service.
+
+ELO-based ranked point system:
+  - K-factor by tier: Iron/Bronze=32, Silver/Gold=24, Platinum/Diamond=16
+  - actual_score  = avg_rating / 5.0  (normalized star rating, winner's perspective)
+  - expected_score = 1 / (1 + 10^((opponent_rp - player_rp) / 400))
+  - rp_delta = round(K * (actual_score - expected_score))
+
+This means:
+  - 5-star win over a weak opponent → small RP gain (already expected to win)
+  - 5-star win over a strong opponent → large RP gain (upset bonus)
+  - 1-star "win" → likely loses RP even if technically the higher score
+  - 1-star loss → small penalty (already expected to lose)
+"""
+import logging
 from datetime import datetime, timezone
+
+import httpx
 from sqlalchemy.orm import Session
-from league_svc.config import POINTS, CONTENT_SERVICE_URL
+
+from league_svc.config import POINTS, CONTENT_SERVICE_URL, USER_SERVICE_URL
 from league_svc.models.league import LeagueMember, MatchupStatus
 from league_svc.core.services import award_user
 
-import httpx
-import logging
-
 logger = logging.getLogger("league_svc.points")
 
-# XP / RP constants for matchup outcomes
+# XP constants (flat — battles are always meaningful regardless of score)
 XP_WIN = 50
 XP_LOSS = 10
 XP_DRAW = 15
-RP_WIN = 25
-RP_LOSS = -10
+
+# RP for non-ELO paths (draw)
 RP_DRAW = 5
+
+# K-factor by rank tier
+_K_FACTOR: dict[str, int] = {
+    "iron": 32,
+    "bronze": 32,
+    "silver": 24,
+    "gold": 24,
+    "platinum": 16,
+    "diamond": 16,
+}
+_DEFAULT_K = 32
+
+# Floor: you always get at least this much RP for winning (even a low-rated win)
+RP_WIN_FLOOR = 5
+# Ceiling: cap gains to avoid runaway RP from extreme upsets
+RP_WIN_CAP = 60
+# Losers always lose at least this much even if they had the higher rating
+RP_LOSS_FLOOR = -3
+RP_LOSS_CAP = -40
 
 
 def _fetch_post_avg_rating(post_id: str) -> float:
@@ -26,8 +61,73 @@ def _fetch_post_avg_rating(post_id: str) -> float:
             data = resp.json()
             return float(data.get("avg_rating", 0.0))
     except Exception as e:
-        logger.warning(f"Could not reach content-service for post {post_id}: {e}")
+        logger.warning("Could not reach content-service for post %s: %s", post_id, e)
     return 0.0
+
+
+def _fetch_user_rank_info(user_id: str) -> dict:
+    """Fetch rank_points and rank_tier from user-service. Returns defaults on error."""
+    try:
+        resp = httpx.get(
+            f"{USER_SERVICE_URL}/internal/users",
+            params={"ids": user_id},
+            timeout=3.0,
+        )
+        if resp.status_code == 200:
+            data = resp.json()
+            info = data.get(user_id, {})
+            return {
+                "rank_points": int(info.get("rank_points", 1000)),
+                "rank_tier": info.get("rank_tier", "iron"),
+            }
+    except Exception as exc:
+        logger.warning("_fetch_user_rank_info failed for %s: %s", user_id, exc)
+    return {"rank_points": 1000, "rank_tier": "iron"}
+
+
+def _notify_user(user_id: str, notif_type: str, title: str, body: str, related_id: str = None):
+    """Fire-and-forget: create notification + push via user-service."""
+    try:
+        httpx.post(
+            f"{USER_SERVICE_URL}/internal/users/{user_id}/notify",
+            json={
+                "type": notif_type,
+                "title": title,
+                "body": body,
+                "related_id": related_id,
+                "send_push": True,
+            },
+            timeout=3.0,
+        )
+    except Exception as exc:
+        logger.warning("_notify_user failed for %s: %s", user_id, exc)
+
+
+def _elo_rp_delta(
+    player_rp: int,
+    opponent_rp: int,
+    player_tier: str,
+    avg_rating: float,
+    is_winner: bool,
+) -> int:
+    """
+    Calculate ELO-based RP delta for one player.
+
+    For the winner: actual_score = avg_rating/5 (their normalized star score).
+    For the loser:  actual_score = 1 - (winner_avg_rating/5).
+    """
+    K = _K_FACTOR.get(player_tier, _DEFAULT_K)
+    expected = 1.0 / (1.0 + 10 ** ((opponent_rp - player_rp) / 400.0))
+
+    if is_winner:
+        actual = max(0.0, min(1.0, avg_rating / 5.0))
+        delta = K * (actual - expected)
+        return int(max(RP_WIN_FLOOR, min(RP_WIN_CAP, round(delta))))
+    else:
+        # Loser's actual_score is the complement
+        actual = 1.0 - max(0.0, min(1.0, avg_rating / 5.0))
+        delta = K * (actual - (1.0 - expected))
+        return int(max(RP_LOSS_CAP, min(RP_LOSS_FLOOR, round(delta))))
 
 
 def calculate_post_points(avg_rating: float, rating_count: int, is_public: bool, created_at: datetime, vibe_end: datetime) -> dict:
@@ -51,52 +151,75 @@ def calculate_post_points(avg_rating: float, rating_count: int, is_public: bool,
 def resolve_matchup(db: Session, matchup):
     """
     Resolve a matchup by fetching avg_rating from content-service.
-    Awards points to LeagueMember records.
-    TODO: award XP to winner/loser via user-service HTTP endpoint.
-    TODO: send rank point updates to user-service HTTP endpoint.
+    Awards ELO-weighted RP and flat XP. Sends push notifications.
     """
-    # Get avg ratings from content-service
-    if matchup.challenger_post_id:
-        c_score = _fetch_post_avg_rating(matchup.challenger_post_id)
-    else:
-        c_score = 0.0
+    # Fetch avg ratings
+    c_score = _fetch_post_avg_rating(matchup.challenger_post_id) if matchup.challenger_post_id else 0.0
+    o_score = _fetch_post_avg_rating(matchup.opponent_post_id) if matchup.opponent_post_id else 0.0
 
-    if matchup.opponent_post_id:
-        o_score = _fetch_post_avg_rating(matchup.opponent_post_id)
-    else:
-        o_score = 0.0
+    # Fetch RP for ELO calculation
+    c_info = _fetch_user_rank_info(matchup.challenger_id)
+    o_info = _fetch_user_rank_info(matchup.opponent_id)
+    c_rp = c_info["rank_points"]
+    o_rp = o_info["rank_points"]
+    c_tier = c_info["rank_tier"]
+    o_tier = o_info["rank_tier"]
 
     if c_score > o_score:
         winner_id = matchup.challenger_id
         loser_id = matchup.opponent_id
+        winner_score = c_score
+        winner_rp, winner_tier = c_rp, c_tier
+        loser_rp, loser_tier = o_rp, o_tier
     elif o_score > c_score:
         winner_id = matchup.opponent_id
         loser_id = matchup.challenger_id
+        winner_score = o_score
+        winner_rp, winner_tier = o_rp, o_tier
+        loser_rp, loser_tier = c_rp, c_tier
     else:
-        # Draw — both get small XP and RP
+        # Draw
         matchup.resolved_at = datetime.now(timezone.utc)
         matchup.status = MatchupStatus.resolved
         db.flush()
-        # Award draw XP/RP via user-service (fire-and-forget, don't block DB commit)
         award_user(matchup.challenger_id, xp=XP_DRAW, rp=RP_DRAW, reason="matchup_draw")
         award_user(matchup.opponent_id, xp=XP_DRAW, rp=RP_DRAW, reason="matchup_draw")
+
+        _notify_user(
+            matchup.challenger_id, "matchup_resolved",
+            "Karşılaşma berabere! 🤝",
+            f"Her iki oyuncu da {c_score:.1f}★ aldı. +{RP_DRAW} RP kazandın.",
+            related_id=matchup.id,
+        )
+        _notify_user(
+            matchup.opponent_id, "matchup_resolved",
+            "Karşılaşma berabere! 🤝",
+            f"Her iki oyuncu da {o_score:.1f}★ aldı. +{RP_DRAW} RP kazandın.",
+            related_id=matchup.id,
+        )
         return
 
     matchup.winner_id = winner_id
     matchup.resolved_at = datetime.now(timezone.utc)
     matchup.status = MatchupStatus.resolved
 
-    # Award league member points
-    _update_league_member_points(db, winner_id, matchup.league_id, POINTS["matchup_winner"])
+    # ELO-weighted RP deltas
+    winner_rp_delta = _elo_rp_delta(winner_rp, loser_rp, winner_tier, winner_score, is_winner=True)
+    loser_rp_delta = _elo_rp_delta(loser_rp, winner_rp, loser_tier, winner_score, is_winner=False)
 
-    # W/L records
+    logger.info(
+        "Battle resolved: winner=%s (%.1f★) +%dRP, loser=%s %dRP",
+        winner_id, winner_score, winner_rp_delta, loser_id, loser_rp_delta,
+    )
+
+    # Update league member W/L records
+    _update_league_member_points(db, winner_id, matchup.league_id, POINTS["matchup_winner"])
     winner_member = db.query(LeagueMember).filter(
         LeagueMember.league_id == matchup.league_id, LeagueMember.user_id == winner_id
     ).first()
     loser_member = db.query(LeagueMember).filter(
         LeagueMember.league_id == matchup.league_id, LeagueMember.user_id == loser_id
     ).first()
-
     if winner_member:
         winner_member.wins += 1
     if loser_member:
@@ -104,9 +227,23 @@ def resolve_matchup(db: Session, matchup):
 
     db.flush()
 
-    # Award XP and RP via user-service (after DB flush so league state is consistent)
-    award_user(winner_id, xp=XP_WIN, rp=RP_WIN, reason="matchup_win")
-    award_user(loser_id, xp=XP_LOSS, rp=RP_LOSS, reason="matchup_loss")
+    # Award XP and ELO-weighted RP via user-service
+    award_user(winner_id, xp=XP_WIN, rp=winner_rp_delta, reason="matchup_win")
+    award_user(loser_id, xp=XP_LOSS, rp=loser_rp_delta, reason="matchup_loss")
+
+    # Notifications
+    _notify_user(
+        winner_id, "matchup_resolved",
+        "Karşılaşmayı kazandın! 🏆",
+        f"{winner_score:.1f}★ aldın. +{winner_rp_delta} RP kazandın!",
+        related_id=matchup.id,
+    )
+    _notify_user(
+        loser_id, "matchup_resolved",
+        "Karşılaşmayı kaybettin 😔",
+        f"Bu sefer olmadı. {loser_rp_delta} RP. Bir sonrakinde başarılar!",
+        related_id=matchup.id,
+    )
 
 
 def _update_league_member_points(db: Session, user_id: str, league_id: str, delta: int):

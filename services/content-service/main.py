@@ -56,12 +56,28 @@ app.include_router(comments.router)
 
 @app.get("/health", tags=["ops"])
 def health():
+    import httpx as _httpx
     from content_svc.database import engine
+    from content_svc.config import USER_SERVICE_URL, LEAGUE_SERVICE_URL
     from sqlalchemy import text
+    checks: dict = {}
+
+    # DB check
     try:
         with engine.connect() as conn:
             conn.execute(text("SELECT 1"))
-        db_status = "ok"
-    except Exception:
-        db_status = "error"
-    return {"status": "ok", "service": "content-service", "db": db_status}
+        checks["db"] = "ok"
+    except Exception as exc:
+        checks["db"] = f"error: {exc}"
+
+    # Upstream reachability checks (use /ready or simple ping to avoid circular chains)
+    for name, url in [("user_service", USER_SERVICE_URL), ("league_service", LEAGUE_SERVICE_URL)]:
+        try:
+            # Use /docs (always fast, no upstream deps) instead of /health to avoid circular chain
+            r = _httpx.get(f"{url}/docs", timeout=1.5, follow_redirects=False)
+            checks[name] = "ok" if r.status_code in (200, 307) else f"http_{r.status_code}"
+        except Exception:
+            checks[name] = "unreachable"
+
+    overall = "ok" if all(v == "ok" for v in checks.values()) else "degraded"
+    return {"status": overall, "service": "content-service", **checks}

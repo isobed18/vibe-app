@@ -58,10 +58,15 @@ app.include_router(websocket.router)
 def health():
     from user_svc.database import engine
     from sqlalchemy import text
+    checks: dict = {}
+
+    # DB check
     try:
         with engine.connect() as conn:
             conn.execute(text("SELECT 1"))
-        db_status = "ok"
-    except Exception:
-        db_status = "error"
-    return {"status": "ok", "service": "user-service", "db": db_status}
+        checks["db"] = "ok"
+    except Exception as exc:
+        checks["db"] = f"error: {exc}"
+
+    overall = "ok" if all(v == "ok" for v in checks.values()) else "degraded"
+    return {"status": overall, "service": "user-service", **checks}

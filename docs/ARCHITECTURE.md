@@ -76,18 +76,19 @@ The system consists of 5 independently deployable services behind an Nginx gatew
 ## Service Responsibilities
 
 ### user-service (Port 8001)
-**Domain:** Identity, Authentication, Social Graph, XP/Rank
+**Domain:** Identity, Authentication, Social Graph, XP/Rank, Push Notifications
 
 | Component | Details |
 |---|---|
 | **Auth** | JWT (HS256), bcrypt password hashing, token expiry 7 days |
 | **Users** | Profile, XP level progress, rank tier (Iron→Diamond) |
 | **Follows** | Follower/following graph, denormalized counts |
-| **Notifications** | Persistent notification store + WebSocket push |
+| **Notifications** | Persistent notification store (type, title, body, read status) |
+| **Push Notifications** | Expo Push API integration; token stored per user; sent on battle events |
 | **XP System** | 9 sources (post, rating, matchup, follow, season reward) |
-| **Rank System** | 6 tiers, RP thresholds, inter-tier battle bonuses |
-| **Internal API** | `GET /internal/users?ids=...`, `POST /internal/users/{id}/award` |
-| **DB** | `user.db` — users, user_follows, notifications, xp_ledger |
+| **Rank System** | 6 tiers (Iron→Diamond), ELO-based rank points |
+| **Internal API** | `GET /internal/users?ids=...` (incl. rank_points), `POST /internal/users/{id}/award`, `POST /internal/users/{id}/notify` |
+| **DB** | `user.db` — users (push_token col), user_follows, notifications, xp_ledger |
 
 ### content-service (Port 8002)
 **Domain:** Content Creation & Discovery
@@ -102,17 +103,20 @@ The system consists of 5 independently deployable services behind an Nginx gatew
 | **DB** | `content.db` — posts, ratings, vibes |
 
 ### league-service (Port 8003)
-**Domain:** Competition, Leagues, Real-time
+**Domain:** Competition, Leagues, Ranked Matchmaking, ELO
 
 | Component | Details |
 |---|---|
 | **Leagues** | Public/private leagues, join code, max members |
 | **Seasons** | Rank league creation, user assignment, season lifecycle |
 | **Matchups** | Round-robin generation, status (pending→active→resolved) |
-| **Points** | `resolve_matchup()` → fetches avg_rating from content-service, awards league points, calls user-service `/internal/users/{id}/award` for XP+RP |
+| **Ranked Queue** | Auto-matchmaking: any public post enters the ranked queue; ±300 RP window; oldest-first opponent selection |
+| **ELO Points** | `resolve_matchup()` → fetches avg_rating from content-service, computes ELO delta (`K × (actual − expected)`), awards XP+RP, sends push notification |
+| **Queue Expiry** | Background asyncio task: expires `waiting` entries older than 30 min (runs every 5 min) |
 | **WebSocket** | `ConnectionManager` — league rooms + user channels. Broadcasts `standing_update`, `rating_update`, `matchup_resolved` events |
+| **Internal API** | `POST /internal/ranked/enter` (auto-matchmaking), `POST /internal/matchups/attach-post` |
 | **Username hydration** | Batch-fetches usernames from user-service via `fetch_usernames()` |
-| **DB** | `league.db` — leagues, seasons, league_members, matchups |
+| **DB** | `league.db` — leagues, seasons, league_members, matchups, ranked_queue |
 
 ### ai-service (Port 8004)
 **Domain:** Personalized Recommendations
@@ -142,16 +146,32 @@ The system consists of 5 independently deployable services behind an Nginx gatew
 
 ```
 SYNCHRONOUS (httpx, in-request):
+  content-service → league-service:
+    POST /internal/ranked/enter           (auto-enter ranked queue on post create)
+
   league-service → user-service:
-    GET  /internal/users?ids=id1,id2     (batch username hydration)
-    POST /internal/users/{id}/award       (XP+RP after matchup resolve)
+    GET  /internal/users?ids=id1,id2      (batch username + rank_points hydration)
+    POST /internal/users/{id}/award        (XP+RP after matchup resolve)
+    POST /internal/users/{id}/notify       (in-app notification + Expo push)
 
   league-service → content-service:
-    GET  /posts/{id}                      (avg_rating for matchup scoring)
+    GET  /posts/{id}                       (avg_rating for ELO matchup scoring)
+
+FIRE-AND-FORGET (non-blocking side effects):
+  content-service → league-service:  enter_ranked_queue() — never blocks post creation
+  league-service → user-service:     _notify_user() — never blocks matchup resolution
+
+BACKGROUND TASKS:
+  league-service:  asyncio task — expire stale ranked queue entries every 5 minutes
 
 ASYNCHRONOUS (WebSocket, persistent):
   Frontend ↔ league-service:  /ws/leagues/{league_id}
   Frontend ↔ user-service:    /ws/notifications
+
+PUSH NOTIFICATIONS (Expo Push API):
+  user-service → https://exp.host/--/api/v2/push/send
+  Triggered by: /internal/users/{id}/notify (send_push=True)
+  Events: battle_matched, matchup_resolved
 
 SHARED SECRET:
   JWT SECRET_KEY is identical across all services (via docker-compose env var).
@@ -186,6 +206,28 @@ SHARED SECRET:
 | Mobile Frontend | React Native (Expo SDK 52) |
 | Frontend HTTP | axios |
 | Frontend state | React Context + SecureStore |
+
+---
+
+## ELO Ranking System
+
+Battle outcomes affect rank points using an ELO formula weighted by star ratings:
+
+```
+expected_score = 1 / (1 + 10^((opponent_rp − player_rp) / 400))
+actual_score   = avg_star_rating / 5.0
+rp_delta       = K × (actual_score − expected_score)
+```
+
+**K-factors:** Iron/Bronze = 32 · Silver/Gold = 24 · Platinum/Diamond = 16
+
+**Why not flat +25/-10?**
+- A 1★ "win" (barely better than opponent) should earn minimal RP
+- A 5★ win over a much stronger opponent deserves a large bonus (upset)
+- Losing with 4★ against a Diamond-ranked player should cost very little
+- This mirrors how competitive games (chess, ranked shooters) handle skill uncertainty
+
+**Floors/Caps:** Win +5 to +60 RP · Loss -3 to -40 RP
 
 ---
 

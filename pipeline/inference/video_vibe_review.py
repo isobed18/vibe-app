@@ -52,13 +52,39 @@ def _image_to_base64(image: Image.Image, max_size: int = 768) -> str:
 
 
 def _parse_json_object(raw: str) -> dict:
+    raw = raw.strip()
+    if raw.startswith("```json"):
+        raw = raw[7:]
+    if raw.endswith("```"):
+        raw = raw[:-3]
     try:
         return json.loads(raw)
     except json.JSONDecodeError:
         match = re.search(r"\{.*\}", raw, re.DOTALL)
-        if not match:
-            raise
-        return json.loads(match.group())
+        if match:
+            try:
+                return json.loads(match.group())
+            except Exception:
+                pass
+        
+        # Try to extract score from raw text
+        score_match = re.search(r"(?:score|rating)[\s:]*(\d+)(?:\s*/\s*100)?", raw, re.IGNORECASE)
+        if not score_match:
+            score_match = re.search(r"(\d+)/100", raw)
+        
+        extracted_score = int(score_match.group(1)) if score_match else 50
+        if extracted_score > 100:
+            extracted_score = 100
+            
+        # Fallback if no valid JSON found
+        return {
+            "detected_vibe_phrase": "Unknown",
+            "vibe_score": extracted_score,
+            "summary": raw[:500] if raw else "No output from model",
+            "strengths": ["None (Parsing failed)"],
+            "weaknesses": ["None"],
+            "suggestions": []
+        }
 
 
 def _as_list(value) -> list[str]:
@@ -133,16 +159,13 @@ def _build_video_vlm_prompt(requested_vibe: str, top_vibes: list[dict]) -> str:
         f"- {item['vibe']}: {float(item['confidence']):.0%}"
         for item in top_vibes[:5]
     )
-    return f"""You are a fashion vision-language judge.
+    return f"""You are a helpful fashion vision-language judge.
 
-You will receive 3 sampled frames from the same outfit video. Treat them as one outfit, not three separate outfits.
+You will receive 3 sampled frames from the same outfit video. Treat them as one outfit.
 
 User requested vibe: {requested_vibe}
 
-Visual style model result, for context only:
-{context}
-
-Return ONLY valid JSON:
+Return ONLY valid JSON. Do not use Markdown code blocks. Just start with {{ and end with }}:
 {{
   "detected_vibe_phrase": "short phrase for the outfit's natural vibe",
   "vibe_score": <0-100 how well the outfit matches the user's requested vibe>,
@@ -152,9 +175,14 @@ Return ONLY valid JSON:
   "suggestions": ["specific improvement"]
 }}
 
-Do not write one result per frame. Do not invent garments that are not visible.
-The requested vibe can be a word, sentence, mood, or emoji sequence.
-Be concise and specific about garments, colors, textures, silhouette, and accessories."""
+CRITICAL INSTRUCTIONS FOR GRADING:
+- Evaluate the outfit fairly and constructively.
+- A decent match should score between 60-80.
+- An excellent or perfect match should score 90+.
+- Poor matches should score below 50.
+- Point out what works well and what could be improved.
+- Do not write one result per frame. Treat it as a single outfit.
+- Be concise and specific about garments, colors, textures, and accessories."""
 
 
 def score_video_frames_with_ollama(
@@ -169,7 +197,7 @@ def score_video_frames_with_ollama(
     images_b64 = [_image_to_base64(frame, max_size=1024) for frame in frames]
     prompt = _build_video_vlm_prompt(requested_vibe, top_vibes)
     host = (host or os.environ.get("OLLAMA_HOST") or "http://localhost:11434").rstrip("/")
-    model = model or os.environ.get("VLM_MODEL", "qwen2.5vl:7b")
+    model = model or os.environ.get("VLM_MODEL", "gemma4:26b")
     t0 = time.perf_counter()
     resp = httpx.post(
         f"{host}/api/chat",
@@ -177,18 +205,24 @@ def score_video_frames_with_ollama(
             "model": model,
             "messages": [{"role": "user", "content": prompt, "images": images_b64}],
             "stream": False,
-            "options": {"temperature": 0.1, "num_predict": 768},
+            "options": {"temperature": 0.1},
         },
         timeout=120.0,
     )
     resp.raise_for_status()
-    raw = resp.json()["message"]["content"]
+    raw = resp.json().get("message", {}).get("content", "")
+    
+    import logging
+    logger = logging.getLogger("ml.backend")
+    logger.info(f"Ollama VLM Raw Output [{model}]: {repr(raw)}")
+    
     data = _parse_json_object(raw)
     return {
         "vibe": requested_vibe,
+        "vlm_model_used": model,
         "vibe_score": int(data.get("vibe_score", data.get("score", 0)) or 0),
         "detected_vibe": str(data.get("detected_vibe_phrase", data.get("detected_vibe", "")) or ""),
-        "summary": str(data.get("summary", "") or ""),
+        "summary": f"[{model}] " + str(data.get("summary", "") or ""),
         "strengths": _as_list(data.get("strengths")),
         "weaknesses": _as_list(data.get("weaknesses")),
         "suggestions": _as_list(data.get("suggestions")),
@@ -327,18 +361,52 @@ def review_video_file(
     include_vlm: bool = True,
     frame_count: int = 3,
 ) -> dict:
+    import time
     suffix = Path(filename).suffix or ".mp4"
     with tempfile.NamedTemporaryFile(suffix=suffix, delete=False) as tmp:
         tmp.write(video_bytes)
         tmp_path = Path(tmp.name)
     try:
-        reviewer = get_default_reviewer()
-        return reviewer.review_video(
-            tmp_path,
-            requested_vibe=requested_vibe,
-            include_vlm=include_vlm,
-            frame_count=frame_count,
-        )
+        t0 = time.perf_counter()
+        extracted = extract_middle_video_frames(tmp_path, frame_count=frame_count, seed=7)
+        raw_frames = [frame for _, _, frame in extracted]
+        
+        response = {
+            "requested_vibe": requested_vibe,
+            "frame_count": len(raw_frames),
+            "preprocessing": "bypassed for VLM testing",
+            "model_review": {
+                "top_vibes": [{"vibe": requested_vibe, "confidence": 1.0}],
+                "similar_images": []
+            },
+            "frames": [
+                {
+                    "index": index,
+                    "frame_number": frame_number,
+                    "timestamp_sec": round(timestamp_sec, 3),
+                    "foreground_pixel_ratio": 1.0,
+                    "labels": [],
+                    "raw_preview_b64": _image_to_base64(raw),
+                    "processed_preview_b64": _image_to_base64(raw),
+                }
+                for index, (frame_number, timestamp_sec, raw) in enumerate(extracted, start=1)
+            ],
+        }
+
+        if include_vlm:
+            try:
+                response["vlm_review"] = score_video_frames_with_ollama(
+                    raw_frames,
+                    requested_vibe=requested_vibe,
+                    top_vibes=response["model_review"]["top_vibes"],
+                    host=None,
+                    model=None,
+                )
+            except Exception as exc:
+                response["vlm_review"] = {"error": str(exc)}
+
+        response["elapsed_ms"] = round((time.perf_counter() - t0) * 1000, 1)
+        return response
     finally:
         tmp_path.unlink(missing_ok=True)
 

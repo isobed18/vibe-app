@@ -1,0 +1,33 @@
+# Local dev override — AI service runs locally with GPU, everything else in Docker.
+# Usage: docker-compose -f docker-compose.yml -f docker-compose.local.yml up -d
+#
+# This overrides the gateway to use nginx.local.conf (routes /ai to host.docker.internal:8004)
+# and makes ai-service a no-op placeholder so gateway deps still resolve.
+
+services:
+  gateway:
+    volumes:
+      - ./services/gateway/nginx.local.conf:/etc/nginx/nginx.conf:ro
+      - content_uploads:/app/uploads:ro
+    depends_on:
+      user-service:
+        condition: service_healthy
+      content-service:
+        condition: service_healthy
+      league-service:
+        condition: service_healthy
+      ai-service:
+        condition: service_started
+
+  # Lightweight placeholder — stays alive, satisfying gateway depends_on
+  ai-service:
+    image: busybox:latest
+    command: ["sh", "-c", "echo 'AI service runs locally on host:8004' && sleep infinity"]
+    restart: "no"
+    ports: !override []
+    healthcheck:
+      disable: true
+    deploy:
+      resources:
+        limits:
+          memory: 8M

@@ -37,12 +37,28 @@ type WardrobeItem = {
 };
 
 type OutfitSuggestion = {
+  outfit_hash: string;
+  style: string;
   items: { id: string; label: string; name: string; image_url: string }[];
   template: string[];
   style_match_score: number;
   integrity_score: number;
   combined_score: number;
 };
+
+// taxonomy: core items shown large in column, accessories shown small on side
+const CORE_LABELS = new Set(["top", "pants", "skirt", "dress", "shorts", "coat", "jacket"]);
+const ACCS_LABELS = new Set(["bag", "belt", "hat", "glasses", "scarf", "jewelry", "feet"]);
+
+const STYLE_EMOJI: Record<string, string> = {
+  dark_academia: "📚", streetwear: "🛹", minimalist: "⬜", old_money: "🎩",
+  coquette: "🎀", cottagecore: "🌿", bohemian: "🌸", preppy: "🎾",
+  athleisure: "💪", gorpcore: "🏔️", balletcore: "🩰", biker: "🏍️",
+};
+
+const styleLabel = (s: string) =>
+  s.replace(/_/g, " ").replace(/\b\w/g, (c) => c.toUpperCase());
+
 
 // ── Add Item Modal ────────────────────────────────────────────────────────────
 function AddItemModal({
@@ -186,136 +202,159 @@ function OutfitModal({
   visible,
   onClose,
   items,
+  completeItemId,
 }: {
   visible: boolean;
   onClose: () => void;
   items: WardrobeItem[];
+  completeItemId?: string;
 }) {
-  const [styles, setStyles] = useState<string[]>([]);
-  const [selectedStyle, setSelectedStyle] = useState<string>("");
-  const [loading, setLoading] = useState(false);
   const [suggestions, setSuggestions] = useState<OutfitSuggestion[]>([]);
-  const [loadingStyles, setLoadingStyles] = useState(true);
+  const [idx, setIdx] = useState(0);
+  const [loading, setLoading] = useState(false);
+  const [reacting, setReacting] = useState(false);
 
+  // Load on open
   useEffect(() => {
     if (!visible) return;
-    setLoadingStyles(true);
+    setIdx(0);
     setSuggestions([]);
-    wardrobeApi.styles().then(({ data }) => {
-      setStyles(data.styles ?? []);
-      if (data.styles?.length) setSelectedStyle(data.styles[0]);
-    }).catch(() => {}).finally(() => setLoadingStyles(false));
-  }, [visible]);
-
-  const getSuggestions = async () => {
-    if (!selectedStyle) return;
     setLoading(true);
-    setSuggestions([]);
+    const req = completeItemId 
+      ? wardrobeApi.complete(completeItemId, 2)
+      : wardrobeApi.suggest(2);
+      
+    req.then(({ data }) => setSuggestions(data.suggestions ?? []))
+      .catch(() => Alert.alert("Hata", "Outfit önerileri alınamadı"))
+      .finally(() => setLoading(false));
+  }, [visible, completeItemId]);
+
+  const current = suggestions[idx];
+  const hasMore = idx < suggestions.length - 1;
+
+  const react = async (reaction: "saved" | "rejected") => {
+    if (!current || reacting) return;
+    setReacting(true);
     try {
-      const { data } = await wardrobeApi.suggest(selectedStyle, 5);
-      setSuggestions(data.suggestions ?? []);
-    } catch (err: any) {
-      Alert.alert("Error", err.response?.data?.detail ?? "Could not get suggestions");
-    } finally {
-      setLoading(false);
+      await wardrobeApi.react(
+        current.outfit_hash,
+        reaction,
+        current.items.map((i) => i.id).join(","),
+        current.style,
+        current.combined_score,
+      );
+    } catch {}
+    setReacting(false);
+    if (hasMore) {
+      setIdx((p) => p + 1);
+    } else {
+      Alert.alert("Bitti!", "Tüm öneri kartları görüldü.", [{ text: "Kapat", onPress: onClose }]);
     }
   };
 
-  const styleLabel = (s: string) =>
-    s.replace(/_/g, " ").replace(/\b\w/g, (c) => c.toUpperCase());
+  // Taxonomy layout helpers
+  const coreItems = current?.items.filter((i) => CORE_LABELS.has(i.label)) ?? [];
+  const accsItems = current?.items.filter((i) => ACCS_LABELS.has(i.label)) ?? [];
 
-  const itemById = (id: string) => items.find((i) => i.id === id);
+  const thumbUrl = (url: string) => {
+    const full = items.find((i) => i.image_url === url);
+    return normalizeMediaUrl(full?.thumbnail_url ?? url);
+  };
 
   return (
     <Modal visible={visible} animationType="slide" presentationStyle="pageSheet">
       <View style={o.container}>
+        {/* Header */}
         <View style={o.header}>
-          <Text style={o.title}>Outfit Suggestions</Text>
+          <Text style={o.title}>✨ Outfit Önerisi</Text>
           <TouchableOpacity onPress={onClose}>
             <Ionicons name="close" size={26} color={COLORS.text} />
           </TouchableOpacity>
         </View>
 
-        <ScrollView contentContainerStyle={{ paddingBottom: 40 }}>
-          {items.length < 3 ? (
-            <View style={o.notice}>
-              <Ionicons name="information-circle-outline" size={24} color={COLORS.textMuted} />
-              <Text style={o.noticeText}>
-                Add at least 3 items to your wardrobe (top, pants/skirt/dress, shoes) to get outfit suggestions.
-              </Text>
+        {items.length < 3 ? (
+          <View style={o.notice}>
+            <Ionicons name="information-circle-outline" size={24} color={COLORS.textMuted} />
+            <Text style={o.noticeText}>
+              En az 3 parça ekle (üst, alt, ayakkabı) — AI kombinini önerecek.
+            </Text>
+          </View>
+        ) : loading ? (
+          <View style={o.loadingWrap}>
+            <ActivityIndicator color={COLORS.primary} size="large" />
+            <Text style={o.loadingText}>Kombinler hesaplanıyor…</Text>
+          </View>
+        ) : !current ? (
+          <View style={o.notice}>
+            <Text style={o.noticeText}>Öneri bulunamadı.</Text>
+          </View>
+        ) : (
+          <ScrollView contentContainerStyle={{ paddingBottom: 32 }}>
+            {/* Style badge + progress */}
+            <View style={o.styleRow}>
+              <View style={o.styleBadge}>
+                <Text style={o.styleEmoji}>{STYLE_EMOJI[current.style] ?? "🎨"}</Text>
+                <Text style={o.styleText}>{styleLabel(current.style)}</Text>
+              </View>
+              <Text style={o.progress}>{idx + 1} / {suggestions.length}</Text>
             </View>
-          ) : (
-            <>
-              <Text style={o.sectionLabel}>Style</Text>
-              {loadingStyles ? (
-                <ActivityIndicator color={COLORS.primary} style={{ margin: 16 }} />
-              ) : (
-                <ScrollView horizontal showsHorizontalScrollIndicator={false} style={o.chipScroll}>
-                  {styles.map((s) => (
-                    <TouchableOpacity
-                      key={s}
-                      style={[o.chip, selectedStyle === s && o.chipActive]}
-                      onPress={() => setSelectedStyle(s)}
-                    >
-                      <Text style={[o.chipText, selectedStyle === s && o.chipTextActive]}>
-                        {styleLabel(s)}
-                      </Text>
-                    </TouchableOpacity>
-                  ))}
-                </ScrollView>
-              )}
 
-              <TouchableOpacity
-                style={[o.btn, (loading || !selectedStyle) && { opacity: 0.5 }]}
-                onPress={getSuggestions}
-                disabled={loading || !selectedStyle}
-              >
-                {loading ? (
-                  <ActivityIndicator color="#fff" />
-                ) : (
-                  <>
-                    <Ionicons name="sparkles" size={18} color="#fff" style={{ marginRight: 8 }} />
-                    <Text style={o.btnText}>Get outfit suggestions</Text>
-                  </>
-                )}
-              </TouchableOpacity>
+            {/* Score bar */}
+            <View style={o.scoreBar}>
+              <View style={[o.scoreBarFill, { width: `${Math.round(current.combined_score * 100)}%` as any }]} />
+            </View>
+            <Text style={o.scoreLabel}>
+              Uyum {Math.round(current.combined_score * 100)}% · Style {Math.round(current.style_match_score * 100)}% · Bütünlük {Math.round(current.integrity_score * 100)}%
+            </Text>
 
-              {suggestions.length > 0 && (
-                <>
-                  <Text style={o.resultsLabel}>{styleLabel(selectedStyle)} — {suggestions.length} outfits</Text>
-                  {suggestions.map((sug, idx) => (
-                    <View key={idx} style={o.suggestionCard}>
-                      <View style={o.scoreRow}>
-                        <Text style={o.scoreMain}>{Math.round(sug.combined_score * 100)}%</Text>
-                        <View style={{ flex: 1 }}>
-                          <Text style={o.scoreDetail}>Style match: {Math.round(sug.style_match_score * 100)}%</Text>
-                          <Text style={o.scoreDetail}>Integrity: {Math.round(sug.integrity_score * 100)}%</Text>
-                        </View>
-                        <Text style={o.template}>{sug.template.join(" · ")}</Text>
-                      </View>
-                      <View style={o.outfitItems}>
-                        {sug.items.map((oi) => {
-                          const full = itemById(oi.id);
-                          const thumbUrl = normalizeMediaUrl(full?.thumbnail_url ?? oi.image_url);
-                          return (
-                            <View key={oi.id} style={o.outfitItem}>
-                              <Image
-                                source={{ uri: thumbUrl ?? undefined }}
-                                style={o.outfitThumb}
-                              />
-                              <Text style={o.outfitLabel} numberOfLines={1}>{oi.label}</Text>
-                              <Text style={o.outfitName} numberOfLines={1}>{oi.name}</Text>
-                            </View>
-                          );
-                        })}
-                      </View>
+            {/* Taxonomy layout */}
+            <View style={o.taxonomyRow}>
+              {/* Core items — stacked vertically */}
+              <View style={o.coreCol}>
+                {coreItems.map((item) => (
+                  <View key={item.id} style={o.coreItem}>
+                    <Image source={{ uri: thumbUrl(item.image_url) ?? undefined }} style={o.coreThumb} />
+                    <Text style={o.itemLabel}>{item.label}</Text>
+                    <Text style={o.itemName} numberOfLines={1}>{item.name}</Text>
+                  </View>
+                ))}
+              </View>
+
+              {/* Accessories — stacked on right */}
+              {accsItems.length > 0 && (
+                <View style={o.accsCol}>
+                  {accsItems.map((item) => (
+                    <View key={item.id} style={o.accsItem}>
+                      <Image source={{ uri: thumbUrl(item.image_url) ?? undefined }} style={o.accsThumb} />
+                      <Text style={o.accsLabel}>{item.label}</Text>
                     </View>
                   ))}
-                </>
+                </View>
               )}
-            </>
-          )}
-        </ScrollView>
+            </View>
+
+            {/* Save / Skip buttons */}
+            <View style={o.actionRow}>
+              <TouchableOpacity
+                style={[o.actionBtn, o.rejectBtn]}
+                onPress={() => react("rejected")}
+                disabled={reacting}
+              >
+                <Ionicons name="close-circle" size={28} color="#ef4444" />
+                <Text style={[o.actionText, { color: "#ef4444" }]}>Geç</Text>
+              </TouchableOpacity>
+
+              <TouchableOpacity
+                style={[o.actionBtn, o.saveBtn]}
+                onPress={() => react("saved")}
+                disabled={reacting}
+              >
+                <Ionicons name="heart" size={28} color={COLORS.primary} />
+                <Text style={[o.actionText, { color: COLORS.primary }]}>Kaydet</Text>
+              </TouchableOpacity>
+            </View>
+          </ScrollView>
+        )}
       </View>
     </Modal>
   );
@@ -328,6 +367,7 @@ export default function WardrobeScreen() {
   const [byLabel, setByLabel] = useState<Record<string, number>>({});
   const [addVisible, setAddVisible] = useState(false);
   const [outfitVisible, setOutfitVisible] = useState(false);
+  const [completeItemId, setCompleteItemId] = useState<string | undefined>();
   const [activeLabel, setActiveLabel] = useState<string | null>(null);
 
   const fetchItems = async () => {
@@ -381,7 +421,7 @@ export default function WardrobeScreen() {
           <Text style={s.title}>Wardrobe</Text>
           <Text style={s.subtitle}>{items.length} items</Text>
         </View>
-        <TouchableOpacity style={s.outfitBtn} onPress={() => setOutfitVisible(true)}>
+        <TouchableOpacity style={s.outfitBtn} onPress={() => { setCompleteItemId(undefined); setOutfitVisible(true); }}>
           <Ionicons name="sparkles" size={16} color={COLORS.primary} />
           <Text style={s.outfitBtnText}>Get outfit</Text>
         </TouchableOpacity>
@@ -441,6 +481,7 @@ export default function WardrobeScreen() {
             return (
               <TouchableOpacity
                 style={s.itemCard}
+                onPress={() => { setCompleteItemId(item.id); setOutfitVisible(true); }}
                 onLongPress={() => deleteItem(item)}
                 activeOpacity={0.85}
               >
@@ -479,6 +520,7 @@ export default function WardrobeScreen() {
         visible={outfitVisible}
         onClose={() => setOutfitVisible(false)}
         items={items}
+        completeItemId={completeItemId}
       />
     </View>
   );
@@ -615,41 +657,40 @@ const o = StyleSheet.create({
     borderBottomWidth: 1, borderBottomColor: COLORS.border,
   },
   title: { color: COLORS.text, fontWeight: "800", fontSize: 20 },
-  sectionLabel: { color: COLORS.text, fontWeight: "700", fontSize: 14, paddingHorizontal: 16, marginTop: 20, marginBottom: 8 },
-  chipScroll: { paddingLeft: 16 },
-  chip: {
-    paddingHorizontal: 14, paddingVertical: 8, borderRadius: 20, marginRight: 8,
-    backgroundColor: COLORS.surface, borderWidth: 1, borderColor: COLORS.border,
-  },
-  chipActive: { backgroundColor: "rgba(168,85,247,0.12)", borderColor: COLORS.primary },
-  chipText: { color: COLORS.textMuted, fontWeight: "600", fontSize: 13 },
-  chipTextActive: { color: COLORS.primary },
-  btn: {
-    flexDirection: "row", alignItems: "center", justifyContent: "center",
-    margin: 16, backgroundColor: COLORS.primary, borderRadius: 10, padding: 16,
-  },
-  btnText: { color: "#fff", fontWeight: "700", fontSize: 16 },
   notice: {
     margin: 20, backgroundColor: COLORS.surface, borderRadius: 14, padding: 20,
-    flexDirection: "row", alignItems: "flex-start", gap: 12,
+    flexDirection: "row", alignItems: "center", gap: 12,
     borderWidth: 1, borderColor: COLORS.border,
   },
   noticeText: { flex: 1, color: COLORS.textMuted, lineHeight: 20 },
-  resultsLabel: { color: COLORS.textMuted, fontSize: 13, fontWeight: "600", paddingHorizontal: 16, marginBottom: 8 },
-  suggestionCard: {
-    margin: 16, marginTop: 0, backgroundColor: COLORS.surface, borderRadius: 14,
-    borderWidth: 1, borderColor: COLORS.border, overflow: "hidden",
-  },
-  scoreRow: {
-    flexDirection: "row", alignItems: "center", padding: 14, gap: 12,
-    borderBottomWidth: 1, borderBottomColor: COLORS.border,
-  },
-  scoreMain: { color: COLORS.primary, fontWeight: "900", fontSize: 28, minWidth: 52 },
-  scoreDetail: { color: COLORS.textMuted, fontSize: 12 },
-  template: { color: COLORS.textMuted, fontSize: 11, textAlign: "right", flex: 1 },
-  outfitItems: { flexDirection: "row", padding: 12, gap: 10 },
-  outfitItem: { flex: 1, alignItems: "center" },
-  outfitThumb: { width: "100%", aspectRatio: 1, borderRadius: 8, backgroundColor: COLORS.card },
-  outfitLabel: { color: COLORS.primary, fontSize: 10, fontWeight: "700", marginTop: 4, textTransform: "uppercase" },
-  outfitName: { color: COLORS.textMuted, fontSize: 10, textAlign: "center" },
+  loadingWrap: { flex: 1, alignItems: "center", justifyContent: "center", gap: 12 },
+  loadingText: { color: COLORS.textMuted, fontSize: 16, fontWeight: "600" },
+  
+  styleRow: { flexDirection: "row", justifyContent: "space-between", alignItems: "center", paddingHorizontal: 20, marginTop: 20 },
+  styleBadge: { flexDirection: "row", alignItems: "center", backgroundColor: COLORS.surface, paddingHorizontal: 12, paddingVertical: 6, borderRadius: 20, borderWidth: 1, borderColor: COLORS.border, gap: 6 },
+  styleEmoji: { fontSize: 16 },
+  styleText: { color: COLORS.text, fontWeight: "600", fontSize: 14 },
+  progress: { color: COLORS.textMuted, fontWeight: "600", fontSize: 14 },
+  
+  scoreBar: { marginHorizontal: 20, height: 6, backgroundColor: COLORS.surface, borderRadius: 3, overflow: "hidden", marginTop: 16 },
+  scoreBarFill: { height: "100%", backgroundColor: COLORS.primary },
+  scoreLabel: { marginHorizontal: 20, marginTop: 8, color: COLORS.textMuted, fontSize: 12, textAlign: "center" },
+
+  taxonomyRow: { flexDirection: "row", margin: 20, gap: 16 },
+  coreCol: { flex: 2, gap: 12 },
+  coreItem: { backgroundColor: COLORS.surface, borderRadius: 12, padding: 8, borderWidth: 1, borderColor: COLORS.border },
+  coreThumb: { width: "100%", aspectRatio: 0.9, borderRadius: 8, backgroundColor: COLORS.card, marginBottom: 8 },
+  itemLabel: { color: COLORS.primary, fontSize: 11, fontWeight: "800", textTransform: "uppercase" },
+  itemName: { color: COLORS.text, fontSize: 12, fontWeight: "600" },
+  
+  accsCol: { flex: 1, gap: 12 },
+  accsItem: { backgroundColor: COLORS.surface, borderRadius: 10, padding: 6, borderWidth: 1, borderColor: COLORS.border, alignItems: "center" },
+  accsThumb: { width: "100%", aspectRatio: 1, borderRadius: 6, backgroundColor: COLORS.card, marginBottom: 6 },
+  accsLabel: { color: COLORS.textMuted, fontSize: 10, fontWeight: "700", textTransform: "uppercase", textAlign: "center" },
+  
+  actionRow: { flexDirection: "row", justifyContent: "center", gap: 20, marginTop: 10 },
+  actionBtn: { flexDirection: "row", alignItems: "center", justifyContent: "center", paddingVertical: 14, paddingHorizontal: 24, borderRadius: 30, gap: 8, borderWidth: 1 },
+  rejectBtn: { borderColor: "#ef444433", backgroundColor: "#ef444411" },
+  saveBtn: { borderColor: "rgba(168,85,247,0.3)", backgroundColor: "rgba(168,85,247,0.1)" },
+  actionText: { fontWeight: "800", fontSize: 16 },
 });

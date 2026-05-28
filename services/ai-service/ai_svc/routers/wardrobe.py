@@ -33,7 +33,7 @@ from ai_svc.core.wardrobe_engine import (
     get_wardrobe_engine,
 )
 from ai_svc.database import get_db
-from ai_svc.models.wardrobe import WardrobeItem
+from ai_svc.models.wardrobe import OutfitReaction, WardrobeItem
 
 logger = logging.getLogger("vibe.ai.wardrobe")
 
@@ -225,28 +225,20 @@ def delete_wardrobe_item(
     db.commit()
 
 
-@router.post("/suggest")
+@router.get("/suggest")
 def suggest_outfits(
-    target_style: str = Query(...),
-    top_k: int = Query(5),
+    top_k_per_style: int = Query(2),
     user_id: str = Depends(get_current_user_id),
     db: Session = Depends(get_db),
 ):
-    """Suggest outfit combinations from wardrobe items for a target style group.
+    """Return diverse outfit suggestions across random styles.
 
-    Uses the Style Matching model (cross-style AUC 0.93) and Outfit Integrity
-    model (intrusion AUC 0.87) to rank candidate outfits.
-    If torch is unavailable in the container, proxies to the wardrobe helper
-    server running on the host (host.docker.internal:8011).
+    - Generates random valid combinations of items.
+    - Scores each combo against all styles to find its best fit.
+    - Groups by best fit style and returns the top K per style.
     """
     engine = get_wardrobe_engine()
-    available_styles = engine.get_style_groups()
 
-    target_style = target_style.strip().lower().replace(" ", "_")
-    if target_style not in available_styles:
-        raise HTTPException(400, f"Unknown style '{target_style}'. Available: {available_styles}")
-
-    # Load user items with embeddings
     db_items = (
         db.query(WardrobeItem)
         .filter(WardrobeItem.user_id == user_id, WardrobeItem.embedding_blob.isnot(None))
@@ -265,31 +257,39 @@ def suggest_outfits(
         )
         for item in db_items
     ]
+    item_by_id = {i.id: i for i in items}
+
+    # Already rejected outfits — skip them
+    rejected = {
+        r.outfit_hash
+        for r in db.query(OutfitReaction).filter(
+            OutfitReaction.user_id == user_id,
+            OutfitReaction.reaction == "rejected",
+        ).all()
+    }
 
     t0 = time.perf_counter()
 
-    # Try local engine first; if torch not available, proxy to host helper
     try:
-        import torch  # noqa: F401  — presence check only
+        import torch  # noqa: F401
         suggestions_raw = None
     except ImportError:
-        suggestions_raw = _proxy_suggest(items, target_style, min(top_k, 20))
+        suggestions_raw = _proxy_suggest_random(items, top_k_per_style, fixed_item_id=None)
+
+    final_results = []
 
     if suggestions_raw is None:
-        suggestions = engine.suggest_outfits(
-            items=items,
-            target_group=target_style,
-            top_k=min(top_k, 20),
-        )
-        elapsed_ms = round((time.perf_counter() - t0) * 1000)
-
-        results = []
-        item_by_id = {i.id: i for i in items}
-        for sug in suggestions:
-            results.append({
+        raw_suggestions = engine.suggest_random_outfits(items=items, top_k_per_style=top_k_per_style)
+        for sug in raw_suggestions:
+            outfit_hash = _outfit_hash([i.id for i in sug.items])
+            if outfit_hash in rejected:
+                continue
+            final_results.append({
+                "outfit_hash": outfit_hash,
+                "style": getattr(sug, 'best_style', 'unknown'),
                 "items": [
-                    {"id": item.id, "label": item.label, "name": item.name, "image_url": item.image_url}
-                    for item in sug.items
+                    {"id": i.id, "label": i.label, "name": i.name, "image_url": i.image_url}
+                    for i in sug.items
                 ],
                 "template": sug.template,
                 "style_match_score": sug.style_match_score,
@@ -297,51 +297,245 @@ def suggest_outfits(
                 "combined_score": sug.combined_score,
             })
     else:
-        # Helper returned scored suggestions with item_ids; enrich with full item info
-        elapsed_ms = round(suggestions_raw.get("elapsed_ms", 0))
-        item_by_id = {i.id: i for i in items}
-        results = []
         for sug in suggestions_raw.get("suggestions", []):
-            enriched_items = [
-                {"id": iid, "label": item_by_id[iid].label, "name": item_by_id[iid].name, "image_url": item_by_id[iid].image_url}
-                for iid in sug["item_ids"]
-                if iid in item_by_id
+            outfit_hash = _outfit_hash(sug["item_ids"])
+            if outfit_hash in rejected:
+                continue
+            enriched = [
+                {"id": iid, "label": item_by_id[iid].label, "name": item_by_id[iid].name,
+                 "image_url": item_by_id[iid].image_url}
+                for iid in sug["item_ids"] if iid in item_by_id
             ]
-            results.append({
-                "items": enriched_items,
+            final_results.append({
+                "outfit_hash": outfit_hash,
+                "style": sug["style"],
+                "items": enriched,
                 "template": sug["template"],
                 "style_match_score": sug["style_match_score"],
                 "integrity_score": sug["integrity_score"],
                 "combined_score": sug["combined_score"],
             })
 
+    final = _interleave_by_style(final_results, len(final_results))
+
     return {
-        "target_style": target_style,
-        "suggestions": results,
-        "total": len(results),
+        "suggestions": final,
+        "total": len(final),
         "wardrobe_items": len(items),
-        "elapsed_ms": elapsed_ms,
+        "elapsed_ms": round((time.perf_counter() - t0) * 1000),
+    }
+
+@router.get("/complete")
+def complete_outfit(
+    item_id: str = Query(...),
+    top_k_per_style: int = Query(2),
+    user_id: str = Depends(get_current_user_id),
+    db: Session = Depends(get_db),
+):
+    """Complete an outfit given a starting item."""
+    engine = get_wardrobe_engine()
+
+    db_items = (
+        db.query(WardrobeItem)
+        .filter(WardrobeItem.user_id == user_id, WardrobeItem.embedding_blob.isnot(None))
+        .all()
+    )
+    if not db_items:
+        raise HTTPException(404, "No wardrobe items found.")
+
+    if not any(i.id == item_id for i in db_items):
+        raise HTTPException(404, "Item not found in your wardrobe.")
+
+    items = [
+        WardrobeItemInfo(
+            id=item.id,
+            label=item.label,
+            name=item.name or item.label,
+            embedding=bytes_to_embedding(item.embedding_blob, item.embedding_dim),
+            image_url=item.image_url or "",
+        )
+        for item in db_items
+    ]
+    item_by_id = {i.id: i for i in items}
+
+    rejected = {
+        r.outfit_hash
+        for r in db.query(OutfitReaction).filter(
+            OutfitReaction.user_id == user_id,
+            OutfitReaction.reaction == "rejected",
+        ).all()
+    }
+
+    t0 = time.perf_counter()
+
+    try:
+        import torch  # noqa: F401
+        suggestions_raw = None
+    except ImportError:
+        suggestions_raw = _proxy_suggest_random(items, top_k_per_style, fixed_item_id=item_id)
+
+    final_results = []
+
+    if suggestions_raw is None:
+        raw_suggestions = engine.suggest_random_outfits(items=items, top_k_per_style=top_k_per_style, fixed_item_id=item_id)
+        for sug in raw_suggestions:
+            outfit_hash = _outfit_hash([i.id for i in sug.items])
+            if outfit_hash in rejected:
+                continue
+            final_results.append({
+                "outfit_hash": outfit_hash,
+                "style": getattr(sug, 'best_style', 'unknown'),
+                "items": [
+                    {"id": i.id, "label": i.label, "name": i.name, "image_url": i.image_url}
+                    for i in sug.items
+                ],
+                "template": sug.template,
+                "style_match_score": sug.style_match_score,
+                "integrity_score": sug.integrity_score,
+                "combined_score": sug.combined_score,
+            })
+    else:
+        for sug in suggestions_raw.get("suggestions", []):
+            outfit_hash = _outfit_hash(sug["item_ids"])
+            if outfit_hash in rejected:
+                continue
+            enriched = [
+                {"id": iid, "label": item_by_id[iid].label, "name": item_by_id[iid].name,
+                 "image_url": item_by_id[iid].image_url}
+                for iid in sug["item_ids"] if iid in item_by_id
+            ]
+            final_results.append({
+                "outfit_hash": outfit_hash,
+                "style": sug["style"],
+                "items": enriched,
+                "template": sug["template"],
+                "style_match_score": sug["style_match_score"],
+                "integrity_score": sug["integrity_score"],
+                "combined_score": sug["combined_score"],
+            })
+
+    final = _interleave_by_style(final_results, len(final_results))
+
+    return {
+        "suggestions": final,
+        "total": len(final),
+        "wardrobe_items": len(items),
+        "elapsed_ms": round((time.perf_counter() - t0) * 1000),
     }
 
 
-def _proxy_suggest(items: list, target_style: str, top_k: int) -> dict | None:
-    """Proxy suggest to host wardrobe helper server (GPU inference)."""
+def _outfit_hash(item_ids: list[str]) -> str:
+    import hashlib
+    key = ",".join(sorted(item_ids))
+    return hashlib.sha256(key.encode()).hexdigest()[:16]
+
+
+def _interleave_by_style(results: list[dict], top_k: int) -> list[dict]:
+    """Round-robin interleave by style so the feed shows variety."""
+    by_style: dict[str, list[dict]] = {}
+    for r in results:
+        by_style.setdefault(r["style"], []).append(r)
+    styles = list(by_style.keys())
+    out = []
+    idx = 0
+    while len(out) < top_k and any(by_style[s] for s in styles):
+        s = styles[idx % len(styles)]
+        if by_style[s]:
+            out.append(by_style[s].pop(0))
+        idx += 1
+    return out
+
+
+@router.post("/react")
+def react_outfit(
+    outfit_hash: str = Query(...),
+    reaction: str = Query(..., pattern="^(saved|rejected)$"),
+    item_ids: str = Query(...),   # comma-separated
+    style: Optional[str] = Query(None),
+    combined_score: Optional[float] = Query(None),
+    user_id: str = Depends(get_current_user_id),
+    db: Session = Depends(get_db),
+):
+    """Save or reject an outfit suggestion. Rejected outfits are excluded from future suggests."""
+    # Upsert — one reaction per outfit per user
+    existing = db.query(OutfitReaction).filter(
+        OutfitReaction.user_id == user_id,
+        OutfitReaction.outfit_hash == outfit_hash,
+    ).first()
+    if existing:
+        existing.reaction = reaction
+    else:
+        db.add(OutfitReaction(
+            user_id=user_id,
+            outfit_hash=outfit_hash,
+            item_ids=item_ids,
+            reaction=reaction,
+            style=style,
+            combined_score=combined_score,
+        ))
+    db.commit()
+    return {"ok": True, "reaction": reaction}
+
+
+@router.get("/saved")
+def saved_outfits(
+    user_id: str = Depends(get_current_user_id),
+    db: Session = Depends(get_db),
+):
+    """Return outfits the user has saved."""
+    rows = (
+        db.query(OutfitReaction)
+        .filter(OutfitReaction.user_id == user_id, OutfitReaction.reaction == "saved")
+        .order_by(OutfitReaction.created_at.desc())
+        .all()
+    )
+    results = []
+    for r in rows:
+        item_ids_list = r.item_ids.split(",") if r.item_ids else []
+        items_data = (
+            db.query(WardrobeItem)
+            .filter(WardrobeItem.id.in_(item_ids_list))
+            .all()
+        )
+        items_by_id = {i.id: i for i in items_data}
+        results.append({
+            "outfit_hash": r.outfit_hash,
+            "style": r.style,
+            "combined_score": r.combined_score,
+            "saved_at": r.created_at.isoformat() if r.created_at else None,
+            "items": [
+                {"id": iid, "label": items_by_id[iid].label,
+                 "name": items_by_id[iid].name, "image_url": items_by_id[iid].image_url}
+                for iid in item_ids_list if iid in items_by_id
+            ],
+        })
+    return {"saved": results, "total": len(results)}
+
+
+def _proxy_suggest_random(items: list, top_k_per_style: int, fixed_item_id: Optional[str] = None) -> dict | None:
+    """Proxy suggest_random to unified ML backend (GPU inference)."""
     import httpx
-    helper = os.environ.get("WARDROBE_HELPER_URL", "http://host.docker.internal:8011")
+    # Now defaults to unified ML backend port 8010
+    helper = os.environ.get("WARDROBE_HELPER_URL", "http://host.docker.internal:8010")
     try:
         payload = {
             "items": [
                 {"id": i.id, "label": i.label, "embedding": i.embedding.tolist()}
                 for i in items
             ],
-            "target_style": target_style,
-            "top_k": top_k,
+            "top_k_per_style": top_k_per_style,
         }
-        resp = httpx.post(f"{helper}/wardrobe/suggest", json=payload, timeout=30.0)
+        if fixed_item_id:
+            payload["fixed_item_id"] = fixed_item_id
+            endpoint = "/wardrobe/complete"
+        else:
+            endpoint = "/wardrobe/suggest_random"
+
+        resp = httpx.post(f"{helper}{endpoint}", json=payload, timeout=30.0)
         resp.raise_for_status()
         return resp.json()
     except Exception as exc:
-        logger.warning("Wardrobe helper unavailable, using local fallback: %s", exc)
+        logger.warning("ML backend unavailable for %s, using local fallback: %s", endpoint, exc)
         return None
 
 

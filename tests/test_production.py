@@ -66,9 +66,10 @@ class TestHealthEndpoints:
             resp = c.get("/health")
             assert resp.status_code == 200, f"{service_name} health failed"
             data = resp.json()
-            assert data["status"] == "ok"
+            # status is "ok" or "degraded" (cross-service checks may be slow at startup)
+            assert data["status"] in ("ok", "degraded"), f"{service_name} status unexpected: {data}"
             assert data["service"] == service_name
-            # DB connectivity check
+            # DB connectivity is always required
             assert data.get("db") == "ok", f"{service_name} DB not ok: {data}"
 
 

@@ -99,3 +99,22 @@ class Matchup(Base):
     resolved_at = Column(DateTime(timezone=True), nullable=True)
 
     league = relationship("League", back_populates="matchups")
+
+
+class QueueStatus(str, enum.Enum):
+    waiting = "waiting"
+    matched = "matched"
+    expired = "expired"
+
+
+class RankedQueueEntry(Base):
+    __tablename__ = "ranked_queue"
+
+    id = Column(String, primary_key=True, default=lambda: str(uuid.uuid4()))
+    user_id = Column(String, nullable=False)
+    vibe_id = Column(String, nullable=False)
+    post_id = Column(String, nullable=False)
+    rank_points = Column(Integer, default=0, nullable=False)
+    status = Column(Enum(QueueStatus), default=QueueStatus.waiting, nullable=False)
+    joined_at = Column(DateTime(timezone=True), server_default=func.now())
+

@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from "react";
+import * as Haptics from "expo-haptics";
 import {
   ActivityIndicator,
   Alert,
@@ -14,7 +15,7 @@ import {
 import { Ionicons } from "@expo/vector-icons";
 import * as ImagePicker from "expo-image-picker";
 import { COLORS } from "../../src/constants/config";
-import { leaguesApi, postsApi, vibeCheckApi, vibesApi } from "../../src/services/api";
+import { leaguesApi, postsApi, vibeCheckApi, vibesApi, battlesApi } from "../../src/services/api";
 
 type Vibe = { id: string; prompt_text: string; emoji: string | null; hours_remaining: number | null };
 type League = { id: string; name: string };
@@ -78,6 +79,7 @@ export default function UploadScreen() {
   const [submittedVideoUri, setSubmittedVideoUri] = useState<string | null>(null);
   const [caption, setCaption] = useState("");
   const [isPublic, setIsPublic] = useState(true);
+  const [isRanked, setIsRanked] = useState(false);
   const [selectedLeague, setSelectedLeague] = useState<string | null>(null);
   const [uploading, setUploading] = useState(false);
   const [done, setDone] = useState(false);
@@ -151,7 +153,13 @@ export default function UploadScreen() {
       if (selectedLeague) formData.append("league_id", selectedLeague);
       appendFile(formData, "video", videoUri, "video.mp4", "video");
 
-      await postsApi.create(formData);
+      const { data: post } = await postsApi.create(formData);
+      // Ranked entry is now automatic on post creation (content-service → league-service).
+      // If user explicitly enabled ranked, also try the direct path as a fallback.
+      if (isRanked) {
+        try { await battlesApi.rankedEnter(vibe.id, post.id); } catch { /* handled server-side */ }
+      }
+      Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
       setSubmittedVideoUri(videoUri);
       setDone(true);
       setVideoUri(null);
@@ -341,6 +349,21 @@ export default function UploadScreen() {
             </TouchableOpacity>
           ))}
         </ScrollView>
+      </View>
+
+      <View style={s.section}>
+        <View style={s.row}>
+          <View style={{ flex: 1, paddingRight: 12 }}>
+            <Text style={s.label}>⚡ Ranked Battle</Text>
+            <Text style={s.sublabel}>Eşleşme sırasına girip ELO kazan</Text>
+          </View>
+          <Switch
+            value={isRanked}
+            onValueChange={setIsRanked}
+            trackColor={{ false: COLORS.border, true: COLORS.accent }}
+            thumbColor="#fff"
+          />
+        </View>
       </View>
 
       <View style={s.section}>

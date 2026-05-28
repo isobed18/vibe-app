@@ -4,18 +4,24 @@ These are NOT exposed through the nginx gateway — only reachable within the
 Docker network (league-service → user-service:8001/internal/...).
 
 Endpoints:
-  GET  /internal/users?ids=id1,id2,...     — batch username/profile lookup
-  POST /internal/users/{user_id}/award     — award XP + RP after matchup resolve
+  GET  /internal/users?ids=id1,id2,...        — batch username/profile lookup (includes rank_points)
+  POST /internal/users/{user_id}/award        — award XP + RP after matchup resolve
+  POST /internal/users/{user_id}/notify       — create in-app notification + optional push
+  POST /internal/users/{user_id}/push-token   — store Expo push token for user
 """
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel
 from sqlalchemy.orm import Session
+from typing import Optional
+import uuid
 
 from user_svc.database import get_db
 from user_svc.core.xp import award_xp
 from user_svc.core.rank import award_rank_points
+from user_svc.core.push import send_push_to_user
 from user_svc.models.user import User
+from user_svc.models.notification import Notification
 
 router = APIRouter(prefix="/internal", tags=["internal"])
 
@@ -26,6 +32,18 @@ class AwardRequest(BaseModel):
     reason: str = "internal"
 
 
+class NotifyRequest(BaseModel):
+    type: str
+    title: str
+    body: str
+    related_id: Optional[str] = None
+    send_push: bool = True
+
+
+class PushTokenRequest(BaseModel):
+    push_token: str
+
+
 @router.get("/users")
 def internal_batch_users(
     ids: str = Query(..., description="Comma-separated user IDs"),
@@ -34,7 +52,7 @@ def internal_batch_users(
     """
     Batch username lookup for cross-service use.
     GET /internal/users?ids=id1,id2,id3
-    Returns: {user_id: {id, username, avatar_url, rank_tier}}
+    Returns: {user_id: {id, username, avatar_url, rank_tier, rank_points}}
     """
     user_ids = [uid.strip() for uid in ids.split(",") if uid.strip()]
     if not user_ids:
@@ -46,6 +64,7 @@ def internal_batch_users(
             "username": u.username,
             "avatar_url": u.avatar_url,
             "rank_tier": u.rank_tier.value if hasattr(u.rank_tier, "value") else u.rank_tier,
+            "rank_points": u.rank_points,
         }
         for u in users
     }
@@ -72,12 +91,15 @@ def internal_award(
         if result:
             user, leveled_up = result
 
+    old_tier = user.rank_tier.value if hasattr(user.rank_tier, "value") else user.rank_tier
     if body.rp != 0:
         award_rank_points(db, user_id, body.rp)
 
     db.commit()
     db.refresh(user)
     tier = user.rank_tier.value if hasattr(user.rank_tier, "value") else user.rank_tier
+    tier_changed = tier != old_tier
+
     return {
         "user_id": user_id,
         "new_xp": user.xp,
@@ -85,5 +107,64 @@ def internal_award(
         "leveled_up": leveled_up,
         "new_rank_points": user.rank_points,
         "new_rank_tier": tier,
+        "tier_changed": tier_changed,
         "reason": body.reason,
     }
+
+
+@router.post("/users/{user_id}/notify")
+def internal_notify(
+    user_id: str,
+    body: NotifyRequest,
+    db: Session = Depends(get_db),
+):
+    """
+    Create an in-app notification for a user, and optionally send an Expo push.
+    POST /internal/users/{user_id}/notify
+    Body: {type, title, body, related_id?, send_push?}
+    """
+    user = db.query(User).filter(User.id == user_id).first()
+    if not user:
+        raise HTTPException(status_code=404, detail="User not found")
+
+    notif = Notification(
+        id=str(uuid.uuid4()),
+        user_id=user_id,
+        type=body.type,
+        title=body.title,
+        body=body.body,
+        related_id=body.related_id,
+        is_read=False,
+    )
+    db.add(notif)
+    db.commit()
+
+    pushed = False
+    if body.send_push and user.push_token:
+        pushed = send_push_to_user(
+            db,
+            user_id,
+            title=body.title,
+            body=body.body,
+            data={"type": body.type, "related_id": body.related_id},
+        )
+
+    return {"notification_id": notif.id, "pushed": pushed}
+
+
+@router.post("/users/{user_id}/push-token")
+def internal_store_push_token(
+    user_id: str,
+    body: PushTokenRequest,
+    db: Session = Depends(get_db),
+):
+    """
+    Store or update the Expo push token for a user.
+    Called by user-service auth endpoint.
+    """
+    user = db.query(User).filter(User.id == user_id).first()
+    if not user:
+        raise HTTPException(status_code=404, detail="User not found")
+    user.push_token = body.push_token
+    db.commit()
+    return {"ok": True}

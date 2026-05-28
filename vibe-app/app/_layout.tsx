@@ -5,11 +5,15 @@ import { useRouter, useSegments } from "expo-router";
 import { View, ActivityIndicator, Text, TouchableOpacity } from "react-native";
 import { COLORS } from "../src/constants/config";
 import { GestureHandlerRootView } from "react-native-gesture-handler";
+import { usePushNotifications } from "../src/hooks/usePushNotifications";
 
 function RootGuard() {
   const { user, loading, authUnavailable, hasStoredToken, refresh, logout } = useAuth();
   const segments = useSegments();
   const router = useRouter();
+
+  // Register push notification token when user is logged in
+  usePushNotifications(!!user);
 
   useEffect(() => {
     if (loading) return;

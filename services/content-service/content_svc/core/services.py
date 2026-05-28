@@ -73,6 +73,34 @@ def award_xp(user_id: str, xp: int, reason: str) -> bool:
     return False
 
 
+def enter_ranked_queue(user_id: str, vibe_id: str, post_id: str) -> dict:
+    """
+    Auto-enter the ranked queue after post creation.
+    Called for every public post — league-service handles deduplication.
+    Fire-and-forget: never block post creation.
+    """
+    try:
+        resp = httpx.post(
+            f"{LEAGUE_SERVICE_URL}/internal/ranked/enter",
+            json={"user_id": user_id, "vibe_id": vibe_id, "post_id": post_id},
+            timeout=_TIMEOUT,
+        )
+        if resp.status_code == 200:
+            result = resp.json()
+            logger.info(
+                "enter_ranked_queue %s vibe=%s: %s",
+                user_id, vibe_id, result.get("status"),
+            )
+            return result
+        logger.warning(
+            "enter_ranked_queue non-200 for %s: %s %s",
+            user_id, resp.status_code, resp.text[:200],
+        )
+    except Exception as exc:
+        logger.warning("enter_ranked_queue failed for %s: %s", user_id, exc)
+    return {}
+
+
 def attach_post_to_matchup(league_id: str, vibe_id: str, user_id: str, post_id: str) -> bool:
     """
     Best-effort battle linkage after post creation.

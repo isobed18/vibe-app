@@ -22,3 +22,17 @@ class WardrobeItem(Base):
     pixel_ratio = Column(Float, nullable=True)           # relative size in source image
     source = Column(String(50), default="upload")        # upload, segmented, manual
     created_at = Column(DateTime, default=lambda: datetime.now(timezone.utc))
+
+
+class OutfitReaction(Base):
+    """Stores user save/reject reactions on AI outfit suggestions."""
+    __tablename__ = "outfit_reactions"
+
+    id = Column(String, primary_key=True, default=lambda: str(uuid.uuid4()))
+    user_id = Column(String, nullable=False, index=True)
+    outfit_hash = Column(String(64), nullable=False)     # sha256 of sorted item IDs
+    item_ids = Column(Text, nullable=False)              # JSON list of item IDs
+    reaction = Column(String(10), nullable=False)        # "saved" or "rejected"
+    style = Column(String(50), nullable=True)            # detected style group
+    combined_score = Column(Float, nullable=True)
+    created_at = Column(DateTime, default=lambda: datetime.now(timezone.utc))
