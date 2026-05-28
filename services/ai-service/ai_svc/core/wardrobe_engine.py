@@ -98,51 +98,86 @@ class WardrobeEngine:
         self._group_to_idx: dict[str, int] = {}
         self._idx_to_group: dict[int, str] = {}
         self._device = "cuda" if (torch is not None and torch.cuda.is_available()) else "cpu"
-        self._loaded = False
+        self._groups_loaded = False  # fit models + group mapping
+        self._loaded = False         # also includes FashionSigLIP (open_clip)
+
+    def _ensure_groups_loaded(self) -> None:
+        """Load style group mapping + fit models only. No open_clip needed."""
+        if self._groups_loaded:
+            return
+        t0 = time.perf_counter()
+        import os
+        from ai_svc.config import PROJECT_ROOT
+
+        # Search for models/ dir: env override → Docker mount → PROJECT_ROOT
+        models_dir: Optional[Path] = None
+        for candidate in [
+            os.getenv("MODELS_DIR"),
+            "/models",
+            str(PROJECT_ROOT / "models"),
+        ]:
+            if candidate and Path(candidate).exists():
+                models_dir = Path(candidate)
+                logger.info("Using models dir: %s", models_dir)
+                break
+
+        if models_dir is None:
+            logger.warning("models/ directory not found — using fallback style groups")
+        else:
+            sm_path = models_dir / "item_set_style_fit_cross_negative_v1" / "best_model.pt"
+            if sm_path.exists():
+                self._style_match_model = self._load_fit_model(sm_path)
+                logger.info("Style match model loaded from %s", sm_path)
+            else:
+                logger.warning("Style match model not found at %s", sm_path)
+
+            int_path = models_dir / "item_fit_experiments_v2" / "exp03_intrusion_pw2_itemcount" / "best_model.pt"
+            if not int_path.exists():
+                int_path = models_dir / "item_set_style_fit_intrusion_negative_v1" / "best_model.pt"
+            if int_path.exists():
+                self._integrity_model = self._load_fit_model(int_path)
+                logger.info("Integrity model loaded from %s", int_path)
+            else:
+                logger.warning("Integrity model not found at %s", int_path)
+
+        # Fallback: if no model found, build groups from our known vibe list
+        if not self._group_to_idx:
+            fallback_groups = [
+                "dark_academia", "streetwear", "old_money", "cottagecore",
+                "balletcore", "gorpcore", "preppy", "biker", "bohemian",
+                "minimalist", "athleisure", "coquette",
+            ]
+            self._group_to_idx = {g: i for i, g in enumerate(fallback_groups)}
+            self._idx_to_group = {i: g for i, g in enumerate(fallback_groups)}
+            logger.info("Using fallback style groups (no model checkpoint found)")
+
+        self._groups_loaded = True
+        logger.info("WardrobeEngine groups ready in %.2fs", time.perf_counter() - t0)
 
     def _ensure_loaded(self) -> None:
+        """Full load: groups + FashionSigLIP (open_clip). Only needed for embed_image."""
+        self._ensure_groups_loaded()
         if self._loaded:
             return
         t0 = time.perf_counter()
-
-        # Load FashionSigLIP
         import open_clip
         model, _, preprocess = open_clip.create_model_and_transforms(
             "hf-hub:Marqo/marqo-fashionSigLIP"
         )
         self._clip_model = model.to(self._device).eval()
         self._clip_preprocess = preprocess
-        logger.info("FashionSigLIP loaded on %s", self._device)
-
-        # Load style match model (cross-style v1)
-        from ai_svc.config import PROJECT_ROOT
-        models_dir = PROJECT_ROOT / "models"
-        sm_path = models_dir / "item_set_style_fit_cross_negative_v1" / "best_model.pt"
-        if sm_path.exists():
-            self._style_match_model = self._load_fit_model(sm_path)
-            logger.info("Style match model loaded from %s", sm_path)
-        else:
-            logger.warning("Style match model not found at %s", sm_path)
-
-        # Load integrity model (intrusion + pw2 + item_count = exp03)
-        int_path = models_dir / "item_fit_experiments_v2" / "exp03_intrusion_pw2_itemcount" / "best_model.pt"
-        if not int_path.exists():
-            int_path = models_dir / "item_set_style_fit_intrusion_negative_v1" / "best_model.pt"
-        if int_path.exists():
-            self._integrity_model = self._load_fit_model(int_path)
-            logger.info("Integrity model loaded from %s", int_path)
-        else:
-            logger.warning("Integrity model not found at %s", int_path)
-
         self._loaded = True
-        logger.info("WardrobeEngine ready in %.1fs", time.perf_counter() - t0)
+        logger.info("FashionSigLIP loaded on %s in %.1fs", self._device, time.perf_counter() - t0)
 
     def _load_fit_model(self, path: Path) -> dict:
         """Load a style fit checkpoint and return model + metadata."""
         import sys
         from ai_svc.config import PROJECT_ROOT
-        if str(PROJECT_ROOT) not in sys.path:
-            sys.path.insert(0, str(PROJECT_ROOT))
+        # Ensure pipeline module is importable — Docker mounts it at /pipeline,
+        # local dev has it at PROJECT_ROOT/pipeline
+        for pipeline_root in ["/", str(PROJECT_ROOT), "/app"]:
+            if pipeline_root not in sys.path:
+                sys.path.insert(0, pipeline_root)
         from pipeline.train.train_item_set_style_fit import ItemSetStyleFitModel
 
         ckpt = torch.load(path, map_location=self._device, weights_only=False)
@@ -191,7 +226,7 @@ class WardrobeEngine:
 
         Returns dict with style_match_score, integrity_score, combined_score.
         """
-        self._ensure_loaded()
+        self._ensure_groups_loaded()  # no open_clip needed for scoring
         if not item_embeddings:
             return {"style_match_score": 0.0, "integrity_score": 0.0, "combined_score": 0.0}
 
@@ -234,7 +269,7 @@ class WardrobeEngine:
 
         Enumerates outfit templates, picks items per slot, scores with both models.
         """
-        self._ensure_loaded()
+        self._ensure_groups_loaded()  # no open_clip needed for scoring
         if not items:
             return []
 
@@ -293,8 +328,8 @@ class WardrobeEngine:
         return suggestions[:top_k]
 
     def get_style_groups(self) -> list[str]:
-        """Return available style group names."""
-        self._ensure_loaded()
+        """Return available style group names. No open_clip needed."""
+        self._ensure_groups_loaded()
         return sorted(self._group_to_idx.keys())
 
 
