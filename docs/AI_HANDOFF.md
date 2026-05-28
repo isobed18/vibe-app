@@ -18,6 +18,10 @@ Read these in order:
   - send the same 3 frames to the VLM for one overall score
 - The mobile app can request video-based AI review after posting.
 - The swipe deck now uses local scraped style images instead of placeholder random images.
+- Item-region style-fit training is available:
+  - `pipeline/train/extract_item_region_embeddings.py`
+  - `pipeline/train/train_item_set_style_fit.py`
+  - summary: `docs/ai-stylist/item_set_style_fit_training.md`
 
 ## Helper Commands
 
@@ -31,6 +35,32 @@ Restart item-region dataset preparation:
 
 ```bash
 python -m pipeline.segmentation.prepare_fashn_item_regions_dataset
+```
+
+Extract item-region embeddings:
+
+```bash
+python -m pipeline.train.extract_item_region_embeddings \
+  --splits-dir data/splits/fashn_item_regions_v1 \
+  --output-dir data/embeddings/fashionsiglip_item_regions_v1 \
+  --groups-yaml pipeline/taxonomy/vibe_groups_v2.yaml
+```
+
+Train item-set style fit without item intrusion negatives:
+
+```bash
+python -m pipeline.train.train_item_set_style_fit \
+  --embedding-dir data/embeddings/fashionsiglip_item_regions_v1 \
+  --output-dir models/item_set_style_fit_cross_negative_v1
+```
+
+Train item-set style fit with item intrusion negatives:
+
+```bash
+python -m pipeline.train.train_item_set_style_fit \
+  --embedding-dir data/embeddings/fashionsiglip_item_regions_v1 \
+  --output-dir models/item_set_style_fit_intrusion_negative_v1 \
+  --intrusion-negatives
 ```
 
 Seed dev vibes/users:
