@@ -67,6 +67,25 @@ Vibe taxonomy
     -> AI service integration
 ```
 
+## Current Implementation Snapshot
+
+As of the current branch, the app has a development video vibe-check pipeline:
+
+- The mobile app submits an outfit video.
+- AI review sends that video to `/ai/video-vibe-check`.
+- The pipeline samples 3 frames from the middle of the video.
+- Each frame is processed with `fashn-ai/fashn-human-parser` foreground masking and Gaussian-noise background before the visual classifier sees it.
+- The FashionSigLIP classifier returns style/group predictions only.
+- The VLM receives the 3 video frames in one request and returns one overall score/explanation against the requested vibe.
+
+For the next product iteration, VLM scoring can be used directly. More model training is not required before simplifying the app flow and testing weekly vibe-check matchmaking.
+
+Detailed handoff:
+
+- `docs/AI_VIDEO_REVIEW_PIPELINE.md`
+- `docs/PRODUCT_SIMPLIFICATION_PLAN.md`
+- `docs/AI_HANDOFF.md`
+
 ### Phase 0 - Vibe Taxonomy
 
 Define the first version of the app's style language. These are "vibe" labels, not generic product categories.

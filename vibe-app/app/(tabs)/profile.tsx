@@ -7,7 +7,7 @@ import { useAuth, RankTier } from "../../src/context/AuthContext";
 import { postsApi } from "../../src/services/api";
 import { COLORS } from "../../src/constants/config";
 import { Ionicons } from "@expo/vector-icons";
-import { useFocusEffect } from "expo-router";
+import { useFocusEffect, useRouter } from "expo-router";
 import { xp_to_next_level_client } from "../../src/utils/xpUtils";
 
 // Rank display helpers
@@ -49,9 +49,10 @@ function RatingBar({ value }: { value: number }) {
 }
 
 function PostHistoryCard({ post }: { post: Post }) {
+  const router = useRouter();
   const date = new Date(post.created_at).toLocaleDateString(undefined, { month: "short", day: "numeric" });
   return (
-    <View style={ph.card}>
+    <TouchableOpacity style={ph.card} onPress={() => router.push(`/post/${post.id}`)}>
       <View style={ph.vibeBadge}>
         <Text style={ph.vibeText}>{post.vibe_emoji} {post.vibe_prompt}</Text>
       </View>
@@ -63,7 +64,7 @@ function PostHistoryCard({ post }: { post: Post }) {
         </View>
         <Text style={ph.vis}>{post.visibility === "public" ? "🌐 Public" : "🔒 League only"}</Text>
       </View>
-    </View>
+    </TouchableOpacity>
   );
 }
 

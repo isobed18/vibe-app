@@ -78,24 +78,33 @@ VIBE_DESCRIPTIONS = {
 
 
 def _build_ollama_prompt(vibe: str, confidence: float, top_vibes: list[dict] | None = None) -> str:
-    """Build scoring prompt for local Ollama VLM."""
+    """Build scoring prompt for a VLM.
+
+    The target vibe is user-authored. It can be a style label, a sentence, a
+    mood, or an emoji sequence, so this judges against the requested idea
+    instead of assuming a fixed taxonomy class.
+    """
     desc = VIBE_DESCRIPTIONS.get(vibe, vibe.replace("_", " "))
 
     vibe_context = ""
     if top_vibes:
         lines = [f"  - {v['vibe']}: {v['confidence']:.0%}" for v in top_vibes[:5]]
-        vibe_context = "\nAI prediction distribution:\n" + "\n".join(lines)
+        vibe_context = (
+            "\nOptional visual-model context. Do not treat this as the user request:\n"
+            + "\n".join(lines)
+        )
 
-    return f"""You are a fashion vibe judge. Look at the outfit image.
+    return f"""You are a fashion vision-language judge. Look at the outfit image.
 
-Our AI detected this outfit as: {vibe.replace('_', ' ').title()} (confidence: {confidence:.0%})
-Style description: {desc}
+User requested vibe: {vibe}
+If this is a known internal style label, its rough meaning is: {desc}
+Classifier confidence for the nearest internal label: {confidence:.0%}
 {vibe_context}
 
 Return ONLY valid JSON:
 {{
   "detected_vibe_phrase": "short phrase for the image's natural vibe",
-  "vibe_score": <0-100 how well outfit matches {vibe.replace('_', ' ')}>,
+  "vibe_score": <0-100 how well the outfit matches the user's requested vibe>,
   "summary": "one sentence assessment",
   "strengths": ["what works well", "..."],
   "weaknesses": ["what doesn't fit", "..."],
@@ -103,8 +112,9 @@ Return ONLY valid JSON:
 }}
 
 Score guide: 90-100 perfect match, 70-89 strong, 50-69 moderate, 30-49 weak, 0-29 mismatch.
-Be specific about garments, colors, textures, accessories. 2-4 items per list.
-Do not use emojis. Be direct and concise."""
+The requested vibe may be a word, phrase, sentence, mood, aesthetic, or emoji sequence.
+Be specific about garments, colors, textures, accessories, silhouette, and styling. 2-4 items per list.
+Do not invent garments that are not visible. Be direct and concise."""
 
 
 class VLMScorer:
@@ -168,7 +178,6 @@ class VLMScorer:
     def _call_ollama(self, image_path: str, prompt: str) -> str:
         """Call local Ollama VLM — uses same infra as pipeline.vlm.score_vibe."""
         import ollama
-        from pipeline.vlm.prelabel import parse_json_response
 
         client = ollama.Client(host=self.host) if self.host else ollama.Client()
         response = client.chat(

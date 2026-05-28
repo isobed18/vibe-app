@@ -120,6 +120,7 @@ def get_feed(
     vibe_id: Optional[str] = Query(None),
     league_id: Optional[str] = Query(None),
     following: bool = Query(False),
+    include_own: bool = Query(False),
     current_user_id: str = Depends(get_current_user_id),
     db: Session = Depends(get_db),
 ):
@@ -139,9 +140,11 @@ def get_feed(
     if vibe_id:
         q = q.filter(Post.vibe_id == vibe_id)
 
-    # Exclude own posts and already-rated posts from discovery feed
+    # Exclude already-rated posts from discovery feed. Own posts can be included
+    # for the app's main feed preview, but they are not rateable.
     if not following:
-        q = q.filter(Post.user_id != current_user_id)
+        if not include_own:
+            q = q.filter(Post.user_id != current_user_id)
         rated_post_ids = [
             r.post_id for r in db.query(Rating).filter(Rating.rater_id == current_user_id).all()
         ]

@@ -8,6 +8,7 @@ import { postsApi, ratingsApi, vibesApi } from "../../src/services/api";
 import { COLORS, normalizeMediaUrl } from "../../src/constants/config";
 import { Ionicons } from "@expo/vector-icons";
 import { useFocusEffect } from "expo-router";
+import { useAuth } from "../../src/context/AuthContext";
 
 const { height: SCREEN_HEIGHT } = Dimensions.get("window");
 
@@ -22,6 +23,7 @@ type Post = {
   rating_count: number;
   vibe_match_score: number | null;
   user_rating: number | null;
+  user_id: string;
 };
 
 function AutoVideo({ uri }: { uri: string }) {
@@ -87,7 +89,7 @@ function StarRating({
   );
 }
 
-function PostCard({ post, isVisible }: { post: Post; isVisible: boolean }) {
+function PostCard({ post, isVisible, currentUserId }: { post: Post; isVisible: boolean; currentUserId?: string }) {
   const [avgRating, setAvgRating] = useState(post.avg_rating);
   const [ratingCount, setRatingCount] = useState(post.rating_count);
   const videoUrl = normalizeMediaUrl(post.video_url) ?? post.video_url;
@@ -130,7 +132,11 @@ function PostCard({ post, isVisible }: { post: Post; isVisible: boolean }) {
           <Text style={pc.ratingInfo}>
             ★ {avgRating.toFixed(1)} · {ratingCount} ratings
           </Text>
-          {post.user_rating === null ? (
+          {post.user_id === currentUserId ? (
+            <Text style={{ color: COLORS.textMuted, fontSize: 12 }}>
+              Your post is visible in the feed.
+            </Text>
+          ) : post.user_rating === null ? (
             <>
               <Text style={{ color: COLORS.textMuted, fontSize: 12 }}>Rate this fit</Text>
               <StarRating postId={post.id} current={null} onRated={handleRated} />
@@ -177,6 +183,7 @@ const pc = StyleSheet.create({
 });
 
 export default function FeedScreen() {
+  const { user } = useAuth();
   const [feedTab, setFeedTab] = useState<"discover" | "following">("discover");
   const [posts, setPosts] = useState<Post[]>([]);
   const [page, setPage] = useState(1);
@@ -200,6 +207,7 @@ export default function FeedScreen() {
         page: p,
         limit: 5,
         following: tab === "following",
+        include_own: tab === "discover",
       });
       setPosts((prev) => reset ? data.posts : [...prev, ...data.posts]);
       setHasMore(data.has_more);
@@ -275,7 +283,7 @@ export default function FeedScreen() {
           data={posts}
           keyExtractor={(p) => p.id}
           renderItem={({ item, index }) => (
-            <PostCard post={item} isVisible={index === visibleIndex} />
+            <PostCard post={item} isVisible={index === visibleIndex} currentUserId={user?.id} />
           )}
           pagingEnabled
           initialNumToRender={1}

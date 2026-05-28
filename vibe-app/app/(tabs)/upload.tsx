@@ -1,30 +1,73 @@
-import React, { useState, useEffect } from "react";
+import React, { useEffect, useState } from "react";
 import {
-  View, Text, TouchableOpacity, StyleSheet, Alert,
-  ActivityIndicator, TextInput, ScrollView, Switch,
+  ActivityIndicator,
+  Alert,
+  Image,
+  ScrollView,
+  StyleSheet,
+  Switch,
+  Text,
+  TextInput,
+  TouchableOpacity,
+  View,
 } from "react-native";
-import * as ImagePicker from "expo-image-picker";
-import { postsApi, vibesApi, leaguesApi } from "../../src/services/api";
-import { COLORS } from "../../src/constants/config";
 import { Ionicons } from "@expo/vector-icons";
+import * as ImagePicker from "expo-image-picker";
+import { COLORS } from "../../src/constants/config";
+import { leaguesApi, postsApi, vibeCheckApi, vibesApi } from "../../src/services/api";
 
 type Vibe = { id: string; prompt_text: string; emoji: string | null; hours_remaining: number | null };
 type League = { id: string; name: string };
+type AiReview = {
+  model_review?: {
+    top_vibes?: { vibe: string; confidence: number }[];
+    similar_images?: { path: string; vibe: string; similarity: number }[];
+  };
+  frames?: {
+    index: number;
+    timestamp_sec: number;
+    raw_preview_b64?: string;
+    processed_preview_b64?: string;
+  }[];
+  vlm_review?: {
+    vibe_score?: number;
+    detected_vibe?: string;
+    summary?: string;
+    suggestions?: string[];
+    error?: string;
+  };
+  top_vibes?: { vibe: string; confidence: number }[];
+  vlm_feedback?: AiReview["vlm_review"];
+  preprocessing?: string;
+  elapsed_ms?: number;
+};
 
-function VideoPreview({ uri, onRemove }: { uri: string; onRemove: () => void }) {
-  const filename = uri.split("/").pop() ?? "Selected video";
-
+function SelectedMedia({
+  icon,
+  title,
+  subtitle,
+  onPress,
+  onRemove,
+}: {
+  icon: keyof typeof Ionicons.glyphMap;
+  title: string;
+  subtitle: string;
+  onPress?: () => void;
+  onRemove?: () => void;
+}) {
   return (
-    <View style={s.selectedVideo}>
-      <Ionicons name="film-outline" size={32} color={COLORS.primary} />
+    <TouchableOpacity style={s.selectedMedia} onPress={onPress} disabled={!onPress}>
+      <Ionicons name={icon} size={30} color={COLORS.primary} />
       <View style={{ flex: 1 }}>
-        <Text style={s.selectedTitle}>Video selected</Text>
-        <Text style={s.selectedName} numberOfLines={1}>{filename}</Text>
+        <Text style={s.selectedTitle}>{title}</Text>
+        <Text style={s.selectedName} numberOfLines={1}>{subtitle}</Text>
       </View>
-      <TouchableOpacity style={s.clearBtn} onPress={onRemove}>
-        <Ionicons name="close-circle" size={24} color={COLORS.danger} />
-      </TouchableOpacity>
-    </View>
+      {onRemove && (
+        <TouchableOpacity style={s.clearBtn} onPress={onRemove}>
+          <Ionicons name="close-circle" size={24} color={COLORS.danger} />
+        </TouchableOpacity>
+      )}
+    </TouchableOpacity>
   );
 }
 
@@ -32,11 +75,15 @@ export default function UploadScreen() {
   const [vibe, setVibe] = useState<Vibe | null>(null);
   const [myLeagues, setMyLeagues] = useState<League[]>([]);
   const [videoUri, setVideoUri] = useState<string | null>(null);
+  const [submittedVideoUri, setSubmittedVideoUri] = useState<string | null>(null);
   const [caption, setCaption] = useState("");
   const [isPublic, setIsPublic] = useState(true);
   const [selectedLeague, setSelectedLeague] = useState<string | null>(null);
   const [uploading, setUploading] = useState(false);
   const [done, setDone] = useState(false);
+  const [reviewing, setReviewing] = useState(false);
+  const [review, setReview] = useState<AiReview | null>(null);
+  const [reviewError, setReviewError] = useState("");
 
   useEffect(() => {
     vibesApi.current().then(({ data }) => setVibe(data)).catch(() => {});
@@ -74,31 +121,43 @@ export default function UploadScreen() {
     }
   };
 
+  const appendFile = (
+    formData: FormData,
+    field: string,
+    uri: string,
+    fallbackName: string,
+    mediaType: "image" | "video"
+  ) => {
+    const filename = uri.split("/").pop() ?? fallbackName;
+    const ext = filename.split(".").pop() ?? (mediaType === "image" ? "jpg" : "mp4");
+    const subtype = ext === "jpg" ? "jpeg" : ext;
+    formData.append(field, {
+      uri,
+      name: filename,
+      type: `${mediaType}/${subtype}`,
+    } as any);
+  };
+
   const submit = async () => {
     if (!videoUri) return Alert.alert("Pick or record a video first");
     if (!vibe) return Alert.alert("No active vibe this week");
 
     try {
       setUploading(true);
-
       const formData = new FormData();
       formData.append("vibe_id", vibe.id);
       formData.append("caption", caption);
       formData.append("visibility", isPublic ? "public" : "league_only");
       if (selectedLeague) formData.append("league_id", selectedLeague);
-
-      const filename = videoUri.split("/").pop() ?? "video.mp4";
-      const ext = filename.split(".").pop() ?? "mp4";
-      formData.append("video", {
-        uri: videoUri,
-        name: filename,
-        type: `video/${ext}`,
-      } as any);
+      appendFile(formData, "video", videoUri, "video.mp4", "video");
 
       await postsApi.create(formData);
+      setSubmittedVideoUri(videoUri);
       setDone(true);
       setVideoUri(null);
       setCaption("");
+      setReview(null);
+      setReviewError("");
     } catch (err: any) {
       Alert.alert("Upload failed", err.response?.data?.detail ?? "Something went wrong");
     } finally {
@@ -106,16 +165,100 @@ export default function UploadScreen() {
     }
   };
 
+  const requestAiReview = async () => {
+    if (!submittedVideoUri) {
+      Alert.alert("Video unavailable", "Pick or record the outfit video again before running AI review.");
+      return;
+    }
+    if (!vibe) return Alert.alert("No active vibe");
+
+    try {
+      setReviewing(true);
+      setReviewError("");
+      const formData = new FormData();
+      appendFile(formData, "video", submittedVideoUri, "outfit.mp4", "video");
+      formData.append("include_vlm", "true");
+      formData.append("frame_count", "3");
+      formData.append("requested_vibe", `${vibe.emoji ?? ""} ${vibe.prompt_text}`.trim());
+      const { data } = await vibeCheckApi.checkVideo(formData);
+      setReview(data);
+    } catch (err: any) {
+      setReviewError(err.response?.data?.detail ?? err.response?.data?.vlm_feedback?.error ?? "AI review failed");
+    } finally {
+      setReviewing(false);
+    }
+  };
+
   if (done) {
+    const nearest = review?.model_review?.top_vibes?.[0] ?? review?.top_vibes?.[0];
+    const vlm = review?.vlm_review ?? review?.vlm_feedback;
+
     return (
-      <View style={s.center}>
-        <Ionicons name="checkmark-circle" size={80} color={COLORS.success} />
-        <Text style={s.doneTitle}>Post submitted!</Text>
-        <Text style={s.doneSub}>Your outfit is in the feed. Good luck! 🤞</Text>
-        <TouchableOpacity style={s.btn} onPress={() => setDone(false)}>
+      <ScrollView style={s.container} contentContainerStyle={s.doneContent}>
+        <Ionicons name="checkmark-circle" size={76} color={COLORS.success} />
+        <Text style={s.doneTitle}>Post submitted</Text>
+        <Text style={s.doneSub}>It is saved to your profile and visible in the feed.</Text>
+
+        <View style={s.reviewBox}>
+          <Text style={s.reviewTitle}>AI review</Text>
+          <Text style={s.reviewSub}>
+            Samples 3 video frames, applies FASHN Gaussian masking, then runs model and VLM review separately.
+          </Text>
+
+          <TouchableOpacity
+            style={[s.btn, (!submittedVideoUri || reviewing) && { opacity: 0.55 }]}
+            onPress={requestAiReview}
+            disabled={!submittedVideoUri || reviewing}
+          >
+            {reviewing ? <ActivityIndicator color="#fff" /> : <Text style={s.btnText}>Run AI review</Text>}
+          </TouchableOpacity>
+
+          {reviewError ? <Text style={s.errorText}>{reviewError}</Text> : null}
+          {nearest && (
+            <Text style={s.resultLine}>
+              Model nearest style: {nearest.vibe.replaceAll("_", " ")} ({Math.round(nearest.confidence * 100)}%)
+            </Text>
+          )}
+          {vlm && !vlm.error && (
+            <View style={s.resultPanel}>
+              <Text style={s.scoreText}>{vlm.vibe_score ?? 0}/100</Text>
+              <Text style={s.resultLine}>Detected vibe: {vlm.detected_vibe || "unknown"}</Text>
+              <Text style={s.resultBody}>{vlm.summary}</Text>
+              {vlm.suggestions?.slice(0, 2).map((item) => (
+                <Text key={item} style={s.resultBullet}>- {item}</Text>
+              ))}
+            </View>
+          )}
+          {review?.frames?.length ? (
+            <View style={s.frameGrid}>
+              {review.frames.map((frame) => (
+                <View key={frame.index} style={s.frameCard}>
+                  <Text style={s.frameLabel}>Frame {frame.index} · {frame.timestamp_sec.toFixed(1)}s</Text>
+                  {frame.processed_preview_b64 ? (
+                    <Image
+                      style={s.frameImage}
+                      source={{ uri: `data:image/jpeg;base64,${frame.processed_preview_b64}` }}
+                    />
+                  ) : null}
+                </View>
+              ))}
+            </View>
+          ) : null}
+          {vlm?.error ? <Text style={s.errorText}>{vlm.error}</Text> : null}
+        </View>
+
+        <TouchableOpacity
+          style={s.btn}
+          onPress={() => {
+            setDone(false);
+            setReview(null);
+            setReviewError("");
+            setSubmittedVideoUri(null);
+          }}
+        >
           <Text style={s.btnText}>Post another</Text>
         </TouchableOpacity>
-      </View>
+      </ScrollView>
     );
   }
 
@@ -135,14 +278,19 @@ export default function UploadScreen() {
         </View>
       ) : (
         <View style={s.noVibe}>
-          <Text style={s.noVibeText}>No active vibe right now. Check back later!</Text>
+          <Text style={s.noVibeText}>No active vibe right now. Check back later.</Text>
         </View>
       )}
 
       <View style={s.section}>
         <Text style={s.label}>Video *</Text>
         {videoUri ? (
-          <VideoPreview uri={videoUri} onRemove={() => setVideoUri(null)} />
+          <SelectedMedia
+            icon="film-outline"
+            title="Video selected"
+            subtitle={videoUri.split("/").pop() ?? "Selected video"}
+            onRemove={() => setVideoUri(null)}
+          />
         ) : (
           <View style={s.videoPicker}>
             <TouchableOpacity style={s.videoBtn} onPress={recordVideo}>
@@ -181,13 +329,15 @@ export default function UploadScreen() {
           >
             <Text style={[s.leagueChipText, selectedLeague === null && { color: COLORS.primary }]}>None</Text>
           </TouchableOpacity>
-          {myLeagues.map((l) => (
+          {myLeagues.map((league) => (
             <TouchableOpacity
-              key={l.id}
-              style={[s.leagueChip, selectedLeague === l.id && s.leagueChipActive]}
-              onPress={() => setSelectedLeague(l.id)}
+              key={league.id}
+              style={[s.leagueChip, selectedLeague === league.id && s.leagueChipActive]}
+              onPress={() => setSelectedLeague(league.id)}
             >
-              <Text style={[s.leagueChipText, selectedLeague === l.id && { color: COLORS.primary }]}>{l.name}</Text>
+              <Text style={[s.leagueChipText, selectedLeague === league.id && { color: COLORS.primary }]}>
+                {league.name}
+              </Text>
             </TouchableOpacity>
           ))}
         </ScrollView>
@@ -195,7 +345,7 @@ export default function UploadScreen() {
 
       <View style={s.section}>
         <View style={s.row}>
-          <View>
+          <View style={{ flex: 1, paddingRight: 12 }}>
             <Text style={s.label}>Public feed</Text>
             <Text style={s.sublabel}>Others outside your league can see and rate this</Text>
           </View>
@@ -228,16 +378,23 @@ export default function UploadScreen() {
 
 const s = StyleSheet.create({
   container: { flex: 1, backgroundColor: COLORS.bg },
-  center: { flex: 1, backgroundColor: COLORS.bg, justifyContent: "center", alignItems: "center", padding: 24 },
   header: {
-    paddingTop: 52, paddingHorizontal: 20, paddingBottom: 14,
-    backgroundColor: COLORS.surface, borderBottomWidth: 1, borderBottomColor: COLORS.border,
+    paddingTop: 52,
+    paddingHorizontal: 20,
+    paddingBottom: 14,
+    backgroundColor: COLORS.surface,
+    borderBottomWidth: 1,
+    borderBottomColor: COLORS.border,
   },
   title: { color: COLORS.text, fontWeight: "800", fontSize: 22 },
   vibeBanner: {
-    margin: 16, borderRadius: 14, padding: 16,
+    margin: 16,
+    borderRadius: 14,
+    padding: 16,
     backgroundColor: "rgba(168,85,247,0.1)",
-    borderWidth: 1, borderColor: COLORS.primary, alignItems: "center",
+    borderWidth: 1,
+    borderColor: COLORS.primary,
+    alignItems: "center",
   },
   vibeLabel: { color: COLORS.textMuted, fontSize: 11, marginBottom: 4 },
   vibePrompt: { color: COLORS.primary, fontWeight: "700", fontSize: 20 },
@@ -248,40 +405,99 @@ const s = StyleSheet.create({
   label: { color: COLORS.text, fontWeight: "700", fontSize: 14, marginBottom: 8 },
   sublabel: { color: COLORS.textMuted, fontSize: 12 },
   videoPicker: {
-    flexDirection: "row", backgroundColor: COLORS.surface,
-    borderRadius: 14, overflow: "hidden", borderWidth: 1, borderColor: COLORS.border,
+    flexDirection: "row",
+    backgroundColor: COLORS.surface,
+    borderRadius: 14,
+    overflow: "hidden",
+    borderWidth: 1,
+    borderColor: COLORS.border,
   },
   videoBtn: { flex: 1, alignItems: "center", justifyContent: "center", padding: 32, gap: 8 },
   videoBtnText: { color: COLORS.primary, fontWeight: "600" },
   divider: { width: 1, backgroundColor: COLORS.border },
-  selectedVideo: {
-    flexDirection: "row", alignItems: "center", gap: 12,
-    backgroundColor: COLORS.surface, borderRadius: 14, padding: 16,
-    borderWidth: 1, borderColor: COLORS.border,
+  selectedMedia: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 12,
+    backgroundColor: COLORS.surface,
+    borderRadius: 14,
+    padding: 16,
+    borderWidth: 1,
+    borderColor: COLORS.border,
   },
   selectedTitle: { color: COLORS.text, fontWeight: "700", fontSize: 14 },
   selectedName: { color: COLORS.textMuted, fontSize: 12, marginTop: 3 },
   clearBtn: { padding: 4 },
   input: {
-    backgroundColor: COLORS.surface, borderRadius: 12, padding: 14,
-    color: COLORS.text, borderWidth: 1, borderColor: COLORS.border,
-    height: 90, textAlignVertical: "top",
+    backgroundColor: COLORS.surface,
+    borderRadius: 12,
+    padding: 14,
+    color: COLORS.text,
+    borderWidth: 1,
+    borderColor: COLORS.border,
+    height: 90,
+    textAlignVertical: "top",
   },
   charCount: { color: COLORS.textMuted, fontSize: 11, textAlign: "right", marginTop: 4 },
   leagueChip: {
-    backgroundColor: COLORS.surface, borderRadius: 20,
-    paddingHorizontal: 14, paddingVertical: 8, marginRight: 8,
-    borderWidth: 1, borderColor: COLORS.border,
+    backgroundColor: COLORS.surface,
+    borderRadius: 20,
+    paddingHorizontal: 14,
+    paddingVertical: 8,
+    marginRight: 8,
+    borderWidth: 1,
+    borderColor: COLORS.border,
   },
   leagueChipActive: { borderColor: COLORS.primary, backgroundColor: "rgba(168,85,247,0.1)" },
   leagueChipText: { color: COLORS.textMuted, fontWeight: "600" },
   row: { flexDirection: "row", justifyContent: "space-between", alignItems: "center" },
   btn: {
-    flexDirection: "row", backgroundColor: COLORS.primary,
-    margin: 16, marginTop: 24, borderRadius: 14,
-    padding: 16, justifyContent: "center", alignItems: "center",
+    flexDirection: "row",
+    backgroundColor: COLORS.primary,
+    margin: 16,
+    marginTop: 24,
+    borderRadius: 8,
+    padding: 16,
+    justifyContent: "center",
+    alignItems: "center",
   },
   btnText: { color: "#fff", fontWeight: "700", fontSize: 16 },
+  doneContent: { flexGrow: 1, alignItems: "center", justifyContent: "center", padding: 20 },
   doneTitle: { color: COLORS.text, fontSize: 24, fontWeight: "800", marginTop: 16 },
-  doneSub: { color: COLORS.textMuted, fontSize: 14, marginTop: 6, marginBottom: 32 },
+  doneSub: { color: COLORS.textMuted, fontSize: 14, marginTop: 6, marginBottom: 20, textAlign: "center" },
+  reviewBox: {
+    width: "100%",
+    backgroundColor: COLORS.surface,
+    borderWidth: 1,
+    borderColor: COLORS.border,
+    borderRadius: 8,
+    padding: 16,
+    marginTop: 8,
+  },
+  reviewTitle: { color: COLORS.text, fontWeight: "800", fontSize: 18 },
+  reviewSub: { color: COLORS.textMuted, fontSize: 13, marginTop: 4 },
+  secondaryBtn: {
+    borderWidth: 1,
+    borderColor: COLORS.primary,
+    borderRadius: 8,
+    padding: 12,
+    alignItems: "center",
+  },
+  secondaryText: { color: COLORS.primary, fontWeight: "700" },
+  resultPanel: { marginTop: 12, gap: 6 },
+  scoreText: { color: COLORS.primary, fontWeight: "900", fontSize: 28 },
+  resultLine: { color: COLORS.text, fontWeight: "700", marginTop: 10 },
+  resultBody: { color: COLORS.textMuted, fontSize: 13, lineHeight: 18 },
+  resultBullet: { color: COLORS.textMuted, fontSize: 13, lineHeight: 18 },
+  frameGrid: { marginTop: 14, gap: 10 },
+  frameCard: {
+    backgroundColor: COLORS.bg,
+    borderRadius: 8,
+    borderWidth: 1,
+    borderColor: COLORS.border,
+    overflow: "hidden",
+  },
+  frameLabel: { color: COLORS.textMuted, fontSize: 12, fontWeight: "700", padding: 8 },
+  frameImage: { width: "100%", aspectRatio: 0.75, backgroundColor: COLORS.border },
+  errorText: { color: COLORS.danger, marginTop: 10, fontSize: 13 },
 });

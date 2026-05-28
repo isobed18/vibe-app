@@ -1,9 +1,30 @@
-const DEFAULT_API_URL = "http://192.168.1.5:8000";
+import Constants from "expo-constants";
+
+/**
+ * Auto-detect the dev machine's LAN IP from Expo's debugger host.
+ * Falls back to localhost if not available (web, production, etc.).
+ */
+function getDevServerIP(): string {
+  // Expo sets debuggerHost as "IP:PORT" when running on a device
+  const constants = Constants as typeof Constants & {
+    manifest2?: { extra?: { expoGo?: { debuggerHost?: string } } };
+  };
+  const debuggerHost =
+    constants.expoConfig?.hostUri ?? constants.manifest2?.extra?.expoGo?.debuggerHost;
+  if (debuggerHost) {
+    const ip = debuggerHost.split(":")[0];
+    if (ip && ip !== "127.0.0.1") return ip;
+  }
+  return "localhost";
+}
+
+const DEV_IP = getDevServerIP();
+const DEFAULT_API_URL = `http://${DEV_IP}:8000`;
 
 export const API_URL = process.env.EXPO_PUBLIC_API_URL ?? DEFAULT_API_URL;
 
-if (!process.env.EXPO_PUBLIC_API_URL) {
-  console.warn(`EXPO_PUBLIC_API_URL is not set. Falling back to ${DEFAULT_API_URL}`);
+if (__DEV__) {
+  console.log(`[config] API_URL = ${API_URL} (dev IP: ${DEV_IP})`);
 }
 
 export function normalizeMediaUrl(url: string | null | undefined) {

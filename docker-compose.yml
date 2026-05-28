@@ -149,6 +149,7 @@ services:
       USER_SERVICE_URL: http://user-service:8001
     volumes:
       - ai_data:/data
+      - ./data/raw:/data/raw:ro
     <<: *service-defaults
     healthcheck:
       test: ["CMD", "python3", "-c",
