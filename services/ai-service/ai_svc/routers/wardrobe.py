@@ -11,6 +11,7 @@ from __future__ import annotations
 import io
 import json
 import logging
+import os
 import time
 import uuid
 from pathlib import Path
@@ -235,6 +236,8 @@ def suggest_outfits(
 
     Uses the Style Matching model (cross-style AUC 0.93) and Outfit Integrity
     model (intrusion AUC 0.87) to rank candidate outfits.
+    If torch is unavailable in the container, proxies to the wardrobe helper
+    server running on the host (host.docker.internal:8011).
     """
     engine = get_wardrobe_engine()
     available_styles = engine.get_style_groups()
@@ -264,25 +267,53 @@ def suggest_outfits(
     ]
 
     t0 = time.perf_counter()
-    suggestions = engine.suggest_outfits(
-        items=items,
-        target_group=target_style,
-        top_k=min(top_k, 20),
-    )
-    elapsed_ms = round((time.perf_counter() - t0) * 1000)
 
-    results = []
-    for sug in suggestions:
-        results.append({
-            "items": [
-                {"id": item.id, "label": item.label, "name": item.name, "image_url": item.image_url}
-                for item in sug.items
-            ],
-            "template": sug.template,
-            "style_match_score": sug.style_match_score,
-            "integrity_score": sug.integrity_score,
-            "combined_score": sug.combined_score,
-        })
+    # Try local engine first; if torch not available, proxy to host helper
+    try:
+        import torch  # noqa: F401  — presence check only
+        suggestions_raw = None
+    except ImportError:
+        suggestions_raw = _proxy_suggest(items, target_style, min(top_k, 20))
+
+    if suggestions_raw is None:
+        suggestions = engine.suggest_outfits(
+            items=items,
+            target_group=target_style,
+            top_k=min(top_k, 20),
+        )
+        elapsed_ms = round((time.perf_counter() - t0) * 1000)
+
+        results = []
+        item_by_id = {i.id: i for i in items}
+        for sug in suggestions:
+            results.append({
+                "items": [
+                    {"id": item.id, "label": item.label, "name": item.name, "image_url": item.image_url}
+                    for item in sug.items
+                ],
+                "template": sug.template,
+                "style_match_score": sug.style_match_score,
+                "integrity_score": sug.integrity_score,
+                "combined_score": sug.combined_score,
+            })
+    else:
+        # Helper returned scored suggestions with item_ids; enrich with full item info
+        elapsed_ms = round(suggestions_raw.get("elapsed_ms", 0))
+        item_by_id = {i.id: i for i in items}
+        results = []
+        for sug in suggestions_raw.get("suggestions", []):
+            enriched_items = [
+                {"id": iid, "label": item_by_id[iid].label, "name": item_by_id[iid].name, "image_url": item_by_id[iid].image_url}
+                for iid in sug["item_ids"]
+                if iid in item_by_id
+            ]
+            results.append({
+                "items": enriched_items,
+                "template": sug["template"],
+                "style_match_score": sug["style_match_score"],
+                "integrity_score": sug["integrity_score"],
+                "combined_score": sug["combined_score"],
+            })
 
     return {
         "target_style": target_style,
@@ -291,6 +322,27 @@ def suggest_outfits(
         "wardrobe_items": len(items),
         "elapsed_ms": elapsed_ms,
     }
+
+
+def _proxy_suggest(items: list, target_style: str, top_k: int) -> dict | None:
+    """Proxy suggest to host wardrobe helper server (GPU inference)."""
+    import httpx
+    helper = os.environ.get("WARDROBE_HELPER_URL", "http://host.docker.internal:8011")
+    try:
+        payload = {
+            "items": [
+                {"id": i.id, "label": i.label, "embedding": i.embedding.tolist()}
+                for i in items
+            ],
+            "target_style": target_style,
+            "top_k": top_k,
+        }
+        resp = httpx.post(f"{helper}/wardrobe/suggest", json=payload, timeout=30.0)
+        resp.raise_for_status()
+        return resp.json()
+    except Exception as exc:
+        logger.warning("Wardrobe helper unavailable, using local fallback: %s", exc)
+        return None
 
 
 @router.get("/styles")
