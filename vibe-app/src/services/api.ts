@@ -158,4 +158,17 @@ export const notificationsApi = {
   markAllRead: () => api.patch("/notifications/read-all"),
 };
 
+// ── Wardrobe ──────────────────────────────────────────────────────────
+export const wardrobeApi = {
+  list: () => api.get("/ai/wardrobe/items"),
+  addItem: (formData: FormData) =>
+    api.post("/ai/wardrobe/items", formData, {
+      headers: { "Content-Type": "multipart/form-data" },
+    }),
+  deleteItem: (id: string) => api.delete(`/ai/wardrobe/items/${id}`),
+  suggest: (style: string, topK = 5) =>
+    api.post("/ai/wardrobe/suggest", { target_style: style, top_k: topK }),
+  styles: () => api.get("/ai/wardrobe/styles"),
+};
+
 export default api;
