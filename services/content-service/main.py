@@ -7,7 +7,7 @@ from fastapi.staticfiles import StaticFiles
 
 from content_svc.config import CORS_ORIGINS, UPLOAD_DIR
 from content_svc.database import init_db
-from content_svc.routers import vibes, posts, ratings
+from content_svc.routers import vibes, posts, ratings, likes, comments
 from content_svc.core.middleware import LoggingMiddleware, add_exception_handlers
 
 logging.basicConfig(
@@ -50,6 +50,8 @@ app.mount("/uploads", StaticFiles(directory=str(UPLOAD_DIR)), name="uploads")
 app.include_router(vibes.router)
 app.include_router(posts.router)
 app.include_router(ratings.router)
+app.include_router(likes.router)
+app.include_router(comments.router)
 
 
 @app.get("/health", tags=["ops"])

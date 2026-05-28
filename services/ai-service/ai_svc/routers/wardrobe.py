@@ -1,0 +1,298 @@
+"""Wardrobe API — add items, get suggestions, manage wardrobe.
+
+POST /ai/wardrobe/items          — upload item image → FASHN parse + embed → store
+GET  /ai/wardrobe/items          — list user's wardrobe items
+DELETE /ai/wardrobe/items/{id}   — remove item
+POST /ai/wardrobe/suggest        — get outfit suggestions for a style group
+GET  /ai/wardrobe/styles         — list available style groups
+"""
+from __future__ import annotations
+
+import io
+import json
+import logging
+import time
+import uuid
+from pathlib import Path
+from typing import Optional
+
+import numpy as np
+from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
+from PIL import Image, ImageOps
+from sqlalchemy.orm import Session
+
+from ai_svc.core.auth import get_current_user_id
+from ai_svc.core.wardrobe_engine import (
+    WardrobeItemInfo,
+    embedding_to_bytes,
+    bytes_to_embedding,
+    get_wardrobe_engine,
+)
+from ai_svc.database import get_db
+from ai_svc.models.wardrobe import WardrobeItem
+
+logger = logging.getLogger("vibe.ai.wardrobe")
+
+router = APIRouter(prefix="/ai/wardrobe", tags=["wardrobe"])
+
+# ── Clothing label detection heuristic ────────────────────────────────────────
+# Simple category mapping from user input; can be overridden by FASHN later
+VALID_LABELS = {
+    "top", "pants", "skirt", "dress", "coat", "jacket", "belt", "bag",
+    "hat", "glasses", "scarf", "feet", "shorts", "jewelry",
+}
+
+
+def _pick_background_color(pil_image: Image.Image) -> tuple[int, int, int]:
+    """Pick black or white background based on image brightness.
+
+    Avoids black bg for dark clothes and white bg for light clothes.
+    """
+    small = pil_image.copy()
+    small.thumbnail((64, 64))
+    pixels = np.array(small).reshape(-1, 3)
+    avg_brightness = pixels.mean()
+    # Dark clothes (avg < 80) → white bg; otherwise → black bg
+    return (255, 255, 255) if avg_brightness < 80 else (0, 0, 0)
+
+
+def _extract_dominant_colors(pil_image: Image.Image, n: int = 3) -> list[str]:
+    """Extract top-N dominant colors as hex strings."""
+    small = pil_image.copy()
+    small = small.quantize(colors=n, method=Image.Quantize.MEDIANCUT).convert("RGB")
+    pixels = np.array(small).reshape(-1, 3)
+    # Get unique colors sorted by frequency
+    unique, counts = np.unique(pixels, axis=0, return_counts=True)
+    sorted_idx = np.argsort(-counts)[:n]
+    return [f"#{r:02x}{g:02x}{b:02x}" for r, g, b in unique[sorted_idx]]
+
+
+def _create_display_image(
+    pil_image: Image.Image, bg_color: tuple[int, int, int], target_size: int = 512
+) -> Image.Image:
+    """Place clothing item on a clean solid background, centered and padded."""
+    # Fit image within target_size keeping aspect ratio
+    img = pil_image.copy()
+    img.thumbnail((target_size - 40, target_size - 40), Image.Resampling.LANCZOS)
+
+    # Create background
+    bg = Image.new("RGB", (target_size, target_size), bg_color)
+    # Center paste
+    x = (target_size - img.width) // 2
+    y = (target_size - img.height) // 2
+    bg.paste(img, (x, y))
+    return bg
+
+
+def _serialize_item(item: WardrobeItem) -> dict:
+    return {
+        "id": item.id,
+        "label": item.label,
+        "name": item.name,
+        "image_url": item.image_url,
+        "thumbnail_url": item.thumbnail_url,
+        "dominant_colors": json.loads(item.dominant_colors) if item.dominant_colors else [],
+        "style_tags": json.loads(item.style_tags) if item.style_tags else [],
+        "source": item.source,
+        "created_at": item.created_at.isoformat() if item.created_at else None,
+        "has_embedding": item.embedding_blob is not None,
+    }
+
+
+@router.post("/items", status_code=201)
+async def add_wardrobe_item(
+    image: UploadFile = File(...),
+    label: str = Form(...),
+    name: Optional[str] = Form(None),
+    user_id: str = Depends(get_current_user_id),
+    db: Session = Depends(get_db),
+):
+    """Upload a clothing item photo → embed with FashionSigLIP → store in wardrobe."""
+    label = label.strip().lower()
+    if label not in VALID_LABELS:
+        raise HTTPException(400, f"Invalid label '{label}'. Valid: {sorted(VALID_LABELS)}")
+
+    if not image.content_type or not image.content_type.startswith("image/"):
+        raise HTTPException(400, "File must be an image")
+
+    # Read image
+    raw = await image.read()
+    try:
+        pil_image = ImageOps.exif_transpose(Image.open(io.BytesIO(raw))).convert("RGB")
+    except Exception as exc:
+        raise HTTPException(400, f"Could not decode image: {exc}")
+
+    # Embed with FashionSigLIP
+    t0 = time.perf_counter()
+    engine = get_wardrobe_engine()
+    embedding = engine.embed_image(pil_image)
+    embed_ms = round((time.perf_counter() - t0) * 1000)
+
+    # Detect dominant colors and pick background
+    dominant_colors = _extract_dominant_colors(pil_image)
+    bg_color = _pick_background_color(pil_image)
+
+    # Save display image (item on clean bg) and thumbnail
+    uploads_dir = Path("data/wardrobe_uploads") / user_id
+    uploads_dir.mkdir(parents=True, exist_ok=True)
+    item_id = str(uuid.uuid4())
+
+    display_img = _create_display_image(pil_image, bg_color)
+    image_path = uploads_dir / f"{item_id}.jpg"
+    display_img.save(str(image_path), "JPEG", quality=90)
+
+    thumb = display_img.copy()
+    thumb.thumbnail((256, 256), Image.Resampling.LANCZOS)
+    thumb_path = uploads_dir / f"{item_id}_thumb.jpg"
+    thumb.save(str(thumb_path), "JPEG", quality=85)
+
+    # Store in DB
+    item = WardrobeItem(
+        id=item_id,
+        user_id=user_id,
+        label=label,
+        name=name or f"{label.title()} item",
+        image_url=f"/ai/wardrobe-uploads/{user_id}/{item_id}.jpg",
+        thumbnail_url=f"/ai/wardrobe-uploads/{user_id}/{item_id}_thumb.jpg",
+        embedding_blob=embedding_to_bytes(embedding),
+        embedding_dim=len(embedding),
+        dominant_colors=json.dumps(dominant_colors),
+        source="upload",
+    )
+    db.add(item)
+    db.commit()
+    db.refresh(item)
+
+    logger.info("Wardrobe item added: user=%s label=%s embed=%dms", user_id, label, embed_ms)
+
+    return {
+        **_serialize_item(item),
+        "embed_ms": embed_ms,
+    }
+
+
+@router.get("/items")
+def list_wardrobe_items(
+    user_id: str = Depends(get_current_user_id),
+    db: Session = Depends(get_db),
+):
+    """List all wardrobe items for the current user."""
+    items = (
+        db.query(WardrobeItem)
+        .filter(WardrobeItem.user_id == user_id)
+        .order_by(WardrobeItem.created_at.desc())
+        .all()
+    )
+    by_label: dict[str, int] = {}
+    for item in items:
+        by_label[item.label] = by_label.get(item.label, 0) + 1
+
+    return {
+        "items": [_serialize_item(item) for item in items],
+        "total": len(items),
+        "by_label": by_label,
+    }
+
+
+@router.delete("/items/{item_id}", status_code=204)
+def delete_wardrobe_item(
+    item_id: str,
+    user_id: str = Depends(get_current_user_id),
+    db: Session = Depends(get_db),
+):
+    """Delete a wardrobe item."""
+    item = (
+        db.query(WardrobeItem)
+        .filter(WardrobeItem.id == item_id, WardrobeItem.user_id == user_id)
+        .first()
+    )
+    if not item:
+        raise HTTPException(404, "Item not found")
+
+    # Clean up files
+    from pathlib import Path
+    for url_attr in [item.image_url, item.thumbnail_url]:
+        if url_attr:
+            fpath = Path("data/wardrobe_uploads") / user_id / Path(url_attr).name
+            if fpath.exists():
+                fpath.unlink(missing_ok=True)
+
+    db.delete(item)
+    db.commit()
+
+
+@router.post("/suggest")
+def suggest_outfits(
+    target_style: str = Form(...),
+    top_k: int = Form(5),
+    user_id: str = Depends(get_current_user_id),
+    db: Session = Depends(get_db),
+):
+    """Suggest outfit combinations from wardrobe items for a target style group.
+
+    Uses the Style Matching model (cross-style AUC 0.93) and Outfit Integrity
+    model (intrusion AUC 0.87) to rank candidate outfits.
+    """
+    engine = get_wardrobe_engine()
+    available_styles = engine.get_style_groups()
+
+    target_style = target_style.strip().lower().replace(" ", "_")
+    if target_style not in available_styles:
+        raise HTTPException(400, f"Unknown style '{target_style}'. Available: {available_styles}")
+
+    # Load user items with embeddings
+    db_items = (
+        db.query(WardrobeItem)
+        .filter(WardrobeItem.user_id == user_id, WardrobeItem.embedding_blob.isnot(None))
+        .all()
+    )
+    if not db_items:
+        raise HTTPException(404, "No wardrobe items found. Add items first.")
+
+    items = [
+        WardrobeItemInfo(
+            id=item.id,
+            label=item.label,
+            name=item.name or item.label,
+            embedding=bytes_to_embedding(item.embedding_blob, item.embedding_dim),
+            image_url=item.image_url or "",
+        )
+        for item in db_items
+    ]
+
+    t0 = time.perf_counter()
+    suggestions = engine.suggest_outfits(
+        items=items,
+        target_group=target_style,
+        top_k=min(top_k, 20),
+    )
+    elapsed_ms = round((time.perf_counter() - t0) * 1000)
+
+    results = []
+    for sug in suggestions:
+        results.append({
+            "items": [
+                {"id": item.id, "label": item.label, "name": item.name, "image_url": item.image_url}
+                for item in sug.items
+            ],
+            "template": sug.template,
+            "style_match_score": sug.style_match_score,
+            "integrity_score": sug.integrity_score,
+            "combined_score": sug.combined_score,
+        })
+
+    return {
+        "target_style": target_style,
+        "suggestions": results,
+        "total": len(results),
+        "wardrobe_items": len(items),
+        "elapsed_ms": elapsed_ms,
+    }
+
+
+@router.get("/styles")
+def list_styles():
+    """Return available style groups for outfit suggestions."""
+    engine = get_wardrobe_engine()
+    styles = engine.get_style_groups()
+    return {"styles": styles, "count": len(styles)}

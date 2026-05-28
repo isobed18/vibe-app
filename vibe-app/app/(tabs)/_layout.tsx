@@ -34,6 +34,13 @@ export default function TabsLayout() {
         }}
       />
       <Tabs.Screen
+        name="wardrobe"
+        options={{
+          title: "Wardrobe",
+          tabBarIcon: ({ color, size }) => <Ionicons name="shirt-outline" size={size} color={color} />,
+        }}
+      />
+      <Tabs.Screen
         name="battles"
         options={{
           title: "Battle",
@@ -43,8 +50,8 @@ export default function TabsLayout() {
       <Tabs.Screen
         name="leagues"
         options={{
-          title: "Ligler",
-          tabBarIcon: ({ color, size }) => <Ionicons name="trophy-outline" size={size} color={color} />,
+          href: null, // Hidden from tab bar but kept for routing
+          title: "Leagues",
         }}
       />
       <Tabs.Screen

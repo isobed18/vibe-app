@@ -35,5 +35,5 @@ def get_db():
 
 
 def init_db():
-    from content_svc.models import post, rating, vibe  # noqa: F401
+    from content_svc.models import post, rating, vibe, like, comment  # noqa: F401
     Base.metadata.create_all(bind=engine)

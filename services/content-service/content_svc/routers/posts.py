@@ -11,6 +11,8 @@ from content_svc.database import get_db
 from content_svc.models.post import Post, PostVisibility
 from content_svc.models.vibe import Vibe
 from content_svc.models.rating import Rating
+from content_svc.models.like import Like
+from content_svc.models.comment import Comment
 from content_svc.schemas.post import PostOut, PostFeedPage
 from content_svc.core.auth import get_current_user_id
 from content_svc.core.services import (
@@ -38,6 +40,17 @@ def _build_post_out(
         Rating.post_id == post.id, Rating.rater_id == current_user_id
     ).first()
     profile = (profiles or {}).get(post.user_id, {})
+    like_count = db.query(Like).filter(Like.post_id == post.id).count()
+    user_liked = (
+        db.query(Like)
+        .filter(Like.post_id == post.id, Like.user_id == current_user_id)
+        .first()
+    ) is not None
+    comment_count = (
+        db.query(Comment)
+        .filter(Comment.post_id == post.id, Comment.is_active == "1")
+        .count()
+    )
     return PostOut(
         id=post.id,
         user_id=post.user_id,
@@ -56,6 +69,9 @@ def _build_post_out(
         vibe_match_score=post.vibe_match_score,
         created_at=post.created_at,
         user_rating=user_rating.score if user_rating else None,
+        like_count=like_count,
+        user_liked=user_liked,
+        comment_count=comment_count,
     )
 
 

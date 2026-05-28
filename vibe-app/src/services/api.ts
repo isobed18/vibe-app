@@ -86,6 +86,33 @@ export const swipeApi = {
   seed: (count = 20) => api.post("/swipe/seed", null, { params: { count } }),
 };
 
+// ── Wardrobe ──────────────────────────────────────────────────────────
+export const wardrobeApi = {
+  list: () => api.get("/ai/wardrobe/items"),
+  addItem: (formData: FormData) =>
+    api.post("/ai/wardrobe/items", formData, { headers: { "Content-Type": "multipart/form-data" }, timeout: 60000 }),
+  deleteItem: (id: string) => api.delete(`/ai/wardrobe/items/${id}`),
+  styles: () => api.get("/ai/wardrobe/styles"),
+  suggest: (target_style: string, top_k = 5) =>
+    api.post("/ai/wardrobe/suggest", new URLSearchParams({ target_style, top_k: String(top_k) }), {
+      headers: { "Content-Type": "application/x-www-form-urlencoded" },
+      timeout: 30000,
+    }),
+};
+
+// ── Likes ─────────────────────────────────────────────────────────────
+export const likesApi = {
+  toggle: (postId: string) => api.post(`/posts/${postId}/like`),
+  status: (postId: string) => api.get(`/posts/${postId}/like`),
+};
+
+// ── Comments ──────────────────────────────────────────────────────────
+export const commentsApi = {
+  list: (postId: string) => api.get(`/posts/${postId}/comments`),
+  add: (postId: string, text: string) => api.post(`/posts/${postId}/comments`, { text }),
+  delete: (postId: string, commentId: string) => api.delete(`/posts/${postId}/comments/${commentId}`),
+};
+
 // AI vibe check
 export const vibeCheckApi = {
   check: (formData: FormData) =>

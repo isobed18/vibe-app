@@ -1,0 +1,300 @@
+"""Wardrobe AI engine — embedding, FAISS index, outfit suggestion.
+
+Manages per-user FAISS flat indices for fast item retrieval and uses
+the trained ItemSetStyleFit models for outfit scoring.
+"""
+from __future__ import annotations
+
+import itertools
+import logging
+import time
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Optional
+
+import numpy as np
+import torch
+from PIL import Image
+
+logger = logging.getLogger("vibe.ai.wardrobe")
+
+# ── Outfit templates: slot combinations to try ────────────────────────────────
+OUTFIT_TEMPLATES = [
+    ["top", "pants", "feet"],
+    ["top", "pants", "feet", "bag"],
+    ["top", "skirt", "feet"],
+    ["top", "skirt", "feet", "bag"],
+    ["dress", "feet"],
+    ["dress", "feet", "bag"],
+    ["top", "pants", "jacket", "feet"],
+    ["top", "pants", "coat", "feet"],
+    ["top", "shorts", "feet"],
+]
+
+# Labels that map to each slot
+SLOT_ALIASES = {
+    "top": {"top"},
+    "pants": {"pants"},
+    "skirt": {"skirt"},
+    "dress": {"dress"},
+    "feet": {"feet"},
+    "bag": {"bag"},
+    "jacket": {"jacket", "coat"},
+    "coat": {"coat", "jacket"},
+    "shorts": {"shorts"},
+    "hat": {"hat"},
+    "belt": {"belt"},
+    "glasses": {"glasses"},
+    "scarf": {"scarf"},
+    "jewelry": {"jewelry"},
+}
+
+
+@dataclass
+class WardrobeItemInfo:
+    id: str
+    label: str
+    name: str
+    embedding: np.ndarray  # (768,)
+    image_url: str
+
+
+@dataclass
+class OutfitSuggestion:
+    items: list[WardrobeItemInfo]
+    template: list[str]
+    style_match_score: float
+    integrity_score: float
+    combined_score: float
+
+
+def embedding_to_bytes(emb: np.ndarray) -> bytes:
+    """Pack float32 array to bytes for DB storage."""
+    return emb.astype(np.float32).tobytes()
+
+
+def bytes_to_embedding(raw: bytes, dim: int = 768) -> np.ndarray:
+    """Unpack bytes to float32 array."""
+    return np.frombuffer(raw, dtype=np.float32).copy()
+
+
+class WardrobeEngine:
+    """Singleton engine managing FashionSigLIP + style fit models."""
+
+    def __init__(self) -> None:
+        self._clip_model = None
+        self._clip_preprocess = None
+        self._style_match_model = None
+        self._integrity_model = None
+        self._group_to_idx: dict[str, int] = {}
+        self._idx_to_group: dict[int, str] = {}
+        self._device = "cuda" if torch.cuda.is_available() else "cpu"
+        self._loaded = False
+
+    def _ensure_loaded(self) -> None:
+        if self._loaded:
+            return
+        t0 = time.perf_counter()
+
+        # Load FashionSigLIP
+        import open_clip
+        model, _, preprocess = open_clip.create_model_and_transforms(
+            "hf-hub:Marqo/marqo-fashionSigLIP"
+        )
+        self._clip_model = model.to(self._device).eval()
+        self._clip_preprocess = preprocess
+        logger.info("FashionSigLIP loaded on %s", self._device)
+
+        # Load style match model (cross-style v1)
+        from ai_svc.config import PROJECT_ROOT
+        models_dir = PROJECT_ROOT / "models"
+        sm_path = models_dir / "item_set_style_fit_cross_negative_v1" / "best_model.pt"
+        if sm_path.exists():
+            self._style_match_model = self._load_fit_model(sm_path)
+            logger.info("Style match model loaded from %s", sm_path)
+        else:
+            logger.warning("Style match model not found at %s", sm_path)
+
+        # Load integrity model (intrusion + pw2 + item_count = exp03)
+        int_path = models_dir / "item_fit_experiments_v2" / "exp03_intrusion_pw2_itemcount" / "best_model.pt"
+        if not int_path.exists():
+            int_path = models_dir / "item_set_style_fit_intrusion_negative_v1" / "best_model.pt"
+        if int_path.exists():
+            self._integrity_model = self._load_fit_model(int_path)
+            logger.info("Integrity model loaded from %s", int_path)
+        else:
+            logger.warning("Integrity model not found at %s", int_path)
+
+        self._loaded = True
+        logger.info("WardrobeEngine ready in %.1fs", time.perf_counter() - t0)
+
+    def _load_fit_model(self, path: Path) -> dict:
+        """Load a style fit checkpoint and return model + metadata."""
+        import sys
+        from ai_svc.config import PROJECT_ROOT
+        if str(PROJECT_ROOT) not in sys.path:
+            sys.path.insert(0, str(PROJECT_ROOT))
+        from pipeline.train.train_item_set_style_fit import ItemSetStyleFitModel
+
+        ckpt = torch.load(path, map_location=self._device, weights_only=False)
+        config = ckpt["config"]
+        model = ItemSetStyleFitModel(
+            input_dim=config["input_dim"],
+            num_groups=config["num_groups"],
+            group_dim=config.get("group_dim", 96),
+            hidden_dim=config.get("hidden_dim", 512),
+            dropout=0.0,  # inference — no dropout
+            use_item_count=config.get("use_item_count", False),
+        ).to(self._device)
+        model.load_state_dict(ckpt["model_state_dict"])
+        model.eval()
+
+        group_to_idx = ckpt["group_to_idx"]
+        idx_to_group = ckpt["idx_to_group"]
+
+        # Cache group mapping globally
+        if not self._group_to_idx:
+            self._group_to_idx = group_to_idx
+            self._idx_to_group = {int(k): v for k, v in idx_to_group.items()}
+
+        return {
+            "model": model,
+            "config": config,
+            "group_to_idx": group_to_idx,
+            "idx_to_group": idx_to_group,
+        }
+
+    @torch.inference_mode()
+    def embed_image(self, image: Image.Image) -> np.ndarray:
+        """Embed a single image using FashionSigLIP. Returns (768,) float32."""
+        self._ensure_loaded()
+        img_tensor = self._clip_preprocess(image).unsqueeze(0).to(self._device)
+        features = self._clip_model.encode_image(img_tensor, normalize=True)
+        return features.cpu().float().numpy().squeeze(0)
+
+    @torch.inference_mode()
+    def score_outfit(
+        self,
+        item_embeddings: list[np.ndarray],
+        target_group: str,
+    ) -> dict[str, float]:
+        """Score an item set against a target style group.
+
+        Returns dict with style_match_score, integrity_score, combined_score.
+        """
+        self._ensure_loaded()
+        if not item_embeddings:
+            return {"style_match_score": 0.0, "integrity_score": 0.0, "combined_score": 0.0}
+
+        # Mean pool
+        stacked = np.stack(item_embeddings, axis=0)
+        pooled = stacked.mean(axis=0)
+        pooled = pooled / max(np.linalg.norm(pooled), 1e-8)
+        pooled_t = torch.tensor(pooled, dtype=torch.float32).unsqueeze(0).to(self._device)
+
+        group_idx = self._group_to_idx.get(target_group, 0)
+        target_t = torch.tensor([group_idx], dtype=torch.long).to(self._device)
+        count_t = torch.tensor([len(item_embeddings)], dtype=torch.float32).to(self._device)
+
+        style_score = 0.5
+        integrity_score = 0.5
+
+        if self._style_match_model:
+            logit = self._style_match_model["model"](pooled_t, target_t, count_t)
+            style_score = float(torch.sigmoid(logit).item())
+
+        if self._integrity_model:
+            logit = self._integrity_model["model"](pooled_t, target_t, count_t)
+            integrity_score = float(torch.sigmoid(logit).item())
+
+        combined = style_score * 0.6 + integrity_score * 0.4
+        return {
+            "style_match_score": round(style_score, 4),
+            "integrity_score": round(integrity_score, 4),
+            "combined_score": round(combined, 4),
+        }
+
+    def suggest_outfits(
+        self,
+        items: list[WardrobeItemInfo],
+        target_group: str,
+        max_combos: int = 50,
+        top_k: int = 5,
+    ) -> list[OutfitSuggestion]:
+        """Generate outfit suggestions from wardrobe items for a target style.
+
+        Enumerates outfit templates, picks items per slot, scores with both models.
+        """
+        self._ensure_loaded()
+        if not items:
+            return []
+
+        # Group items by label
+        by_label: dict[str, list[WardrobeItemInfo]] = {}
+        for item in items:
+            by_label.setdefault(item.label, []).append(item)
+
+        suggestions: list[OutfitSuggestion] = []
+
+        for template in OUTFIT_TEMPLATES:
+            # Check if user has items for all slots in this template
+            slot_items: list[list[WardrobeItemInfo]] = []
+            valid = True
+            for slot in template:
+                aliases = SLOT_ALIASES.get(slot, {slot})
+                candidates = []
+                for alias in aliases:
+                    candidates.extend(by_label.get(alias, []))
+                if not candidates:
+                    valid = False
+                    break
+                slot_items.append(candidates)
+
+            if not valid:
+                continue
+
+            # Generate combinations (cap per template to avoid explosion)
+            max_per_template = max(1, max_combos // len(OUTFIT_TEMPLATES))
+            combos = list(itertools.islice(itertools.product(*slot_items), max_per_template * 10))
+
+            # Deduplicate (same item IDs)
+            seen = set()
+            unique_combos = []
+            for combo in combos:
+                key = tuple(sorted(item.id for item in combo))
+                if key not in seen and len(set(item.id for item in combo)) == len(combo):
+                    seen.add(key)
+                    unique_combos.append(combo)
+                if len(unique_combos) >= max_per_template:
+                    break
+
+            for combo in unique_combos:
+                embeddings = [item.embedding for item in combo]
+                scores = self.score_outfit(embeddings, target_group)
+                suggestions.append(OutfitSuggestion(
+                    items=list(combo),
+                    template=template,
+                    style_match_score=scores["style_match_score"],
+                    integrity_score=scores["integrity_score"],
+                    combined_score=scores["combined_score"],
+                ))
+
+        # Sort by combined score, return top_k
+        suggestions.sort(key=lambda s: s.combined_score, reverse=True)
+        return suggestions[:top_k]
+
+    def get_style_groups(self) -> list[str]:
+        """Return available style group names."""
+        self._ensure_loaded()
+        return sorted(self._group_to_idx.keys())
+
+
+# Module-level singleton
+_engine: Optional[WardrobeEngine] = None
+
+
+def get_wardrobe_engine() -> WardrobeEngine:
+    global _engine
+    if _engine is None:
+        _engine = WardrobeEngine()
+    return _engine

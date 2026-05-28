@@ -2,9 +2,10 @@ import React, { useCallback, useEffect, useRef, useState } from "react";
 import {
   View, Text, FlatList, StyleSheet, Dimensions,
   ActivityIndicator, TouchableOpacity, RefreshControl,
+  TextInput, KeyboardAvoidingView, Platform, Modal, ScrollView,
 } from "react-native";
 import { useVideoPlayer, VideoView } from "expo-video";
-import { postsApi, ratingsApi, vibesApi } from "../../src/services/api";
+import { postsApi, ratingsApi, vibesApi, likesApi, commentsApi } from "../../src/services/api";
 import { COLORS, normalizeMediaUrl } from "../../src/constants/config";
 import { Ionicons } from "@expo/vector-icons";
 import { useFocusEffect } from "expo-router";
@@ -24,6 +25,17 @@ type Post = {
   vibe_match_score: number | null;
   user_rating: number | null;
   user_id: string;
+  like_count: number;
+  user_liked: boolean;
+  comment_count: number;
+};
+
+type Comment = {
+  id: string;
+  user_id: string;
+  username: string;
+  text: string;
+  created_at: string;
 };
 
 function AutoVideo({ uri }: { uri: string }) {
@@ -79,9 +91,9 @@ function StarRating({
         >
           <Ionicons
             name={selected !== null && s <= selected ? "star" : "star-outline"}
-            size={30}
+            size={28}
             color={selected !== null && s <= selected ? COLORS.star : COLORS.textMuted}
-            style={{ marginHorizontal: 4 }}
+            style={{ marginHorizontal: 3 }}
           />
         </TouchableOpacity>
       ))}
@@ -89,15 +101,157 @@ function StarRating({
   );
 }
 
+// ── Comment Sheet ─────────────────────────────────────────────────────────────
+function CommentSheet({
+  visible,
+  postId,
+  currentUserId,
+  onClose,
+  onCountChange,
+}: {
+  visible: boolean;
+  postId: string;
+  currentUserId?: string;
+  onClose: () => void;
+  onCountChange: (n: number) => void;
+}) {
+  const [comments, setComments] = useState<Comment[]>([]);
+  const [loading, setLoading] = useState(false);
+  const [text, setText] = useState("");
+  const [submitting, setSubmitting] = useState(false);
+
+  const load = async () => {
+    if (!postId) return;
+    setLoading(true);
+    try {
+      const { data } = await commentsApi.list(postId);
+      setComments(data.comments);
+      onCountChange(data.total);
+    } catch {}
+    finally { setLoading(false); }
+  };
+
+  useEffect(() => {
+    if (visible) load();
+  }, [visible, postId]);
+
+  const submit = async () => {
+    const t = text.trim();
+    if (!t || submitting) return;
+    setSubmitting(true);
+    try {
+      const { data } = await commentsApi.add(postId, t);
+      setComments((prev) => [...prev, data]);
+      onCountChange(comments.length + 1);
+      setText("");
+    } catch {}
+    finally { setSubmitting(false); }
+  };
+
+  const deleteComment = async (commentId: string) => {
+    try {
+      await commentsApi.delete(postId, commentId);
+      const updated = comments.filter((c) => c.id !== commentId);
+      setComments(updated);
+      onCountChange(updated.length);
+    } catch {}
+  };
+
+  return (
+    <Modal visible={visible} animationType="slide" presentationStyle="pageSheet" onRequestClose={onClose}>
+      <KeyboardAvoidingView
+        style={cm.container}
+        behavior={Platform.OS === "ios" ? "padding" : undefined}
+        keyboardVerticalOffset={0}
+      >
+        {/* Header */}
+        <View style={cm.header}>
+          <Text style={cm.title}>Comments</Text>
+          <TouchableOpacity onPress={onClose}>
+            <Ionicons name="close" size={26} color={COLORS.text} />
+          </TouchableOpacity>
+        </View>
+
+        {/* Comment list */}
+        {loading ? (
+          <ActivityIndicator color={COLORS.primary} style={{ flex: 1 }} />
+        ) : (
+          <ScrollView style={cm.list} contentContainerStyle={{ paddingBottom: 12 }}>
+            {comments.length === 0 && (
+              <View style={cm.empty}>
+                <Ionicons name="chatbubble-outline" size={40} color={COLORS.border} />
+                <Text style={cm.emptyText}>No comments yet. Be first!</Text>
+              </View>
+            )}
+            {comments.map((c) => (
+              <View key={c.id} style={cm.commentRow}>
+                <View style={cm.commentAvatar}>
+                  <Text style={cm.commentAvatarText}>{c.username[0]?.toUpperCase()}</Text>
+                </View>
+                <View style={{ flex: 1 }}>
+                  <Text style={cm.commentUsername}>@{c.username}</Text>
+                  <Text style={cm.commentText}>{c.text}</Text>
+                </View>
+                {c.user_id === currentUserId && (
+                  <TouchableOpacity onPress={() => deleteComment(c.id)} style={{ padding: 6 }}>
+                    <Ionicons name="trash-outline" size={16} color={COLORS.danger} />
+                  </TouchableOpacity>
+                )}
+              </View>
+            ))}
+          </ScrollView>
+        )}
+
+        {/* Input */}
+        <View style={cm.inputRow}>
+          <TextInput
+            style={cm.input}
+            placeholder="Add a comment…"
+            placeholderTextColor={COLORS.textMuted}
+            value={text}
+            onChangeText={setText}
+            maxLength={500}
+            multiline
+          />
+          <TouchableOpacity
+            style={[cm.sendBtn, (!text.trim() || submitting) && { opacity: 0.4 }]}
+            onPress={submit}
+            disabled={!text.trim() || submitting}
+          >
+            {submitting ? (
+              <ActivityIndicator color="#fff" size="small" />
+            ) : (
+              <Ionicons name="send" size={18} color="#fff" />
+            )}
+          </TouchableOpacity>
+        </View>
+      </KeyboardAvoidingView>
+    </Modal>
+  );
+}
+
+// ── Post Card ─────────────────────────────────────────────────────────────────
 function PostCard({ post, isVisible, currentUserId }: { post: Post; isVisible: boolean; currentUserId?: string }) {
   const [avgRating, setAvgRating] = useState(post.avg_rating);
   const [ratingCount, setRatingCount] = useState(post.rating_count);
+  const [liked, setLiked] = useState(post.user_liked);
+  const [likeCount, setLikeCount] = useState(post.like_count);
+  const [commentCount, setCommentCount] = useState(post.comment_count);
+  const [commentVisible, setCommentVisible] = useState(false);
   const videoUrl = normalizeMediaUrl(post.video_url) ?? post.video_url;
 
   const handleRated = (score: number) => {
     const n = ratingCount + 1;
     setAvgRating((avgRating * ratingCount + score) / n);
     setRatingCount(n);
+  };
+
+  const toggleLike = async () => {
+    try {
+      const { data } = await likesApi.toggle(post.id);
+      setLiked(data.liked);
+      setLikeCount(data.like_count);
+    } catch {}
   };
 
   return (
@@ -109,6 +263,25 @@ function PostCard({ post, isVisible, currentUserId }: { post: Post; isVisible: b
           <Ionicons name="play-circle-outline" size={56} color="rgba(255,255,255,0.72)" />
         </View>
       )}
+
+      {/* Right-side action buttons */}
+      <View style={pc.sideActions}>
+        {/* Like */}
+        <TouchableOpacity style={pc.actionBtn} onPress={toggleLike}>
+          <Ionicons
+            name={liked ? "heart" : "heart-outline"}
+            size={28}
+            color={liked ? "#ff4466" : "#fff"}
+          />
+          <Text style={pc.actionCount}>{likeCount}</Text>
+        </TouchableOpacity>
+
+        {/* Comment */}
+        <TouchableOpacity style={pc.actionBtn} onPress={() => setCommentVisible(true)}>
+          <Ionicons name="chatbubble-outline" size={26} color="#fff" />
+          <Text style={pc.actionCount}>{commentCount}</Text>
+        </TouchableOpacity>
+      </View>
 
       <View style={pc.overlay}>
         <View style={pc.userRow}>
@@ -148,6 +321,14 @@ function PostCard({ post, isVisible, currentUserId }: { post: Post; isVisible: b
           )}
         </View>
       </View>
+
+      <CommentSheet
+        visible={commentVisible}
+        postId={post.id}
+        currentUserId={currentUserId}
+        onClose={() => setCommentVisible(false)}
+        onCountChange={setCommentCount}
+      />
     </View>
   );
 }
@@ -161,7 +342,16 @@ const pc = StyleSheet.create({
     alignItems: "center",
     justifyContent: "center",
   },
-  overlay: { position: "absolute", bottom: 80, left: 0, right: 0, paddingHorizontal: 16 },
+  sideActions: {
+    position: "absolute",
+    right: 14,
+    bottom: 200,
+    alignItems: "center",
+    gap: 22,
+  },
+  actionBtn: { alignItems: "center", gap: 4 },
+  actionCount: { color: "#fff", fontSize: 12, fontWeight: "700", textShadowColor: "rgba(0,0,0,0.7)", textShadowOffset: { width: 0, height: 1 }, textShadowRadius: 3 },
+  overlay: { position: "absolute", bottom: 80, left: 0, right: 70, paddingHorizontal: 16 },
   userRow: { flexDirection: "row", alignItems: "center", marginBottom: 8 },
   avatar: {
     width: 40, height: 40, borderRadius: 20, backgroundColor: COLORS.primary,
@@ -180,6 +370,47 @@ const pc = StyleSheet.create({
     backgroundColor: "rgba(0,0,0,0.65)", borderRadius: 16, padding: 14, alignItems: "center",
   },
   ratingInfo: { color: COLORS.text, fontSize: 13, marginBottom: 6 },
+});
+
+// ── Comment sheet styles ──────────────────────────────────────────────────────
+const cm = StyleSheet.create({
+  container: { flex: 1, backgroundColor: COLORS.bg },
+  header: {
+    flexDirection: "row", alignItems: "center", justifyContent: "space-between",
+    paddingTop: 16, paddingHorizontal: 20, paddingBottom: 12,
+    borderBottomWidth: 1, borderBottomColor: COLORS.border,
+  },
+  title: { color: COLORS.text, fontWeight: "800", fontSize: 18 },
+  list: { flex: 1, paddingHorizontal: 16, paddingTop: 8 },
+  empty: { alignItems: "center", justifyContent: "center", paddingTop: 60, gap: 12 },
+  emptyText: { color: COLORS.textMuted, fontSize: 14 },
+  commentRow: {
+    flexDirection: "row", alignItems: "flex-start", gap: 10,
+    paddingVertical: 10, borderBottomWidth: 1, borderBottomColor: COLORS.border,
+  },
+  commentAvatar: {
+    width: 34, height: 34, borderRadius: 17, backgroundColor: COLORS.primary,
+    alignItems: "center", justifyContent: "center",
+  },
+  commentAvatarText: { color: "#fff", fontWeight: "700", fontSize: 13 },
+  commentUsername: { color: COLORS.primary, fontWeight: "700", fontSize: 12 },
+  commentText: { color: COLORS.text, fontSize: 14, marginTop: 2, lineHeight: 18 },
+  inputRow: {
+    flexDirection: "row", alignItems: "flex-end", gap: 10,
+    paddingHorizontal: 16, paddingVertical: 12,
+    borderTopWidth: 1, borderTopColor: COLORS.border,
+    backgroundColor: COLORS.surface,
+  },
+  input: {
+    flex: 1, backgroundColor: COLORS.card, borderRadius: 20,
+    paddingHorizontal: 14, paddingVertical: 10,
+    color: COLORS.text, fontSize: 14, maxHeight: 100,
+    borderWidth: 1, borderColor: COLORS.border,
+  },
+  sendBtn: {
+    width: 42, height: 42, borderRadius: 21,
+    backgroundColor: COLORS.primary, alignItems: "center", justifyContent: "center",
+  },
 });
 
 export default function FeedScreen() {

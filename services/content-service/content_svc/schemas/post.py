@@ -29,6 +29,9 @@ class PostOut(BaseModel):
     vibe_match_score: Optional[float]
     created_at: datetime
     user_rating: Optional[int] = None  # current user's rating if they rated
+    like_count: int = 0
+    user_liked: bool = False
+    comment_count: int = 0
 
     model_config = {"from_attributes": True}
 
