@@ -1,15 +1,18 @@
 import json
 import logging
+import os
 import uuid
 from contextlib import asynccontextmanager
+from pathlib import Path
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.staticfiles import StaticFiles
 from sqlalchemy.orm import Session
 
 from ai_svc.config import CORS_ORIGINS
 from ai_svc.database import init_db, SessionLocal
-from ai_svc.routers import swipe, ai
+from ai_svc.routers import swipe, ai, vibe_check
 from ai_svc.core.middleware import LoggingMiddleware, add_exception_handlers
 
 logging.basicConfig(
@@ -17,6 +20,10 @@ logging.basicConfig(
     format="%(asctime)s %(levelname)s [%(name)s] %(message)s",
 )
 logger = logging.getLogger("vibe.ai")
+
+RAW_STYLE_DIR = Path(os.environ.get("RAW_STYLE_DIR", "/data/raw"))
+STYLE_DATASET_SOURCE = "style_dataset"
+STYLE_IMAGE_EXTENSIONS = {".jpg", ".jpeg", ".png", ".webp"}
 
 
 SEED_ITEMS = [
@@ -69,11 +76,61 @@ def _seed_swipe_items(db: Session) -> None:
     logger.info("✅ Swipe items seeded")
 
 
+def _seed_style_dataset_items(db: Session) -> None:
+    from ai_svc.models.swipe import SwipeItem
+
+    if not RAW_STYLE_DIR.exists():
+        logger.info("Raw style dataset not mounted at %s; using demo swipe items only", RAW_STYLE_DIR)
+        return
+
+    existing = db.query(SwipeItem).filter(SwipeItem.source == STYLE_DATASET_SOURCE).count()
+    if existing > 0:
+        logger.info("Style dataset swipe items already seeded: %d", existing)
+        return
+
+    max_total = int(os.environ.get("SWIPE_STYLE_MAX_TOTAL", "3000"))
+    max_per_vibe = int(os.environ.get("SWIPE_STYLE_MAX_PER_VIBE", "50"))
+    created = 0
+
+    for vibe_dir in sorted(path for path in RAW_STYLE_DIR.iterdir() if path.is_dir()):
+        vibe = vibe_dir.name
+        image_paths = [
+            path
+            for path in sorted(vibe_dir.iterdir())
+            if path.is_file() and path.suffix.lower() in STYLE_IMAGE_EXTENSIONS
+        ][:max_per_vibe]
+
+        for image_path in image_paths:
+            rel_path = image_path.relative_to(RAW_STYLE_DIR).as_posix()
+            item = SwipeItem(
+                id=f"style:{vibe}:{image_path.stem}",
+                name=vibe.replace("_", " ").title(),
+                image_url=f"/ai/style-images/{rel_path}",
+                category="style",
+                brand=None,
+                style_tags=json.dumps([vibe]),
+                colors=None,
+                price=None,
+                source=STYLE_DATASET_SOURCE,
+                source_url=str(image_path),
+            )
+            db.merge(item)
+            created += 1
+            if created >= max_total:
+                db.commit()
+                logger.info("Seeded %d style dataset swipe items from %s", created, RAW_STYLE_DIR)
+                return
+
+    db.commit()
+    logger.info("Seeded %d style dataset swipe items from %s", created, RAW_STYLE_DIR)
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     init_db()
     db: Session = SessionLocal()
     try:
+        _seed_style_dataset_items(db)
         _seed_swipe_items(db)
     finally:
         db.close()
@@ -103,8 +160,12 @@ app.add_middleware(LoggingMiddleware)
 
 add_exception_handlers(app)
 
+if RAW_STYLE_DIR.exists():
+    app.mount("/ai/style-images", StaticFiles(directory=str(RAW_STYLE_DIR)), name="style-images")
+
 app.include_router(swipe.router)
 app.include_router(ai.router)
+app.include_router(vibe_check.router)
 
 
 @app.get("/health", tags=["ops"])

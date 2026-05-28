@@ -1,35 +1,34 @@
 import React, { useCallback, useEffect, useState } from "react";
 import {
-  View,
-  Text,
-  StyleSheet,
-  Dimensions,
   ActivityIndicator,
-  TouchableOpacity,
+  Dimensions,
   Image,
+  StyleSheet,
+  Text,
+  TouchableOpacity,
+  View,
 } from "react-native";
+import { Ionicons } from "@expo/vector-icons";
+import { useFocusEffect } from "expo-router";
 import {
-  GestureHandlerRootView,
-  GestureDetector,
   Gesture,
+  GestureDetector,
+  GestureHandlerRootView,
 } from "react-native-gesture-handler";
 import Animated, {
+  interpolate,
+  runOnJS,
   type SharedValue,
   useAnimatedStyle,
   useSharedValue,
   withSpring,
   withTiming,
-  interpolate,
-  runOnJS,
 } from "react-native-reanimated";
-import { Ionicons } from "@expo/vector-icons";
-import { useFocusEffect } from "expo-router";
-import { COLORS } from "../../src/constants/config";
+import { COLORS, normalizeMediaUrl } from "../../src/constants/config";
 import { swipeApi } from "../../src/services/api";
 
 const { width: SCREEN_WIDTH, height: SCREEN_HEIGHT } = Dimensions.get("window");
 const SWIPE_THRESHOLD = SCREEN_WIDTH * 0.25;
-const VERTICAL_THRESHOLD = SCREEN_HEIGHT * 0.12;
 
 type SwipeItemType = {
   id: string;
@@ -42,61 +41,50 @@ type SwipeItemType = {
   price: number | null;
 };
 
-// ── Overlay Labels ────────────────────────────────────────────────────
+type SwipeDirection = "left" | "right";
+
 function OverlayLabel({
   text,
   color,
   icon,
   opacity,
+  side,
 }: {
   text: string;
   color: string;
-  icon: string;
+  icon: keyof typeof Ionicons.glyphMap;
   opacity: SharedValue<number>;
+  side: "left" | "right";
 }) {
   const style = useAnimatedStyle(() => ({
     opacity: opacity.value,
   }));
 
   return (
-    <Animated.View style={[ol.container, { borderColor: color }, style]}>
-      <Ionicons name={icon as any} size={28} color={color} />
-      <Text style={[ol.text, { color }]}>{text}</Text>
+    <Animated.View
+      style={[
+        s.overlayLabel,
+        side === "left" ? s.overlayLeft : s.overlayRight,
+        { borderColor: color },
+        style,
+      ]}
+    >
+      <Ionicons name={icon} size={26} color={color} />
+      <Text style={[s.overlayText, { color }]}>{text}</Text>
     </Animated.View>
   );
 }
 
-const ol = StyleSheet.create({
-  container: {
-    position: "absolute",
-    top: 60,
-    zIndex: 10,
-    paddingHorizontal: 16,
-    paddingVertical: 8,
-    borderRadius: 12,
-    borderWidth: 3,
-    backgroundColor: "rgba(0,0,0,0.6)",
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 6,
-  },
-  text: { fontSize: 22, fontWeight: "900", letterSpacing: 2 },
-});
-
-// ── Main Component ────────────────────────────────────────────────────
 export default function StyleSwipeScreen() {
   const [items, setItems] = useState<SwipeItemType[]>([]);
   const [currentIndex, setCurrentIndex] = useState(0);
   const [loading, setLoading] = useState(true);
   const [remaining, setRemaining] = useState(0);
-  const [stats, setStats] = useState({ likes: 0, superlikes: 0, total: 0 });
+  const [stats, setStats] = useState({ likes: 0, total: 0 });
 
   const translateX = useSharedValue(0);
-  const translateY = useSharedValue(0);
   const likeOpacity = useSharedValue(0);
   const nopeOpacity = useSharedValue(0);
-  const superOpacity = useSharedValue(0);
-  const saveOpacity = useSharedValue(0);
 
   const fetchItems = async (reset = false) => {
     try {
@@ -107,14 +95,14 @@ export default function StyleSwipeScreen() {
         setCurrentIndex(0);
       } else {
         setItems((prev) => {
-          const newIds = new Set(prev.map((i) => i.id));
-          const fresh = data.items.filter((i: SwipeItemType) => !newIds.has(i.id));
+          const knownIds = new Set(prev.map((item) => item.id));
+          const fresh = data.items.filter((item: SwipeItemType) => !knownIds.has(item.id));
           return [...prev, ...fresh];
         });
       }
       setRemaining(data.remaining);
-    } catch (e) {
-      console.error("Swipe feed error:", e);
+    } catch (error) {
+      console.error("Swipe feed error:", error);
     } finally {
       setLoading(false);
     }
@@ -123,8 +111,10 @@ export default function StyleSwipeScreen() {
   const fetchStats = async () => {
     try {
       const { data } = await swipeApi.stats();
-      setStats({ likes: data.likes, superlikes: data.superlikes, total: data.total_swipes });
-    } catch {}
+      setStats({ likes: data.likes, total: data.total_swipes });
+    } catch {
+      setStats({ likes: 0, total: 0 });
+    }
   };
 
   useFocusEffect(
@@ -134,113 +124,89 @@ export default function StyleSwipeScreen() {
     }, [])
   );
 
-  const onSwipeComplete = async (direction: "left" | "right" | "up" | "down") => {
+  const resetMotion = () => {
+    translateX.value = 0;
+    likeOpacity.value = 0;
+    nopeOpacity.value = 0;
+  };
+
+  const onSwipeComplete = async (direction: SwipeDirection) => {
     const item = items[currentIndex];
     if (!item) return;
 
-    const actionMap: Record<string, string> = {
-      left: "dislike",
-      right: "like",
-      up: "superlike",
-      down: "save",
-    };
+    const action = direction === "right" ? "like" : "dislike";
 
     try {
-      await swipeApi.swipe(item.id, actionMap[direction]);
+      await swipeApi.swipe(item.id, action);
       setStats((prev) => ({
-        ...prev,
         total: prev.total + 1,
-        likes: direction === "right" ? prev.likes + 1 : prev.likes,
-        superlikes: direction === "up" ? prev.superlikes + 1 : prev.superlikes,
+        likes: action === "like" ? prev.likes + 1 : prev.likes,
       }));
-    } catch (e) {
-      console.error("Swipe action error:", e);
+    } catch (error) {
+      console.error("Swipe action error:", error);
     }
 
     setCurrentIndex((prev) => prev + 1);
+    resetMotion();
 
-    // Reset card
-    translateX.value = 0;
-    translateY.value = 0;
-    likeOpacity.value = 0;
-    nopeOpacity.value = 0;
-    superOpacity.value = 0;
-    saveOpacity.value = 0;
-
-    // Prefetch more items
     if (items.length - currentIndex < 5) {
       fetchItems();
     }
   };
 
   const panGesture = Gesture.Pan()
-    .onUpdate((e) => {
-      translateX.value = e.translationX;
-      translateY.value = e.translationY;
-
-      // Label opacities
-      likeOpacity.value = interpolate(e.translationX, [0, SWIPE_THRESHOLD], [0, 1], "clamp");
-      nopeOpacity.value = interpolate(e.translationX, [-SWIPE_THRESHOLD, 0], [1, 0], "clamp");
-      superOpacity.value = interpolate(e.translationY, [-VERTICAL_THRESHOLD, 0], [1, 0], "clamp");
-      saveOpacity.value = interpolate(e.translationY, [0, VERTICAL_THRESHOLD], [0, 1], "clamp");
+    .onUpdate((event) => {
+      translateX.value = event.translationX;
+      likeOpacity.value = interpolate(event.translationX, [0, SWIPE_THRESHOLD], [0, 1], "clamp");
+      nopeOpacity.value = interpolate(event.translationX, [-SWIPE_THRESHOLD, 0], [1, 0], "clamp");
     })
-    .onEnd((e) => {
-      // Horizontal swipes
-      if (Math.abs(e.translationX) > Math.abs(e.translationY)) {
-        if (e.translationX > SWIPE_THRESHOLD) {
-          translateX.value = withTiming(SCREEN_WIDTH * 1.5, { duration: 300 });
-          runOnJS(onSwipeComplete)("right");
-          return;
-        } else if (e.translationX < -SWIPE_THRESHOLD) {
-          translateX.value = withTiming(-SCREEN_WIDTH * 1.5, { duration: 300 });
-          runOnJS(onSwipeComplete)("left");
-          return;
-        }
-      }
-      // Vertical swipes
-      if (e.translationY < -VERTICAL_THRESHOLD) {
-        translateY.value = withTiming(-SCREEN_HEIGHT, { duration: 300 });
-        runOnJS(onSwipeComplete)("up");
+    .onEnd((event) => {
+      if (event.translationX > SWIPE_THRESHOLD) {
+        translateX.value = withTiming(SCREEN_WIDTH * 1.5, { duration: 260 });
+        runOnJS(onSwipeComplete)("right");
         return;
-      } else if (e.translationY > VERTICAL_THRESHOLD) {
-        translateY.value = withTiming(SCREEN_HEIGHT, { duration: 300 });
-        runOnJS(onSwipeComplete)("down");
+      }
+      if (event.translationX < -SWIPE_THRESHOLD) {
+        translateX.value = withTiming(-SCREEN_WIDTH * 1.5, { duration: 260 });
+        runOnJS(onSwipeComplete)("left");
         return;
       }
 
-      // Snap back
       translateX.value = withSpring(0);
-      translateY.value = withSpring(0);
       likeOpacity.value = withTiming(0);
       nopeOpacity.value = withTiming(0);
-      superOpacity.value = withTiming(0);
-      saveOpacity.value = withTiming(0);
     });
 
   const cardStyle = useAnimatedStyle(() => ({
     transform: [
       { translateX: translateX.value },
-      { translateY: translateY.value },
-      { rotate: `${translateX.value / 15}deg` },
+      { rotate: `${translateX.value / 16}deg` },
     ],
   }));
 
   const nextCardStyle = useAnimatedStyle(() => {
     const scale = interpolate(
-      Math.abs(translateX.value) + Math.abs(translateY.value),
+      Math.abs(translateX.value),
       [0, SWIPE_THRESHOLD],
-      [0.92, 1],
+      [0.94, 1],
       "clamp"
     );
     return { transform: [{ scale }] };
   });
 
-  // ── Render States ────────────────────────────────────────────────────
+  const swipeByButton = (direction: SwipeDirection) => {
+    translateX.value = withTiming(
+      direction === "right" ? SCREEN_WIDTH * 1.5 : -SCREEN_WIDTH * 1.5,
+      { duration: 260 }
+    );
+    onSwipeComplete(direction);
+  };
+
   if (loading && items.length === 0) {
     return (
       <View style={s.center}>
         <ActivityIndicator size="large" color={COLORS.primary} />
-        <Text style={s.loadingText}>Finding styles for you...</Text>
+        <Text style={s.loadingText}>Loading style cards...</Text>
       </View>
     );
   }
@@ -249,12 +215,12 @@ export default function StyleSwipeScreen() {
     return (
       <View style={s.center}>
         <Ionicons name="checkmark-circle" size={64} color={COLORS.primary} />
-        <Text style={s.emptyTitle}>You've seen them all!</Text>
+        <Text style={s.emptyTitle}>No more styles right now</Text>
         <Text style={s.emptySubtitle}>
-          {stats.total} swipes · {stats.likes} likes · {stats.superlikes} 🔥
+          {stats.total} decisions, {stats.likes} saved as your style signal
         </Text>
-        <TouchableOpacity style={s.refreshBtn} onPress={() => fetchItems(true)}>
-          <Text style={s.refreshText}>Refresh Feed</Text>
+        <TouchableOpacity style={s.refreshButton} onPress={() => fetchItems(true)}>
+          <Text style={s.refreshText}>Refresh</Text>
         </TouchableOpacity>
       </View>
     );
@@ -265,128 +231,86 @@ export default function StyleSwipeScreen() {
 
   return (
     <GestureHandlerRootView style={s.container}>
-      {/* Header */}
       <View style={s.header}>
-        <Text style={s.title}>Style Swipe 🔥</Text>
-        <View style={s.statsRow}>
-          <Text style={s.statText}>
-            ❤️ {stats.likes} · 🔥 {stats.superlikes}
-          </Text>
+        <View>
+          <Text style={s.question}>Which style feels more like you?</Text>
+          <Text style={s.subQuestion}>Swipe right for yes, left for no.</Text>
         </View>
+        <Text style={s.statText}>{stats.likes}/{stats.total}</Text>
       </View>
 
-      {/* Card Stack */}
       <View style={s.cardContainer}>
-        {/* Next Card (behind) */}
         {nextItem && (
           <Animated.View style={[s.card, s.nextCard, nextCardStyle]} key={`next-${nextItem.id}`}>
-            <Image source={{ uri: nextItem.image_url }} style={s.cardImage} />
-            <View style={s.cardInfo}>
-              <Text style={s.cardName} numberOfLines={1}>{nextItem.name}</Text>
-            </View>
+            <Image source={{ uri: normalizeMediaUrl(nextItem.image_url) ?? nextItem.image_url }} style={s.cardImage} />
           </Animated.View>
         )}
 
-        {/* Current Card (swipeable) */}
         <GestureDetector gesture={panGesture}>
           <Animated.View style={[s.card, cardStyle]} key={`card-${currentItem.id}`}>
-            {/* Overlay labels */}
-            <OverlayLabel text="FIRE" color={COLORS.success} icon="flame" opacity={likeOpacity} />
-            <OverlayLabel text="NOPE" color={COLORS.danger} icon="close" opacity={nopeOpacity} />
-            <OverlayLabel text="SUPER" color={COLORS.star} icon="star" opacity={superOpacity} />
-            <OverlayLabel text="SAVE" color={COLORS.primary} icon="bookmark" opacity={saveOpacity} />
+            <OverlayLabel
+              text="NO"
+              color={COLORS.danger}
+              icon="close"
+              opacity={nopeOpacity}
+              side="left"
+            />
+            <OverlayLabel
+              text="YES"
+              color={COLORS.success}
+              icon="checkmark"
+              opacity={likeOpacity}
+              side="right"
+            />
 
-            {/* Fix overlay positions */}
-            <View style={{ position: "absolute", top: 60, right: 20, zIndex: 10 }}>
-              <OverlayLabel text="FIRE" color={COLORS.success} icon="flame" opacity={likeOpacity} />
-            </View>
-            <View style={{ position: "absolute", top: 60, left: 20, zIndex: 10 }}>
-              <OverlayLabel text="NOPE" color={COLORS.danger} icon="close" opacity={nopeOpacity} />
-            </View>
-
-            <Image source={{ uri: currentItem.image_url }} style={s.cardImage} />
+            <Image source={{ uri: normalizeMediaUrl(currentItem.image_url) ?? currentItem.image_url }} style={s.cardImage} />
 
             <View style={s.cardInfo}>
-              <Text style={s.cardName} numberOfLines={1}>{currentItem.name}</Text>
+              <Text style={s.cardName} numberOfLines={2}>
+                {currentItem.name}
+              </Text>
               <View style={s.tagRow}>
                 {currentItem.category && (
                   <View style={s.tag}>
                     <Text style={s.tagText}>{currentItem.category}</Text>
                   </View>
                 )}
-                {currentItem.brand && (
-                  <View style={[s.tag, { backgroundColor: COLORS.primaryDark }]}>
-                    <Text style={s.tagText}>{currentItem.brand}</Text>
+                {currentItem.style_tags?.slice(0, 4).map((tag) => (
+                  <View key={tag} style={[s.tag, s.mutedTag]}>
+                    <Text style={[s.tagText, s.mutedTagText]}>{tag}</Text>
                   </View>
-                )}
-                {currentItem.price && (
-                  <Text style={s.priceText}>${currentItem.price.toFixed(2)}</Text>
-                )}
+                ))}
               </View>
-              {currentItem.style_tags && currentItem.style_tags.length > 0 && (
-                <View style={s.tagRow}>
-                  {currentItem.style_tags.slice(0, 3).map((t) => (
-                    <View key={t} style={[s.tag, { backgroundColor: COLORS.card }]}>
-                      <Text style={[s.tagText, { color: COLORS.textMuted }]}>{t}</Text>
-                    </View>
-                  ))}
-                </View>
-              )}
             </View>
           </Animated.View>
         </GestureDetector>
       </View>
 
-      {/* Bottom action buttons */}
       <View style={s.actions}>
         <TouchableOpacity
-          style={[s.actionBtn, { borderColor: COLORS.danger }]}
-          onPress={() => {
-            translateX.value = withTiming(-SCREEN_WIDTH * 1.5, { duration: 300 });
-            onSwipeComplete("left");
-          }}
+          accessibilityRole="button"
+          accessibilityLabel="No"
+          style={[s.actionButton, { borderColor: COLORS.danger }]}
+          onPress={() => swipeByButton("left")}
         >
-          <Ionicons name="close" size={30} color={COLORS.danger} />
+          <Ionicons name="close" size={32} color={COLORS.danger} />
         </TouchableOpacity>
 
         <TouchableOpacity
-          style={[s.actionBtn, s.actionBtnSmall, { borderColor: COLORS.primary }]}
-          onPress={() => {
-            translateY.value = withTiming(SCREEN_HEIGHT, { duration: 300 });
-            onSwipeComplete("down");
-          }}
+          accessibilityRole="button"
+          accessibilityLabel="Yes"
+          style={[s.actionButton, { borderColor: COLORS.success }]}
+          onPress={() => swipeByButton("right")}
         >
-          <Ionicons name="bookmark" size={22} color={COLORS.primary} />
-        </TouchableOpacity>
-
-        <TouchableOpacity
-          style={[s.actionBtn, s.actionBtnSmall, { borderColor: COLORS.star }]}
-          onPress={() => {
-            translateY.value = withTiming(-SCREEN_HEIGHT, { duration: 300 });
-            onSwipeComplete("up");
-          }}
-        >
-          <Ionicons name="star" size={22} color={COLORS.star} />
-        </TouchableOpacity>
-
-        <TouchableOpacity
-          style={[s.actionBtn, { borderColor: COLORS.success }]}
-          onPress={() => {
-            translateX.value = withTiming(SCREEN_WIDTH * 1.5, { duration: 300 });
-            onSwipeComplete("right");
-          }}
-        >
-          <Ionicons name="flame" size={30} color={COLORS.success} />
+          <Ionicons name="checkmark" size={34} color={COLORS.success} />
         </TouchableOpacity>
       </View>
 
-      {/* Remaining indicator */}
-      <Text style={s.remainingText}>{remaining} items left</Text>
+      <Text style={s.remainingText}>{remaining} styles left</Text>
     </GestureHandlerRootView>
   );
 }
 
-// ── Styles ─────────────────────────────────────────────────────────────
 const s = StyleSheet.create({
   container: {
     flex: 1,
@@ -395,70 +319,62 @@ const s = StyleSheet.create({
   },
   center: {
     flex: 1,
-    backgroundColor: COLORS.bg,
+    alignItems: "center",
     justifyContent: "center",
-    alignItems: "center",
     padding: 20,
+    backgroundColor: COLORS.bg,
   },
-  header: {
-    flexDirection: "row",
-    justifyContent: "space-between",
-    alignItems: "center",
-    paddingHorizontal: 20,
-    marginBottom: 10,
-  },
-  title: {
-    color: COLORS.text,
-    fontSize: 22,
-    fontWeight: "800",
-  },
-  statsRow: { flexDirection: "row", alignItems: "center" },
-  statText: { color: COLORS.textMuted, fontSize: 14, fontWeight: "600" },
   loadingText: {
-    color: COLORS.textMuted,
     marginTop: 12,
+    color: COLORS.textMuted,
     fontSize: 16,
   },
-  emptyTitle: {
+  header: {
+    minHeight: 72,
+    paddingHorizontal: 20,
+    marginBottom: 8,
+    flexDirection: "row",
+    alignItems: "flex-start",
+    justifyContent: "space-between",
+    gap: 12,
+  },
+  question: {
     color: COLORS.text,
     fontSize: 22,
     fontWeight: "800",
-    marginTop: 16,
+    maxWidth: SCREEN_WIDTH * 0.72,
   },
-  emptySubtitle: {
+  subQuestion: {
+    marginTop: 4,
     color: COLORS.textMuted,
     fontSize: 14,
-    marginTop: 6,
+    fontWeight: "600",
   },
-  refreshBtn: {
-    marginTop: 20,
-    backgroundColor: COLORS.primary,
-    paddingHorizontal: 24,
-    paddingVertical: 12,
-    borderRadius: 25,
+  statText: {
+    color: COLORS.textMuted,
+    fontSize: 14,
+    fontWeight: "700",
+    paddingTop: 4,
   },
-  refreshText: { color: "#fff", fontWeight: "700", fontSize: 15 },
-
-  // Card
   cardContainer: {
     flex: 1,
     alignItems: "center",
     justifyContent: "center",
   },
   card: {
+    position: "absolute",
     width: SCREEN_WIDTH * 0.9,
     height: SCREEN_HEIGHT * 0.62,
-    backgroundColor: COLORS.surface,
-    borderRadius: 24,
     overflow: "hidden",
-    position: "absolute",
-    shadowColor: "#000",
-    shadowOffset: { width: 0, height: 8 },
-    shadowOpacity: 0.3,
-    shadowRadius: 12,
-    elevation: 10,
+    borderRadius: 22,
+    backgroundColor: COLORS.surface,
     borderWidth: 1,
     borderColor: COLORS.border,
+    shadowColor: "#000",
+    shadowOffset: { width: 0, height: 8 },
+    shadowOpacity: 0.28,
+    shadowRadius: 12,
+    elevation: 10,
   },
   nextCard: {
     zIndex: -1,
@@ -469,66 +385,107 @@ const s = StyleSheet.create({
     backgroundColor: COLORS.card,
   },
   cardInfo: {
-    padding: 16,
     flex: 1,
+    padding: 16,
     justifyContent: "center",
   },
   cardName: {
+    marginBottom: 10,
     color: COLORS.text,
-    fontSize: 20,
-    fontWeight: "700",
-    marginBottom: 8,
+    fontSize: 21,
+    fontWeight: "800",
   },
   tagRow: {
     flexDirection: "row",
     flexWrap: "wrap",
     gap: 6,
-    marginBottom: 4,
   },
   tag: {
-    backgroundColor: COLORS.primary,
     paddingHorizontal: 10,
-    paddingVertical: 4,
-    borderRadius: 12,
+    paddingVertical: 5,
+    borderRadius: 8,
+    backgroundColor: COLORS.primary,
+  },
+  mutedTag: {
+    backgroundColor: COLORS.card,
   },
   tagText: {
     color: "#fff",
     fontSize: 11,
-    fontWeight: "700",
+    fontWeight: "800",
     textTransform: "uppercase",
   },
-  priceText: {
-    color: COLORS.star,
-    fontSize: 15,
-    fontWeight: "800",
+  mutedTagText: {
+    color: COLORS.textMuted,
   },
-
-  // Actions
+  overlayLabel: {
+    position: "absolute",
+    top: 38,
+    zIndex: 10,
+    paddingHorizontal: 14,
+    paddingVertical: 8,
+    borderRadius: 8,
+    borderWidth: 3,
+    backgroundColor: "rgba(0,0,0,0.62)",
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
+  },
+  overlayLeft: {
+    left: 18,
+  },
+  overlayRight: {
+    right: 18,
+  },
+  overlayText: {
+    fontSize: 22,
+    fontWeight: "900",
+    letterSpacing: 0,
+  },
   actions: {
     flexDirection: "row",
-    justifyContent: "center",
     alignItems: "center",
-    gap: 16,
+    justifyContent: "center",
+    gap: 22,
     paddingBottom: 12,
   },
-  actionBtn: {
-    width: 60,
-    height: 60,
-    borderRadius: 30,
+  actionButton: {
+    width: 64,
+    height: 64,
+    borderRadius: 32,
     borderWidth: 2,
-    justifyContent: "center",
     alignItems: "center",
+    justifyContent: "center",
     backgroundColor: COLORS.surface,
   },
-  actionBtnSmall: {
-    width: 48,
-    height: 48,
-    borderRadius: 24,
-  },
   remainingText: {
+    paddingBottom: 8,
     color: COLORS.textMuted,
     textAlign: "center",
     fontSize: 11,
-    paddingBottom: 8,
+  },
+  emptyTitle: {
+    marginTop: 16,
+    color: COLORS.text,
+    fontSize: 22,
+    fontWeight: "800",
+  },
+  emptySubtitle: {
+    marginTop: 8,
+    color: COLORS.textMuted,
+    fontSize: 14,
+    textAlign: "center",
+  },
+  refreshButton: {
+    marginTop: 20,
+    paddingHorizontal: 24,
+    paddingVertical: 12,
+    borderRadius: 8,
+    backgroundColor: COLORS.primary,
+  },
+  refreshText: {
+    color: "#fff",
+    fontSize: 15,
+    fontWeight: "800",
   },
 });

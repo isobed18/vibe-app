@@ -252,6 +252,7 @@ models/fclip_category_classifier.pth
 models/fclip_category_label_encoder.pkl
 models/model_epoch_*.pth
 models/projection_model.pth
+*.pt
 
 # User uploads (contains user data)
 data/polyvore_outfits/images/user_uploads/
@@ -350,3 +351,16 @@ dump.rdb
 # Docker volumes
 docker-data/
 pgdata/
+
+# Local research clones used for AI reading/probing.
+external/research_models/
+external_repos/
+
+# Local Python venvs
+.venv312/
+
+# Local SQLite DBs from dev runs
+*.db
+*.db-shm
+*.db-wal
+!data/scraper.db

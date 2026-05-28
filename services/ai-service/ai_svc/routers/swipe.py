@@ -4,7 +4,7 @@ import json
 from typing import Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query
-from sqlalchemy import func
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from ai_svc.database import get_db
@@ -43,12 +43,10 @@ def swipe_feed(
     user_id: str = Depends(get_current_user_id),
     db: Session = Depends(get_db),
 ):
-    swiped_ids = (
-        db.query(SwipeAction.item_id)
-        .filter(SwipeAction.user_id == user_id)
-        .subquery()
-    )
+    swiped_ids = select(SwipeAction.item_id).where(SwipeAction.user_id == user_id)
     q = db.query(SwipeItem).filter(SwipeItem.id.notin_(swiped_ids))
+    if db.query(SwipeItem.id).filter(SwipeItem.source == "style_dataset").first():
+        q = q.filter(SwipeItem.source == "style_dataset")
     if category:
         q = q.filter(SwipeItem.category == category)
     total_remaining = q.count()
@@ -56,6 +54,7 @@ def swipe_feed(
     return SwipeFeedOut(items=[_item_to_out(i) for i in items], remaining=total_remaining)
 
 
+@router.post("", response_model=SwipeActionOut)
 @router.post("/", response_model=SwipeActionOut)
 def swipe(
     body: SwipeRequest,

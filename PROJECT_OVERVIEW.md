@@ -105,13 +105,15 @@ No message queue currently — failures are logged and callers continue.
 | Router | Prefix | Key endpoints |
 |---|---|---|
 | swipe | `/swipe` | feed, action (like/dislike/superlike/save), stats, seed (dev) |
-| ai | `/ai` | style-profile, recommendations |
+| ai | `/ai` | style-profile, recommendations, image vibe-check, video vibe-check |
 
 **DB tables**: `swipe_items`, `swipe_actions`
 
 **Current algorithm**: Tag-intersection scoring (Jaccard similarity on style_tags).  
 **Target direction**: Replace the placeholder with a style-aware model that scores whether an image/outfit is compatible with a requested app vibe. This is not a generic outfit compatibility model; see `AI_FEATURES.md`.
 **Startup**: Auto-seeds 20 items if DB is empty (idempotent).
+
+**Video vibe-check dev flow**: `/ai/video-vibe-check` accepts an outfit video, samples 3 middle frames, applies FASHN human-parser foreground masking with Gaussian-noise background for the visual classifier, and optionally asks a local VLM for one overall review against the requested vibe. See `docs/AI_VIDEO_REVIEW_PIPELINE.md`.
 
 ---
 

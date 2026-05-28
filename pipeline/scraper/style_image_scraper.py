@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import http.client
 import json
 import os
 import re
@@ -21,14 +22,15 @@ from pipeline.scraper.db import (
     insert_candidate,
     url_exists,
 )
-from pipeline.scraper.dedup import compute_ahash, is_near_duplicate
+from pipeline.scraper.dedup import HashIndex, compute_ahash
+from pipeline.scraper.strategy import DEFAULT_STRATEGY_PATH, SourceStrategy, load_source_strategy
 
 
 USER_AGENT = (
     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
     "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120 Safari/537.36"
 )
-MIN_IMAGE_SIZE = 256
+PROBE_MIN_IMAGE_SIZE = 256
 
 
 def request_json(url: str, timeout: int = 20) -> dict:
@@ -43,12 +45,16 @@ def request_text(url: str, timeout: int = 20) -> str:
         return response.read().decode("utf-8", errors="ignore")
 
 
-def load_vibe_queries(taxonomy_path: Path, vibe: str) -> list[str]:
+def load_vibe_config(taxonomy_path: Path, vibe: str) -> dict:
     data = yaml.safe_load(taxonomy_path.read_text(encoding="utf-8"))
     for item in data.get("vibes", []):
         if item.get("id") == vibe:
-            return list(item.get("queries", []))
+            return dict(item)
     raise ValueError(f"unknown vibe '{vibe}' in {taxonomy_path}")
+
+
+def load_vibe_queries(taxonomy_path: Path, vibe: str) -> list[str]:
+    return list(load_vibe_config(taxonomy_path, vibe).get("queries", []))
 
 
 def serpapi_image_urls(query: str, limit: int) -> list[dict]:
@@ -164,7 +170,13 @@ def extension_from_url(url: str) -> str:
     return ".jpg"
 
 
-def download_image(url: str, out_dir: Path, timeout: int = 25) -> Path | None:
+def download_image(
+    url: str,
+    out_dir: Path,
+    min_short_side: int,
+    max_aspect_ratio: float = 2.5,
+    timeout: int = 25,
+) -> Path | None:
     out_dir.mkdir(parents=True, exist_ok=True)
     image_id = hashlib.sha256(url.encode("utf-8")).hexdigest()
     path = out_dir / f"{image_id}{extension_from_url(url)}"
@@ -180,11 +192,15 @@ def download_image(url: str, out_dir: Path, timeout: int = 25) -> Path | None:
             path.write_bytes(response.read())
         with Image.open(path) as image:
             width, height = image.size
-            if width < MIN_IMAGE_SIZE or height < MIN_IMAGE_SIZE:
+            if min(width, height) < min_short_side:
+                path.unlink(missing_ok=True)
+                return None
+            aspect = max(width, height) / max(min(width, height), 1)
+            if aspect > max_aspect_ratio:
                 path.unlink(missing_ok=True)
                 return None
         return path
-    except (HTTPError, URLError, TimeoutError, UnidentifiedImageError, OSError):
+    except (HTTPError, URLError, TimeoutError, UnidentifiedImageError, OSError, http.client.InvalidURL):
         path.unlink(missing_ok=True)
         return None
 
@@ -197,11 +213,34 @@ def scrape_vibe(
     data_dir: Path,
     provider: str,
     per_query_delay: float,
+    strategy: SourceStrategy | None = None,
+    query_mode: str = "taxonomy",
+    training_mode: bool = False,
 ) -> dict:
-    queries = load_vibe_queries(taxonomy_path, vibe)
+    vibe_config = load_vibe_config(taxonomy_path, vibe)
+    if query_mode == "strategy" and strategy:
+        vibe_name = str(vibe_config.get("display_name") or vibe).lower().replace("_", " ")
+        queries = strategy.build_queries(vibe_name)
+    else:
+        queries = list(vibe_config.get("queries", []))
     conn = connect(db_path)
-    hashes = existing_hashes(conn)
-    summary = {"seen": 0, "downloaded": 0, "inserted": 0, "duplicates": 0, "failed": 0}
+    hash_index = HashIndex(existing_hashes(conn))
+    summary = {
+        "seen": 0,
+        "downloaded": 0,
+        "inserted": 0,
+        "duplicates": 0,
+        "filtered": 0,
+        "failed": 0,
+    }
+
+    min_short_side = (
+        int(strategy.raw.get("default_training_min_short_side", 512))
+        if strategy and training_mode
+        else int(strategy.raw.get("default_probe_min_short_side", PROBE_MIN_IMAGE_SIZE))
+        if strategy
+        else PROBE_MIN_IMAGE_SIZE
+    )
 
     per_query_limit = max(1, limit // max(1, len(queries)) + 1)
     for query in queries:
@@ -219,22 +258,25 @@ def scrape_vibe(
 
             image_url = result["image_url"]
             summary["seen"] += 1
+            if strategy and strategy.title_is_rejected(result.get("title")):
+                summary["filtered"] += 1
+                continue
             if url_exists(conn, image_url):
                 summary["duplicates"] += 1
                 continue
 
-            local_path = download_image(image_url, data_dir / vibe)
+            local_path = download_image(image_url, data_dir / vibe, min_short_side=min_short_side)
             if not local_path:
                 summary["failed"] += 1
                 continue
 
             phash = compute_ahash(local_path)
-            if is_near_duplicate(phash, hashes):
+            if hash_index.is_near_duplicate(phash):
                 local_path.unlink(missing_ok=True)
                 summary["duplicates"] += 1
                 continue
 
-            hashes.append(phash)
+            hash_index.add(phash)
             summary["downloaded"] += 1
             candidate = ImageCandidate(
                 id=local_path.stem,
@@ -246,11 +288,12 @@ def scrape_vibe(
                 phash=phash,
                 description=result.get("title") or None,
             )
-            if insert_candidate(conn, candidate):
+            if insert_candidate(conn, candidate, auto_commit=False):
                 summary["inserted"] += 1
 
         time.sleep(per_query_delay)
 
+    conn.commit()
     return summary
 
 
@@ -267,8 +310,12 @@ def main() -> int:
     parser.add_argument("--db", type=Path, default=Path(os.getenv("SCRAPER_DB_PATH", "data/scraper.db")))
     parser.add_argument("--data-dir", type=Path, default=Path(os.getenv("SCRAPER_DATA_DIR", "data/raw")))
     parser.add_argument("--per-query-delay", type=float, default=1.5)
+    parser.add_argument("--strategy", type=Path, default=DEFAULT_STRATEGY_PATH)
+    parser.add_argument("--query-mode", choices=["taxonomy", "strategy"], default="strategy")
+    parser.add_argument("--training-mode", action="store_true")
     args = parser.parse_args()
 
+    strategy = load_source_strategy(args.strategy)
     summary = scrape_vibe(
         vibe=args.vibe,
         limit=args.limit,
@@ -277,6 +324,9 @@ def main() -> int:
         data_dir=args.data_dir,
         provider=args.provider,
         per_query_delay=args.per_query_delay,
+        strategy=strategy,
+        query_mode=args.query_mode,
+        training_mode=args.training_mode,
     )
     print(json.dumps(summary, indent=2))
     return 0

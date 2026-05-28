@@ -6,6 +6,8 @@ The AI direction is **vibe-aware style understanding**: learn whether an image o
 
 The AI system is not trying to learn one universal fashion compatibility rule. Fashion is subjective, so the model should learn vibe-conditioned fit and later adapt to user taste.
 
+For the current project timeline, a local VLM can be used directly for vibe scoring, short explanations, and description generation. That is a practical bridge, not the final research endpoint. The style-based model path still has high potential: scrape style-keyword outfit data, review it, segment items, generate descriptions, and distill the signal into a faster FashionCLIP/FashionSigLIP-based model.
+
 ## Features
 
 ### Social Platform
@@ -55,6 +57,7 @@ Before committing, run the ruff command documented in `AGENTS.md`.
 Read:
 
 ```text
+docs/ai-stylist/AI_OVERVIEW.md
 AI_FEATURES.md
 TASKS_AI.md
 docs/ai-stylist/_revive.md

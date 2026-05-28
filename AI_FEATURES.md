@@ -67,6 +67,25 @@ Vibe taxonomy
     -> AI service integration
 ```
 
+## Current Implementation Snapshot
+
+As of the current branch, the app has a development video vibe-check pipeline:
+
+- The mobile app submits an outfit video.
+- AI review sends that video to `/ai/video-vibe-check`.
+- The pipeline samples 3 frames from the middle of the video.
+- Each frame is processed with `fashn-ai/fashn-human-parser` foreground masking and Gaussian-noise background before the visual classifier sees it.
+- The FashionSigLIP classifier returns style/group predictions only.
+- The VLM receives the 3 video frames in one request and returns one overall score/explanation against the requested vibe.
+
+For the next product iteration, VLM scoring can be used directly. More model training is not required before simplifying the app flow and testing weekly vibe-check matchmaking.
+
+Detailed handoff:
+
+- `docs/AI_VIDEO_REVIEW_PIPELINE.md`
+- `docs/PRODUCT_SIMPLIFICATION_PLAN.md`
+- `docs/AI_HANDOFF.md`
+
 ### Phase 0 - Vibe Taxonomy
 
 Define the first version of the app's style language. These are "vibe" labels, not generic product categories.
@@ -156,6 +175,8 @@ No-key generic image search fallbacks are only probe tools. If a provider return
 ### Phase 3 - Local VLM / LLM Decision
 
 LLM/VLM integration is not mandatory for the first dataset pass, but it is likely valuable.
+
+For the current project timeline, using a local VLM directly for scoring and explanation is acceptable inside this project. It can answer "does this outfit fit this vibe?" fast enough for a first product loop while the reviewed dataset and smaller distilled model are still being built. Long term, the stronger path is still to train a style-aware FashionCLIP/FashionSigLIP-based model from scraped, segmented, reviewed, and VLM-described examples.
 
 Recommended use:
 - A local vision model pre-filters obvious junk.

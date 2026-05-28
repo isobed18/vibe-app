@@ -1,0 +1,54 @@
+version: 1
+
+default_model: qwen2.5-vl-7b-instruct
+fast_model: qwen2.5-vl-3b-instruct
+comparison_model: internvl3-8b
+
+models:
+  qwen2.5-vl-7b-instruct:
+    provider: ollama_or_transformers
+    hf_id: Qwen/Qwen2.5-VL-7B-Instruct
+    license: apache-2.0
+    role: default_description_and_prelabelling
+    expected_3090_fit: comfortable_with_quantization_or_controlled_image_tokens
+    output_contract: vibe_fashion_image_review_v1
+    notes: "Best first choice for local style description, junk filtering, and structured JSON labels."
+  qwen2.5-vl-3b-instruct:
+    provider: ollama_or_transformers
+    hf_id: Qwen/Qwen2.5-VL-3B-Instruct
+    license: apache-2.0
+    role: cheap_batch_filter
+    expected_3090_fit: very_comfortable
+    output_contract: vibe_fashion_image_review_v1
+    notes: "Use for high-volume first pass when 7B throughput is too low."
+  internvl3-8b:
+    provider: transformers_or_lmdeploy
+    hf_id: OpenGVLab/InternVL3-8B
+    license: check_model_card_before_commercial_use
+    role: periodic_second_opinion
+    expected_3090_fit: comfortable_quantized
+    output_contract: vibe_fashion_image_review_v1
+    notes: "Use on samples to compare with Qwen labels and catch systematic bias."
+  gemma3-12b:
+    provider: ollama
+    hf_id: google/gemma-3-12b-it
+    license: gemma
+    role: fallback_local_vlm
+    expected_3090_fit: comfortable_quantized
+    output_contract: vibe_fashion_image_review_v1
+    notes: "Alternative local vision model if Qwen2.5VL is unavailable."
+  gemma3-27b:
+    provider: ollama
+    hf_id: google/gemma-3-27b-it
+    license: gemma
+    role: higher_quality_fallback_local_vlm
+    expected_3090_fit: fits_quantized_but_slower
+    output_contract: vibe_fashion_image_review_v1
+    notes: "Use for sampled verification, not high-throughput labeling."
+
+runtime:
+  preferred_local_api: ollama
+  ollama_host_env: OLLAMA_HOST
+  default_ollama_host: http://localhost:11434
+  max_new_tokens: 256
+  temperature: 0.1

@@ -59,7 +59,7 @@ export const leaguesApi = {
 
 // ── Posts ─────────────────────────────────────────────────────────────
 export const postsApi = {
-  feed: (params?: { page?: number; limit?: number; vibe_id?: string; league_id?: string; following?: boolean }) =>
+  feed: (params?: { page?: number; limit?: number; vibe_id?: string; league_id?: string; following?: boolean; include_own?: boolean }) =>
     api.get("/posts/feed", { params }),
   mine: () => api.get("/posts/mine"),
   get: (id: string) => api.get(`/posts/${id}`),
@@ -81,9 +81,17 @@ export const swipeApi = {
   feed: (limit = 20, category?: string) =>
     api.get("/swipe/feed", { params: { limit, category } }),
   swipe: (item_id: string, action: string) =>
-    api.post("/swipe", { item_id, action }),
+    api.post("/swipe/", { item_id, action }),
   stats: () => api.get("/swipe/stats"),
   seed: (count = 20) => api.post("/swipe/seed", null, { params: { count } }),
+};
+
+// AI vibe check
+export const vibeCheckApi = {
+  check: (formData: FormData) =>
+    api.post("/ai/vibe-check", formData, { headers: { "Content-Type": "multipart/form-data" } }),
+  checkVideo: (formData: FormData) =>
+    api.post("/ai/video-vibe-check", formData, { headers: { "Content-Type": "multipart/form-data" } }),
 };
 
 // ── Follows & Social Graph ────────────────────────────────────────────

@@ -1,0 +1,54 @@
+You are reviewing a fashion image for a vibe-aware recommendation dataset.
+
+Return only valid JSON matching this schema:
+
+{
+  "is_fashion_image": true,
+  "image_type": "full_outfit | partial_outfit | product_only | non_fashion | unclear",
+  "description": "short concrete outfit description, no marketing language",
+  "gender_presentation": "menswear | womenswear | unisex | mixed | unclear",
+  "visible_items": ["item names"],
+  "items": [
+    {
+      "item_type": "blazer",
+      "category": "outerwear",
+      "color": "navy",
+      "material_or_texture": "wool",
+      "style_cues": ["tailored", "classic"],
+      "confidence": 0.0
+    }
+  ],
+  "taxonomy": {
+    "tops": [],
+    "bottoms": [],
+    "outerwear": [],
+    "shoes": [],
+    "bags": [],
+    "accessories": [],
+    "one_piece": [],
+    "unknown": []
+  },
+  "colors": ["main colors"],
+  "materials_or_textures": ["materials or textures if visible"],
+  "silhouette": "short silhouette description",
+  "suggested_vibes": [
+    {"vibe": "old_money", "confidence": 0.0}
+  ],
+  "negative_vibes": [
+    {"vibe": "techwear", "reason": "short reason"}
+  ],
+  "quality_flags": ["ok | low_resolution | product_only | non_fashion | logo_or_graphic | duplicate_risk | ambiguous_style"],
+  "review_note": "one short note for the human reviewer"
+}
+
+Allowed vibes:
+streetwear, old_money, dark_academia, techwear, clean_girl, quiet_luxury, gorpcore, y2k, preppy, cottagecore.
+
+Rules:
+- Prefer concrete visual evidence over trend guesses.
+- If the image is not fashion or not useful for outfit/style training, set is_fashion_image=false.
+- Do not approve anything. You only describe and suggest.
+- If unsure between similar vibes, include both with lower confidence and add ambiguous_style.
+- Keep the description useful for CLIP/SigLIP training.
+- Gender presentation is about styling/garment presentation, not identity.
+- Extract visible fashion items into both `items` and the category buckets in `taxonomy`.

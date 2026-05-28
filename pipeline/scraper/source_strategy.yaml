@@ -1,0 +1,96 @@
+version: 1
+
+default_training_min_short_side: 512
+default_probe_min_short_side: 256
+
+providers:
+  serpapi_google_images:
+    role: primary
+    env_key: SERPAPI_KEY
+    training_allowed: true
+    notes: "Structured Google Images provider. Store original image URL, source page, title, dimensions when available."
+  dataforseo_google_images:
+    role: backup
+    env_key: DATAFORSEO_LOGIN
+    training_allowed: true
+    notes: "Backup structured Google Images provider if SerpAPI quality/cost is not acceptable."
+  pinterest_provider:
+    role: discovery
+    env_key: PINTEREST_PROVIDER_TOKEN
+    training_allowed: true
+    notes: "Use maintained provider/export path, not fragile raw HTML scraping. Always review."
+  fashion_site:
+    role: curated
+    training_allowed: true
+    notes: "Allowed editorial/lookbook domains with source-specific parsers."
+  bing_images:
+    role: probe
+    training_allowed: false
+    notes: "No-key probe only. Useful for debugging query quality, not for training export."
+  duckduckgo_images:
+    role: probe
+    training_allowed: false
+    notes: "No-key probe only. Useful for debugging query quality, not for training export."
+
+query_templates:
+  high_precision:
+    - "{vibe_name} outfit street style"
+    - "{vibe_name} full body outfit"
+    - "{vibe_name} fashion editorial outfit"
+    - "{vibe_name} lookbook outfit"
+    - "{vibe_name} men outfit"
+    - "{vibe_name} women outfit"
+  source_constrained:
+    - "site:vogue.com {vibe_name} outfit"
+    - "site:whowhatwear.com {vibe_name} outfit"
+    - "site:hypebeast.com {vibe_name} outfit"
+    - "site:highsnobiety.com {vibe_name} outfit"
+  product_support:
+    - "{vibe_name} blazer outfit"
+    - "{vibe_name} coat outfit"
+    - "{vibe_name} shoes outfit"
+
+reject_title_terms:
+  - wallpaper
+  - room decor
+  - interior
+  - quote
+  - meme
+  - drawing
+  - clipart
+  - logo
+  - icon
+  - avatar
+  - ai art
+  - makeup tutorial
+  - hair tutorial
+  - perfume
+  - watch only
+  - shoes only
+  - bag only
+
+preferred_domains:
+  editorial:
+    - vogue.com
+    - whowhatwear.com
+    - highsnobiety.com
+    - hypebeast.com
+    - gq.com
+    - elle.com
+    - harpersbazaar.com
+  retail_lookbook:
+    - zara.com
+    - hm.com
+    - uniqlo.com
+    - ssense.com
+    - farfetch.com
+    - net-a-porter.com
+
+review_policy:
+  auto_approve: false
+  require_source_url: true
+  approved_status: approved
+  ambiguous_status: ambiguous
+  rejected_status: rejected
+  blind_rejects_are_training_negatives: false
+

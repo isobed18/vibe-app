@@ -22,6 +22,9 @@ CREATE TABLE IF NOT EXISTS images (
     status TEXT NOT NULL DEFAULT 'pending',
     description TEXT,
     clothing_type TEXT,
+    gender_presentation TEXT,
+    taxonomy_json TEXT,
+    items_json TEXT,
     phash TEXT,
     reviewed_by TEXT,
     reviewed_at TEXT,
@@ -45,6 +48,9 @@ class ImageCandidate:
     phash: str | None = None
     description: str | None = None
     clothing_type: str | None = None
+    gender_presentation: str | None = None
+    taxonomy_json: str | None = None
+    items_json: str | None = None
 
 
 def utc_now() -> str:
@@ -57,17 +63,34 @@ def connect(db_path: str | Path = DEFAULT_DB_PATH) -> sqlite3.Connection:
     conn = sqlite3.connect(path)
     conn.row_factory = sqlite3.Row
     conn.executescript(SCHEMA)
+    ensure_columns(conn)
     conn.commit()
     return conn
 
 
-def insert_candidate(conn: sqlite3.Connection, candidate: ImageCandidate) -> bool:
+def ensure_columns(conn: sqlite3.Connection) -> None:
+    existing = {
+        row["name"]
+        for row in conn.execute("PRAGMA table_info(images)").fetchall()
+    }
+    columns = {
+        "gender_presentation": "TEXT",
+        "taxonomy_json": "TEXT",
+        "items_json": "TEXT",
+    }
+    for name, column_type in columns.items():
+        if name not in existing:
+            conn.execute(f"ALTER TABLE images ADD COLUMN {name} {column_type}")
+
+
+def insert_candidate(conn: sqlite3.Connection, candidate: ImageCandidate, auto_commit: bool = True) -> bool:
     cursor = conn.execute(
         """
         INSERT OR IGNORE INTO images (
             id, url, local_path, source, source_query, proposed_vibe,
-            phash, description, clothing_type, created_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            phash, description, clothing_type, gender_presentation,
+            taxonomy_json, items_json, created_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         """,
         (
             candidate.id,
@@ -79,11 +102,29 @@ def insert_candidate(conn: sqlite3.Connection, candidate: ImageCandidate) -> boo
             candidate.phash,
             candidate.description,
             candidate.clothing_type,
+            candidate.gender_presentation,
+            candidate.taxonomy_json,
+            candidate.items_json,
             utc_now(),
         ),
     )
-    conn.commit()
+    if auto_commit:
+        conn.commit()
     return cursor.rowcount == 1
+
+
+def non_rejected_local_paths(conn: sqlite3.Connection, vibe: str | None = None) -> set[str]:
+    """Return local_path set for images not rejected — used to filter segmentation input."""
+    filters = ["status != 'rejected'", "local_path IS NOT NULL"]
+    params: list[str] = []
+    if vibe:
+        filters.append("proposed_vibe = ?")
+        params.append(vibe)
+    rows = conn.execute(
+        f"SELECT local_path FROM images WHERE {' AND '.join(filters)}",
+        params,
+    ).fetchall()
+    return {row["local_path"] for row in rows}
 
 
 def existing_hashes(conn: sqlite3.Connection) -> list[str]:
@@ -132,6 +173,59 @@ def rows_for_review(
         """,
         params,
     ).fetchall()
+
+
+def pending_rows(
+    conn: sqlite3.Connection,
+    vibe: str | None = None,
+    limit: int = 100,
+) -> list[sqlite3.Row]:
+    return rows_for_review(conn, vibe=vibe, status="pending", limit=limit)
+
+
+def update_vlm_fields(
+    conn: sqlite3.Connection,
+    image_id: str,
+    description: str | None = None,
+    clothing_type: str | None = None,
+    gender_presentation: str | None = None,
+    taxonomy_json: str | None = None,
+    items_json: str | None = None,
+) -> None:
+    conn.execute(
+        """
+        UPDATE images
+        SET description = COALESCE(?, description),
+            clothing_type = COALESCE(?, clothing_type),
+            gender_presentation = COALESCE(?, gender_presentation),
+            taxonomy_json = COALESCE(?, taxonomy_json),
+            items_json = COALESCE(?, items_json)
+        WHERE id = ?
+        """,
+        (description, clothing_type, gender_presentation, taxonomy_json, items_json, image_id),
+    )
+    conn.commit()
+
+
+def mark_review_status(
+    conn: sqlite3.Connection,
+    image_id: str,
+    status: str,
+    final_vibe: str | None = None,
+    reviewed_by: str | None = None,
+) -> None:
+    conn.execute(
+        """
+        UPDATE images
+        SET status = ?,
+            final_vibe = COALESCE(?, final_vibe),
+            reviewed_by = COALESCE(?, reviewed_by),
+            reviewed_at = ?
+        WHERE id = ?
+        """,
+        (status, final_vibe, reviewed_by, utc_now(), image_id),
+    )
+    conn.commit()
 
 
 def main() -> int:
