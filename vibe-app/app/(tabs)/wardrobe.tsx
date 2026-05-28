@@ -1,4 +1,4 @@
-import React, { useCallback, useState } from "react";
+import React, { useCallback, useEffect, useState } from "react";
 import {
   ActivityIndicator,
   Alert,
@@ -197,25 +197,26 @@ function OutfitModal({
   const [suggestions, setSuggestions] = useState<OutfitSuggestion[]>([]);
   const [loadingStyles, setLoadingStyles] = useState(true);
 
-  useFocusEffect(
-    useCallback(() => {
-      if (visible) {
-        wardrobeApi.styles().then(({ data }) => {
-          setStyles(data.styles);
-          if (data.styles.length) setSelectedStyle(data.styles[0]);
-          setLoadingStyles(false);
-        }).catch(() => setLoadingStyles(false));
-      }
-    }, [visible])
-  );
+  useEffect(() => {
+    if (!visible) return;
+    setLoadingStyles(true);
+    setSuggestions([]);
+    wardrobeApi.styles().then(({ data }) => {
+      setStyles(data.styles ?? []);
+      if (data.styles?.length) setSelectedStyle(data.styles[0]);
+    }).catch(() => {}).finally(() => setLoadingStyles(false));
+  }, [visible]);
 
   const getSuggestions = async () => {
     if (!selectedStyle) return;
     setLoading(true);
     setSuggestions([]);
     try {
+      const form = new URLSearchParams();
+      form.append("target_style", selectedStyle);
+      form.append("top_k", "5");
       const { data } = await wardrobeApi.suggest(selectedStyle, 5);
-      setSuggestions(data.suggestions);
+      setSuggestions(data.suggestions ?? []);
     } catch (err: any) {
       Alert.alert("Error", err.response?.data?.detail ?? "Could not get suggestions");
     } finally {
