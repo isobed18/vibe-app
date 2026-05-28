@@ -94,8 +94,8 @@ export const wardrobeApi = {
   deleteItem: (id: string) => api.delete(`/ai/wardrobe/items/${id}`),
   styles: () => api.get("/ai/wardrobe/styles"),
   suggest: (target_style: string, top_k = 5) =>
-    api.post("/ai/wardrobe/suggest", new URLSearchParams({ target_style, top_k: String(top_k) }), {
-      headers: { "Content-Type": "application/x-www-form-urlencoded" },
+    api.post("/ai/wardrobe/suggest", null, {
+      params: { target_style, top_k },
       timeout: 30000,
     }),
 };

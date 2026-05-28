@@ -21,7 +21,7 @@ try:
     import numpy as np
 except ImportError:
     np = None  # type: ignore[assignment]
-from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile
 from PIL import Image, ImageOps
 from sqlalchemy.orm import Session
 
@@ -227,8 +227,8 @@ def delete_wardrobe_item(
 
 @router.post("/suggest")
 def suggest_outfits(
-    target_style: str = Form(...),
-    top_k: int = Form(5),
+    target_style: str = Query(...),
+    top_k: int = Query(5),
     user_id: str = Depends(get_current_user_id),
     db: Session = Depends(get_db),
 ):
