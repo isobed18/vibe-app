@@ -12,11 +12,20 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Optional
 
-import numpy as np
-import torch
-from PIL import Image
+try:
+    import numpy as np
+except ImportError:
+    np = None  # type: ignore[assignment]
+try:
+    import torch
+except ImportError:
+    torch = None  # type: ignore[assignment]
+from PIL import Image  # noqa: F401 — used in type annotations inside methods
 
 logger = logging.getLogger("vibe.ai.wardrobe")
+
+# Conditional decorator — no-op if torch not available
+_inference_mode = (torch.inference_mode() if torch is not None else lambda f: f)
 
 # ── Outfit templates: slot combinations to try ────────────────────────────────
 OUTFIT_TEMPLATES = [
@@ -88,7 +97,7 @@ class WardrobeEngine:
         self._integrity_model = None
         self._group_to_idx: dict[str, int] = {}
         self._idx_to_group: dict[int, str] = {}
-        self._device = "cuda" if torch.cuda.is_available() else "cpu"
+        self._device = "cuda" if (torch is not None and torch.cuda.is_available()) else "cpu"
         self._loaded = False
 
     def _ensure_loaded(self) -> None:
@@ -164,15 +173,15 @@ class WardrobeEngine:
             "idx_to_group": idx_to_group,
         }
 
-    @torch.inference_mode()
-    def embed_image(self, image: Image.Image) -> np.ndarray:
+    @_inference_mode
+    def embed_image(self, image):
         """Embed a single image using FashionSigLIP. Returns (768,) float32."""
         self._ensure_loaded()
         img_tensor = self._clip_preprocess(image).unsqueeze(0).to(self._device)
         features = self._clip_model.encode_image(img_tensor, normalize=True)
         return features.cpu().float().numpy().squeeze(0)
 
-    @torch.inference_mode()
+    @_inference_mode
     def score_outfit(
         self,
         item_embeddings: list[np.ndarray],

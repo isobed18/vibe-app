@@ -1,4 +1,22 @@
 import os
+from pathlib import Path
+
+# Project root — configurable via env (Docker sets PROJECT_ROOT=/workspace or similar)
+# Local: services/ai-service/ai_svc/config.py → 3 levels up = WardrobeAware/
+# Docker: /app/ai_svc/config.py → parents[3] would fail; use env var
+def _resolve_project_root() -> Path:
+    env_val = os.getenv("PROJECT_ROOT")
+    if env_val:
+        return Path(env_val)
+    this = Path(__file__).resolve()
+    # Try going up until we find a known landmark (models/ dir)
+    for p in this.parents:
+        if (p / "models").exists() or (p / "pipeline").exists():
+            return p
+    # Fallback: 2 levels up from this file (/app/ai_svc → /app)
+    return this.parent.parent
+
+PROJECT_ROOT = _resolve_project_root()
 
 DATABASE_URL = os.getenv("DATABASE_URL", "sqlite:///./ai.db")
 SECRET_KEY = os.getenv("SECRET_KEY", "vibe-dev-secret-change-in-production-32chars")
