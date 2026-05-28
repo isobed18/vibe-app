@@ -212,9 +212,6 @@ function OutfitModal({
     setLoading(true);
     setSuggestions([]);
     try {
-      const form = new URLSearchParams();
-      form.append("target_style", selectedStyle);
-      form.append("top_k", "5");
       const { data } = await wardrobeApi.suggest(selectedStyle, 5);
       setSuggestions(data.suggestions ?? []);
     } catch (err: any) {
