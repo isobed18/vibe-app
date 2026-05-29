@@ -89,7 +89,9 @@ def make_ip_limiter(limiter: SlidingWindowRateLimiter):
 
 
 # ── Shared limiter instances ──────────────────────────────────────────────────
-# Registration: spam-bot protection. Generous enough for normal use / tests.
-register_limiter = SlidingWindowRateLimiter(max_hits=40, window_seconds=300)
+# Registration: spam-bot protection. Kept generous so legitimate bursts from a
+# shared NAT / office network (and the integration test suite, which registers
+# many users per run) aren't blocked, while still stopping automated abuse.
+register_limiter = SlidingWindowRateLimiter(max_hits=100, window_seconds=300)
 # Login: tracks FAILED attempts only (brute-force protection).
 login_fail_limiter = SlidingWindowRateLimiter(max_hits=8, window_seconds=300)

@@ -5,10 +5,10 @@ import {
   TextInput, KeyboardAvoidingView, Platform, Modal, ScrollView,
 } from "react-native";
 import { useVideoPlayer, VideoView } from "expo-video";
-import { postsApi, ratingsApi, vibesApi, likesApi, commentsApi } from "../../src/services/api";
+import { postsApi, ratingsApi, vibesApi, likesApi, commentsApi, notificationsApi } from "../../src/services/api";
 import { COLORS, normalizeMediaUrl } from "../../src/constants/config";
 import { Ionicons } from "@expo/vector-icons";
-import { useFocusEffect } from "expo-router";
+import { useFocusEffect, useRouter } from "expo-router";
 import { useAuth } from "../../src/context/AuthContext";
 
 const { height: SCREEN_HEIGHT } = Dimensions.get("window");
@@ -415,6 +415,8 @@ const cm = StyleSheet.create({
 
 export default function FeedScreen() {
   const { user } = useAuth();
+  const router = useRouter();
+  const [unreadCount, setUnreadCount] = useState(0);
   const [feedTab, setFeedTab] = useState<"discover" | "following">("discover");
   const [posts, setPosts] = useState<Post[]>([]);
   const [page, setPage] = useState(1);
@@ -454,7 +456,18 @@ export default function FeedScreen() {
     setRefreshing(false);
   };
 
-  useFocusEffect(useCallback(() => { fetchVibe(); fetchPosts(1, true, feedTab); }, [feedTab]));
+  const fetchUnread = async () => {
+    try {
+      const { data } = await notificationsApi.list({ limit: 1 });
+      setUnreadCount(data.unread_count ?? 0);
+    } catch {}
+  };
+
+  useFocusEffect(useCallback(() => {
+    fetchVibe();
+    fetchPosts(1, true, feedTab);
+    fetchUnread();
+  }, [feedTab]));
 
   const switchTab = (tab: "discover" | "following") => {
     if (tab === feedTab) return;
@@ -470,6 +483,20 @@ export default function FeedScreen() {
 
   return (
     <View style={s.container}>
+      {/* Notification bell with unread badge */}
+      <TouchableOpacity
+        style={s.bell}
+        onPress={() => router.push("/notifications")}
+        hitSlop={10}
+      >
+        <Ionicons name="notifications-outline" size={24} color="#fff" />
+        {unreadCount > 0 && (
+          <View style={s.bellBadge}>
+            <Text style={s.bellBadgeText}>{unreadCount > 99 ? "99+" : unreadCount}</Text>
+          </View>
+        )}
+      </TouchableOpacity>
+
       {/* Feed tabs */}
       <View style={s.tabBar}>
         <TouchableOpacity
@@ -540,6 +567,19 @@ export default function FeedScreen() {
 
 const s = StyleSheet.create({
   container: { flex: 1, backgroundColor: "#000" },
+  bell: {
+    position: "absolute", top: 56, right: 14, zIndex: 20,
+    width: 40, height: 40, borderRadius: 20,
+    justifyContent: "center", alignItems: "center",
+    backgroundColor: "rgba(0,0,0,0.35)",
+  },
+  bellBadge: {
+    position: "absolute", top: 2, right: 2, minWidth: 18, height: 18,
+    borderRadius: 9, backgroundColor: "#ef4444", paddingHorizontal: 4,
+    justifyContent: "center", alignItems: "center",
+    borderWidth: 1.5, borderColor: "#000",
+  },
+  bellBadgeText: { color: "#fff", fontSize: 10, fontWeight: "800" },
   tabBar: {
     flexDirection: "row",
     paddingTop: 52,
