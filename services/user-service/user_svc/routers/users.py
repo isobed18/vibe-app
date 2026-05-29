@@ -44,6 +44,13 @@ def get_me_xp(current_user: User = Depends(get_current_user)):
     return xp_to_next_level(current_user.xp)
 
 
+@router.get("/me/streak", response_model=dict)
+def get_me_streak(current_user: User = Depends(get_current_user)):
+    """Return the current user's 7-day outfit-post streak view."""
+    from user_svc.core.post_streak import week_view
+    return week_view(current_user)
+
+
 # ── Leaderboard ───────────────────────────────────────────────────────────────
 # NOTE: must be declared BEFORE the catch-all `/{user_id}` route below, otherwise
 # "leaderboard" would be captured as a user_id path param.

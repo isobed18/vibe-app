@@ -9,6 +9,8 @@ import { COLORS } from "../../src/constants/config";
 import { Ionicons } from "@expo/vector-icons";
 import { useFocusEffect, useRouter } from "expo-router";
 import { xp_to_next_level_client } from "../../src/utils/xpUtils";
+import { WeekStreakBar } from "../../src/components/WeekStreakBar";
+
 
 // Rank display helpers
 const RANK_EMOJI: Record<RankTier, string> = {
@@ -212,6 +214,9 @@ export default function ProfileScreen() {
                 </View>
               );
             })()}
+
+            {/* Weekly outfit-post streak — 7 fire icons */}
+            <WeekStreakBar />
 
             {/* Followers / Following */}
             <View style={ps.socialRow}>
