@@ -26,8 +26,8 @@ Notifications.setNotificationHandler({
 });
 
 export function usePushNotifications(isAuthenticated: boolean) {
-  const notificationListener = useRef<Notifications.EventSubscription>();
-  const responseListener = useRef<Notifications.EventSubscription>();
+  const notificationListener = useRef<Notifications.EventSubscription | undefined>(undefined);
+  const responseListener = useRef<Notifications.EventSubscription | undefined>(undefined);
 
   useEffect(() => {
     if (!isAuthenticated) return;

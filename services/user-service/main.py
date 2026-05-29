@@ -18,7 +18,11 @@ logger = logging.getLogger("vibe.user")
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    import asyncio
     init_db()
+    # Capture the running event loop so synchronous request handlers (which run
+    # in worker threads) can push WebSocket notifications via the manager.
+    websocket.register_loop(asyncio.get_running_loop())
     logger.info("✅ User Service ready")
     yield
     logger.info("🛑 User Service shutting down")

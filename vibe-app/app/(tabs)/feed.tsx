@@ -5,11 +5,12 @@ import {
   TextInput, KeyboardAvoidingView, Platform, Modal, ScrollView,
 } from "react-native";
 import { useVideoPlayer, VideoView } from "expo-video";
-import { postsApi, ratingsApi, vibesApi, likesApi, commentsApi, notificationsApi } from "../../src/services/api";
+import { postsApi, ratingsApi, vibesApi, likesApi, commentsApi } from "../../src/services/api";
 import { COLORS, normalizeMediaUrl } from "../../src/constants/config";
 import { Ionicons } from "@expo/vector-icons";
 import { useFocusEffect, useRouter } from "expo-router";
 import { useAuth } from "../../src/context/AuthContext";
+import { useNotifications } from "../../src/context/NotificationsContext";
 
 const { height: SCREEN_HEIGHT } = Dimensions.get("window");
 
@@ -416,7 +417,7 @@ const cm = StyleSheet.create({
 export default function FeedScreen() {
   const { user } = useAuth();
   const router = useRouter();
-  const [unreadCount, setUnreadCount] = useState(0);
+  const { unreadCount, refresh: refreshUnread } = useNotifications();
   const [feedTab, setFeedTab] = useState<"discover" | "following">("discover");
   const [posts, setPosts] = useState<Post[]>([]);
   const [page, setPage] = useState(1);
@@ -456,17 +457,10 @@ export default function FeedScreen() {
     setRefreshing(false);
   };
 
-  const fetchUnread = async () => {
-    try {
-      const { data } = await notificationsApi.list({ limit: 1 });
-      setUnreadCount(data.unread_count ?? 0);
-    } catch {}
-  };
-
   useFocusEffect(useCallback(() => {
     fetchVibe();
     fetchPosts(1, true, feedTab);
-    fetchUnread();
+    refreshUnread();
   }, [feedTab]));
 
   const switchTab = (tab: "discover" | "following") => {

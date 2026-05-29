@@ -151,6 +151,21 @@ def internal_notify(
     )
     db.add(notif)
     db.commit()
+    db.refresh(notif)
+
+    # Real-time WebSocket push (best-effort; no-op if user isn't connected).
+    try:
+        from user_svc.routers.websocket import push_notification_threadsafe
+        push_notification_threadsafe(user_id, {
+            "id": notif.id,
+            "type": notif.type,
+            "title": notif.title,
+            "body": notif.body,
+            "related_id": notif.related_id,
+            "created_at": notif.created_at.isoformat() if notif.created_at else None,
+        })
+    except Exception:
+        pass
 
     pushed = False
     if body.send_push and user.push_token:

@@ -1,8 +1,12 @@
 """
 Notification creation helpers.
 """
+import logging
+
 from sqlalchemy.orm import Session
 from user_svc.models.notification import Notification
+
+logger = logging.getLogger("vibe.user")
 
 
 def create_notification(
@@ -22,6 +26,22 @@ def create_notification(
     )
     db.add(notif)
     db.flush()
+
+    # Best-effort real-time push to a connected WebSocket client. Imported lazily
+    # to avoid a circular import (websocket router ← core.auth ← ...).
+    try:
+        from user_svc.routers.websocket import push_notification_threadsafe
+        push_notification_threadsafe(user_id, {
+            "id": notif.id,
+            "type": type,
+            "title": title,
+            "body": body,
+            "related_id": related_id,
+            "created_at": notif.created_at.isoformat() if notif.created_at else None,
+        })
+    except Exception as exc:  # pragma: no cover - never break notification creation
+        logger.debug("ws push skipped: %s", exc)
+
     return notif
 
 

@@ -3,17 +3,11 @@
  *
  * Usage:
  *   useLeagueSocket(leagueId)     → standings & battle events for a league room
- *   useNotificationSocket()        → personal notification events
+ *
+ * Personal notifications moved to NotificationsContext (useNotifications).
  */
 
-import React, {
-  createContext,
-  useContext,
-  useEffect,
-  useRef,
-  useState,
-  useCallback,
-} from "react";
+import { useEffect, useRef, useState } from "react";
 import * as SecureStore from "expo-secure-store";
 import { API_URL } from "../constants/config";
 import { useAuth } from "./AuthContext";
@@ -96,66 +90,7 @@ export function useLeagueSocket(leagueId: string | null) {
   return { lastEvent, standings, connected };
 }
 
-// ── Notification socket hook ────────────────────────────────────────────────
-
-export function useNotificationSocket() {
-  const { user } = useAuth();
-  const wsRef = useRef<WebSocket | null>(null);
-  const [unreadCount, setUnreadCount] = useState(0);
-  const [lastNotification, setLastNotification] = useState<any>(null);
-  const [connected, setConnected] = useState(false);
-
-  useEffect(() => {
-    if (!user) return;
-
-    let ws: WebSocket;
-    let pingInterval: ReturnType<typeof setInterval>;
-    let reconnectTimeout: ReturnType<typeof setTimeout>;
-
-    const connect = async () => {
-      const token = await SecureStore.getItemAsync("vibe_token");
-      if (!token) return;
-
-      ws = new WebSocket(`${WS_BASE}/ws/notifications?token=${token}`);
-      wsRef.current = ws;
-
-      ws.onopen = () => {
-        setConnected(true);
-        pingInterval = setInterval(() => {
-          if (ws.readyState === WebSocket.OPEN) ws.send("ping");
-        }, 30_000);
-      };
-
-      ws.onmessage = (e) => {
-        try {
-          const event = JSON.parse(e.data);
-          if (event.type === "notification") {
-            setLastNotification(event.data);
-            setUnreadCount((prev) => prev + 1);
-          }
-        } catch {}
-      };
-
-      ws.onclose = () => {
-        setConnected(false);
-        clearInterval(pingInterval);
-        reconnectTimeout = setTimeout(connect, 5_000);
-      };
-
-      ws.onerror = () => ws.close();
-    };
-
-    connect();
-
-    return () => {
-      clearInterval(pingInterval);
-      clearTimeout(reconnectTimeout);
-      ws?.close();
-      setConnected(false);
-    };
-  }, [user?.id]);
-
-  const clearUnread = useCallback(() => setUnreadCount(0), []);
-
-  return { unreadCount, lastNotification, clearUnread, connected };
-}
+// ── Notification socket ──────────────────────────────────────────────────────
+// The personal notification stream now lives in NotificationsContext, which
+// also seeds the unread count from the server and survives backgrounding.
+// Import { useNotifications } from "./NotificationsContext" instead.

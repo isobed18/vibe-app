@@ -1,4 +1,4 @@
-import React, { useCallback, useState } from "react";
+import React, { useCallback, useEffect, useState } from "react";
 import {
   View, Text, FlatList, StyleSheet, TouchableOpacity,
   ActivityIndicator, RefreshControl,
@@ -7,6 +7,7 @@ import { useFocusEffect, useRouter } from "expo-router";
 import { Ionicons } from "@expo/vector-icons";
 import { notificationsApi } from "../src/services/api";
 import { COLORS } from "../src/constants/config";
+import { useNotifications } from "../src/context/NotificationsContext";
 
 type Notif = {
   id: string;
@@ -46,6 +47,7 @@ function relativeTime(iso: string): string {
 
 export default function NotificationsScreen() {
   const router = useRouter();
+  const { lastNotification, reset, decrement } = useNotifications();
   const [items, setItems] = useState<Notif[]>([]);
   const [unread, setUnread] = useState(0);
   const [loading, setLoading] = useState(true);
@@ -62,6 +64,17 @@ export default function NotificationsScreen() {
 
   useFocusEffect(useCallback(() => { setLoading(true); load(); }, [load]));
 
+  // When a notification arrives live while this screen is open, prepend it.
+  useEffect(() => {
+    if (!lastNotification) return;
+    setItems((prev) =>
+      prev.some((n) => n.id === lastNotification.id)
+        ? prev
+        : [{ ...lastNotification, is_read: false } as Notif, ...prev]
+    );
+    setUnread((u) => u + 1);
+  }, [lastNotification?.id]);
+
   const onRefresh = async () => {
     setRefreshing(true);
     await load();
@@ -71,6 +84,7 @@ export default function NotificationsScreen() {
   const markAllRead = async () => {
     setItems((prev) => prev.map((n) => ({ ...n, is_read: true })));
     setUnread(0);
+    reset();
     try { await notificationsApi.markAllRead(); } catch {}
   };
 
@@ -78,6 +92,7 @@ export default function NotificationsScreen() {
     if (!n.is_read) {
       setItems((prev) => prev.map((x) => x.id === n.id ? { ...x, is_read: true } : x));
       setUnread((u) => Math.max(0, u - 1));
+      decrement();
       notificationsApi.markRead(n.id).catch(() => {});
     }
     // Route to a relevant surface where one exists.

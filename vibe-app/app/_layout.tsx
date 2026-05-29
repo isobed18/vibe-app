@@ -1,5 +1,6 @@
 import { Stack } from "expo-router";
 import { AuthProvider, useAuth } from "../src/context/AuthContext";
+import { NotificationsProvider } from "../src/context/NotificationsContext";
 import { useEffect } from "react";
 import { useRouter, useSegments } from "expo-router";
 import { View, ActivityIndicator, Text, TouchableOpacity } from "react-native";
@@ -73,7 +74,9 @@ export default function RootLayout() {
   return (
     <GestureHandlerRootView style={{ flex: 1 }}>
       <AuthProvider>
-        <RootGuard />
+        <NotificationsProvider>
+          <RootGuard />
+        </NotificationsProvider>
       </AuthProvider>
     </GestureHandlerRootView>
   );
