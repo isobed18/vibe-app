@@ -13,6 +13,8 @@ Run with: pytest tests/test_engagement.py -v
 
 import random
 import string
+import time
+from datetime import datetime, timedelta, timezone
 
 import pytest
 
@@ -159,6 +161,72 @@ class TestAchievements:
                              json={"xp": 10, "rp": 0, "reason": "post_created"})
             codes = [a["code"] for a in second.json().get("achievements_unlocked", [])]
             assert "first_post" not in codes  # already unlocked, not repeated
+
+
+class TestInteractionNotifications:
+    """
+    A like / comment / rating on someone's post should notify the post owner.
+    Notifications are dispatched in a background task (best-effort), so we poll.
+    """
+
+    def _make_post(self, client, headers) -> str:
+        now = datetime.now(timezone.utc)
+        vibe = client.post("/vibes", json={
+            "week_number": random.randint(1000, 9999),
+            "prompt_text": f"Notif test {random_suffix()}",
+            "emoji": "📸",
+            "description": "notif test vibe",
+            "start_at": now.isoformat(),
+            "end_at": (now + timedelta(days=1)).isoformat(),
+        }, headers=headers)
+        assert vibe.status_code == 201, vibe.text
+        post = client.post(
+            "/posts",
+            data={"vibe_id": vibe.json()["id"], "caption": "notif test", "visibility": "public"},
+            files={"video": ("v.mp4", b"\x00" * 256, "video/mp4")},
+            headers=headers,
+        )
+        assert post.status_code == 201, post.text
+        return post.json()["id"]
+
+    def _poll_for(self, client, headers, ntype: str, related_id: str, tries=15):
+        for _ in range(tries):
+            resp = client.get("/notifications", headers=headers)
+            assert resp.status_code == 200
+            for n in resp.json()["notifications"]:
+                if n["type"] == ntype and n["related_id"] == related_id:
+                    return n
+            time.sleep(0.3)
+        return None
+
+    def test_like_notifies_owner(self, client, fresh_user):
+        # A second actor likes the owner's post.
+        s = random_suffix()
+        reg = client.post("/auth/register", json={
+            "username": f"liker_{s}", "email": f"liker_{s}@example.com", "password": "EngPass1!",
+        })
+        assert reg.status_code == 201
+        actor_headers = {"Authorization": f"Bearer {reg.json()['access_token']}"}
+
+        post_id = self._make_post(client, fresh_user["headers"])
+        like = client.post(f"/posts/{post_id}/like", headers=actor_headers)
+        assert like.status_code == 200 and like.json()["liked"] is True
+
+        notif = self._poll_for(client, fresh_user["headers"], "post_like", post_id)
+        assert notif is not None, "owner never received a post_like notification"
+
+    def test_self_like_does_not_notify(self, client, fresh_user):
+        post_id = self._make_post(client, fresh_user["headers"])
+        like = client.post(f"/posts/{post_id}/like", headers=fresh_user["headers"])
+        assert like.status_code == 200
+        # Give any (erroneous) background task time to fire, then assert none exists.
+        time.sleep(1.0)
+        resp = client.get("/notifications", headers=fresh_user["headers"])
+        assert resp.status_code == 200
+        assert not any(
+            n["type"] == "post_like" and n["related_id"] == post_id
+            for n in resp.json()["notifications"]
+        ), "self-like must not create a notification"
 
 
 class TestLoginRateLimit:

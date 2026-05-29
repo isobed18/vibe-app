@@ -36,7 +36,7 @@ class AwardRequest(BaseModel):
 class NotifyRequest(BaseModel):
     type: str
     title: str
-    body: str
+    body: Optional[str] = None
     related_id: Optional[str] = None
     send_push: bool = True
 

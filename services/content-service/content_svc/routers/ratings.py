@@ -7,6 +7,7 @@ from content_svc.models.vibe import Vibe
 from content_svc.schemas.rating import RatingCreate, RatingOut
 from content_svc.core.auth import get_current_user_id
 from content_svc.core.points import recalculate_post_points
+from content_svc.core.services import award_xp, notify_post_interaction
 from datetime import datetime, timezone
 
 router = APIRouter(prefix="/ratings", tags=["ratings"])
@@ -51,15 +52,18 @@ def rate_post(
 
     recalculate_post_points(db, post)
 
-    # NOTE: XP award for rating received belongs to user-service.
-    # TODO: fire-and-forget HTTP call to USER_SERVICE_URL to award XP (score * 2) to post.user_id.
-
     db.commit()
     db.refresh(rating)
 
-    # TODO: WebSocket broadcast for real-time matchup updates lives in league-service.
-    # When this rating is created, league-service should be notified via an event/message queue
-    # or a webhook so it can broadcast rating_update events to connected clients.
+    owner_id = post.user_id
+    # Award the post owner XP for the rating they received (score × 2), in the
+    # background so the rater's request returns immediately. This also flows
+    # through user-service's achievement evaluation.
+    background_tasks.add_task(award_xp, owner_id, body.score * 2, "rating_received")
+    # And let them know their outfit was rated.
+    background_tasks.add_task(
+        notify_post_interaction, current_user_id, owner_id, body.post_id, "rating"
+    )
 
     return rating
 

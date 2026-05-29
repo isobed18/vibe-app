@@ -73,6 +73,64 @@ def award_xp(user_id: str, xp: int, reason: str) -> bool:
     return False
 
 
+def notify_user(
+    user_id: str,
+    type: str,
+    title: str,
+    body: str | None = None,
+    related_id: str | None = None,
+    send_push: bool = True,
+) -> bool:
+    """Fire-and-forget in-app notification + optional push via user-service."""
+    try:
+        resp = httpx.post(
+            f"{USER_SERVICE_URL}/internal/users/{user_id}/notify",
+            json={
+                "type": type,
+                "title": title,
+                "body": body,
+                "related_id": related_id,
+                "send_push": send_push,
+            },
+            timeout=_TIMEOUT,
+        )
+        return resp.status_code == 200
+    except Exception as exc:
+        logger.warning("notify_user failed for %s: %s", user_id, exc)
+    return False
+
+
+def notify_post_interaction(
+    actor_id: str,
+    owner_id: str,
+    post_id: str,
+    kind: str,
+    extra: str | None = None,
+) -> None:
+    """
+    Notify a post's owner that someone interacted with their outfit. Runs in a
+    background task so it never adds latency to the like/comment/rate request.
+    No self-notifications. `kind` ∈ {"like", "comment", "rating"}.
+    """
+    if not owner_id or actor_id == owner_id:
+        return
+    profiles = fetch_user_profiles([actor_id])
+    uname = (profiles.get(actor_id, {}) or {}).get("username") or "Biri"
+    templates = {
+        "like": (f"@{uname} kombinini beğendi ❤️", None),
+        "comment": (f"@{uname} kombinine yorum yaptı 💬", extra),
+        "rating": (f"@{uname} kombinini puanladı ⭐", None),
+    }
+    title, body = templates.get(kind, (f"@{uname} kombininle etkileşime geçti", None))
+    notify_user(
+        owner_id,
+        type=f"post_{kind}",
+        title=title,
+        body=body,
+        related_id=post_id,
+    )
+
+
 def enter_ranked_queue(user_id: str, vibe_id: str, post_id: str) -> dict:
     """
     Auto-enter the ranked queue after post creation.

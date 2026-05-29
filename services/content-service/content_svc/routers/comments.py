@@ -4,7 +4,7 @@ from __future__ import annotations
 import logging
 from typing import Optional
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException
 from sqlalchemy.orm import Session
 
 from content_svc.database import get_db
@@ -12,7 +12,7 @@ from content_svc.models.post import Post
 from content_svc.models.comment import Comment
 from content_svc.schemas.social import CommentOut, CommentCreate, CommentListOut
 from content_svc.core.auth import get_current_user_id
-from content_svc.core.services import fetch_user_profiles
+from content_svc.core.services import fetch_user_profiles, notify_post_interaction
 
 logger = logging.getLogger("vibe.content")
 router = APIRouter(prefix="/posts", tags=["comments"])
@@ -61,6 +61,7 @@ def list_comments(
 def add_comment(
     post_id: str,
     body: CommentCreate,
+    background_tasks: BackgroundTasks,
     current_user_id: str = Depends(get_current_user_id),
     db: Session = Depends(get_db),
 ):
@@ -79,6 +80,12 @@ def add_comment(
     db.add(comment)
     db.commit()
     db.refresh(comment)
+
+    # Notify the post owner with a short excerpt of the comment.
+    excerpt = text if len(text) <= 80 else text[:77] + "…"
+    background_tasks.add_task(
+        notify_post_interaction, current_user_id, post.user_id, post_id, "comment", excerpt
+    )
 
     profiles = fetch_user_profiles([current_user_id])
     return _build_comment_out(comment, profiles)

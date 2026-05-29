@@ -79,7 +79,13 @@ class TestLeagueFlow:
         assert created_league["member_count"] == 1  # creator auto-joins
 
     def test_list_leagues_includes_new(self, client, auth_headers, created_league):
-        resp = client.get("/leagues", headers=auth_headers)
+        # Search by the league's unique name so the assertion is deterministic
+        # regardless of how many leagues already exist (the list is paginated).
+        resp = client.get(
+            "/leagues",
+            params={"search": created_league["name"]},
+            headers=auth_headers,
+        )
         assert resp.status_code == 200
         league_ids = [l["id"] for l in resp.json()]
         assert created_league["id"] in league_ids

@@ -26,6 +26,9 @@ const TYPE_META: Record<string, { icon: keyof typeof Ionicons.glyphMap; color: s
   season_reward: { icon: "gift", color: "#ec4899" },
   rank_change: { icon: "trending-up", color: "#10b981" },
   achievement_unlocked: { icon: "ribbon", color: COLORS.primary },
+  post_like: { icon: "heart", color: "#ef4444" },
+  post_comment: { icon: "chatbubble", color: "#3b82f6" },
+  post_rating: { icon: "star", color: "#f59e0b" },
 };
 
 function relativeTime(iso: string): string {
@@ -82,6 +85,11 @@ export default function NotificationsScreen() {
       router.push("/achievements");
     } else if (n.type === "rank_change") {
       router.push("/leaderboard");
+    } else if (
+      (n.type === "post_like" || n.type === "post_comment" || n.type === "post_rating") &&
+      n.related_id
+    ) {
+      router.push(`/post/${n.related_id}` as never);
     }
   };
 
