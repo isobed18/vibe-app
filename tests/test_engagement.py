@@ -310,6 +310,55 @@ class TestEngagementXP:
         assert owner_new_rp == owner_base_rp, "a rating must not change rank points"
 
 
+class TestPostStreak:
+    """Sharing an outfit advances the daily post streak + 7-fire week view."""
+
+    def _make_post(self, client, headers) -> str:
+        now = datetime.now(timezone.utc)
+        vibe = client.post("/vibes", json={
+            "week_number": random.randint(1000, 9999),
+            "prompt_text": f"Streak test {random_suffix()}",
+            "emoji": "📸", "description": "streak vibe",
+            "start_at": now.isoformat(), "end_at": (now + timedelta(days=1)).isoformat(),
+        }, headers=headers)
+        assert vibe.status_code == 201, vibe.text
+        post = client.post(
+            "/posts",
+            data={"vibe_id": vibe.json()["id"], "caption": "streak", "visibility": "public"},
+            files={"video": ("v.mp4", b"\x00" * 256, "video/mp4")},
+            headers=headers,
+        )
+        assert post.status_code == 201, post.text
+        return post.json()["id"]
+
+    def test_streak_endpoint_shape(self, client, fresh_user):
+        resp = client.get("/users/me/streak", headers=fresh_user["headers"])
+        assert resp.status_code == 200
+        data = resp.json()
+        assert "days" in data and len(data["days"]) == 7
+        assert data["post_streak"] == 0
+        assert data["saves_remaining"] == 2
+        for d in data["days"]:
+            assert d["status"] in ("posted", "frozen", "missed", "today", "future")
+
+    def test_posting_advances_streak(self, client, fresh_user):
+        self._make_post(client, fresh_user["headers"])
+        # register-post runs fire-and-forget on the content side → poll.
+        advanced = False
+        for _ in range(20):
+            data = client.get("/users/me/streak", headers=fresh_user["headers"]).json()
+            if data["post_streak"] >= 1:
+                advanced = True
+                today = next(d for d in data["days"] if d["status"] in ("posted", "frozen"))
+                assert today["status"] == "posted"
+                break
+            time.sleep(0.3)
+        assert advanced, "post streak never advanced after sharing an outfit"
+
+    def test_streak_requires_auth(self, client):
+        assert client.get("/users/me/streak").status_code in (401, 403)
+
+
 class TestLoginRateLimit:
     def test_repeated_failed_logins_get_throttled(self, client, fresh_user):
         """

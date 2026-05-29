@@ -46,10 +46,23 @@ class User(Base):
     # Push notifications
     push_token = Column(String(500), nullable=True)
 
-    # Daily engagement streak
+    # Daily engagement streak (login / app open)
     current_streak = Column(Integer, default=0, nullable=False)
     longest_streak = Column(Integer, default=0, nullable=False)
     last_active_date = Column(Date, nullable=True)
+
+    # Daily OUTFIT-POST streak (separate from the login streak above). Posting
+    # an outfit each day keeps it alive; up to 2 misses/week are auto-"saved"
+    # (frozen) so the streak survives. The weekly mask powers the 7-fire UI.
+    post_streak = Column(Integer, default=0, nullable=False)
+    longest_post_streak = Column(Integer, default=0, nullable=False)
+    last_post_date = Column(Date, nullable=True)
+    # ISO week key like "2026-W22"; resets the per-week save budget + mask.
+    streak_week_key = Column(String(8), nullable=True)
+    # 7 chars Mon..Sun: 'P' posted, 'F' frozen (save used), '-' nothing yet.
+    streak_week_mask = Column(String(7), default="-------", nullable=False)
+    # Saves consumed in the current ISO week (max 2).
+    streak_saves_used = Column(Integer, default=0, nullable=False)
 
     # Lifetime achievement counters (denormalized; updated on award events)
     posts_count = Column(Integer, default=0, nullable=False)

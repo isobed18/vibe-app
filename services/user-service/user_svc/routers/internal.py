@@ -21,6 +21,8 @@ from user_svc.core.xp import award_xp
 from user_svc.core.rank import award_rank_points
 from user_svc.core.push import send_push_to_user
 from user_svc.core.achievements import evaluate_achievements
+from user_svc.core.post_streak import register_post
+from user_svc.core.notifications import create_notification
 from user_svc.models.user import User
 from user_svc.models.notification import Notification
 
@@ -123,6 +125,49 @@ def internal_award(
         "reason": body.reason,
         "achievements_unlocked": newly_unlocked,
     }
+
+
+@router.post("/users/{user_id}/register-post")
+def internal_register_post(
+    user_id: str,
+    db: Session = Depends(get_db),
+):
+    """
+    Register a daily outfit post for the streak system. Called by
+    content-service when a user creates a post. Advances the post streak
+    (spending weekly saves to cover missed days), awards streak XP, evaluates
+    streak badges, and emits a "streak saved" / milestone notification.
+    """
+    user = db.query(User).filter(User.id == user_id).first()
+    if not user:
+        raise HTTPException(status_code=404, detail="User not found")
+
+    # Lifetime post counter (backs the creator badges) — every post counts.
+    user.posts_count = (user.posts_count or 0) + 1
+
+    result = register_post(db, user)
+
+    # Streak notifications only on the first qualifying post of the day.
+    if result["counted_today"]:
+        if result["saves_used_now"] > 0:
+            # A save was auto-spent to keep the chain alive → let them know.
+            create_notification(
+                db, user_id, type="streak_saved",
+                title=f"Serin kurtarıldı! 🧊🔥 {result['post_streak']} gün",
+                body=f"Bu hafta {result['saves_remaining']} jokerin kaldı.",
+            )
+        elif result["post_streak"] > 1 and result["post_streak"] % 7 == 0:
+            create_notification(
+                db, user_id, type="streak_milestone",
+                title=f"{result['post_streak']} günlük kombin serisi! 🔥",
+                body="Zinciri kırma, böyle devam!",
+            )
+
+    # Counters changed every post → re-evaluate badges (idempotent unlocks).
+    newly_unlocked = evaluate_achievements(db, user)
+
+    db.commit()
+    return {"user_id": user_id, **result, "achievements_unlocked": newly_unlocked}
 
 
 @router.post("/users/{user_id}/notify")

@@ -73,6 +73,23 @@ def award_xp(user_id: str, xp: int, reason: str) -> bool:
     return False
 
 
+def register_post_streak(user_id: str) -> dict:
+    """
+    Tell user-service a user shared an outfit today, advancing their daily
+    post streak. Fire-and-forget — never blocks/blocks post creation.
+    """
+    try:
+        resp = httpx.post(
+            f"{USER_SERVICE_URL}/internal/users/{user_id}/register-post",
+            timeout=_TIMEOUT,
+        )
+        if resp.status_code == 200:
+            return resp.json()
+    except Exception as exc:
+        logger.warning("register_post_streak failed for %s: %s", user_id, exc)
+    return {}
+
+
 def notify_user(
     user_id: str,
     type: str,

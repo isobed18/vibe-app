@@ -18,18 +18,15 @@ from content_svc.schemas.post import PostOut, PostFeedPage
 from content_svc.core.auth import get_current_user_id
 from content_svc.core.services import (
     attach_post_to_matchup,
-    award_xp,
     enter_ranked_queue,
     fetch_followed_ids,
     fetch_user_profiles,
+    register_post_streak,
 )
 from content_svc.services.storage import save_video, save_image
 
 logger = logging.getLogger("vibe.content")
 router = APIRouter(prefix="/posts", tags=["posts"])
-
-# XP awarded when a user creates a post
-XP_POST_CREATE = 10
 
 
 def _build_post_outs(
@@ -162,8 +159,10 @@ async def create_post(
     db.commit()
     db.refresh(post)
 
-    # Award XP for post creation (fire-and-forget)
-    award_xp(current_user_id, XP_POST_CREATE, "post_create")
+    # Register the daily outfit post: advances the post streak, awards
+    # streak-scaled XP, bumps the lifetime post counter, evaluates badges, and
+    # emits streak notifications. Fire-and-forget — never blocks creation.
+    register_post_streak(current_user_id)
 
     # Always auto-enter ranked queue for this vibe (league-service deduplicates)
     if visibility == PostVisibility.public:

@@ -50,6 +50,12 @@ def _apply_migrations():
         ("users", "last_active_date", "DATE"),
         ("users", "posts_count", "INTEGER DEFAULT 0"),
         ("users", "battle_wins", "INTEGER DEFAULT 0"),
+        ("users", "post_streak", "INTEGER DEFAULT 0"),
+        ("users", "longest_post_streak", "INTEGER DEFAULT 0"),
+        ("users", "last_post_date", "DATE"),
+        ("users", "streak_week_key", "VARCHAR(8)"),
+        ("users", "streak_week_mask", "VARCHAR(7) DEFAULT '-------'"),
+        ("users", "streak_saves_used", "INTEGER DEFAULT 0"),
     ]
     with engine.connect() as conn:
         for table, column, col_type in _MIGRATIONS:

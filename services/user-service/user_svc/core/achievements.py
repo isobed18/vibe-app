@@ -50,10 +50,14 @@ ACHIEVEMENTS: List[Achievement] = [
     Achievement("first_follower", "Tanınıyorsun", "İlk takipçini kazan", "👋", "social", "followers_count", 1, 25),
     Achievement("followers_10", "Popüler", "10 takipçiye ulaş", "🌟", "social", "followers_count", 10, 100),
     Achievement("followers_100", "Fenomen", "100 takipçiye ulaş", "💫", "social", "followers_count", 100, 500),
-    # ── Dedication (streak) ───────────────────────────────────────────────
+    # ── Dedication (login streak) ─────────────────────────────────────────
     Achievement("streak_3", "Isınıyor", "3 günlük seri yakala", "🔥", "dedication", "longest_streak", 3, 30),
     Achievement("streak_7", "Alev Alev", "7 günlük seri yakala", "🔥", "dedication", "longest_streak", 7, 75),
     Achievement("streak_30", "Sarsılmaz", "30 günlük seri yakala", "💥", "dedication", "longest_streak", 30, 300),
+    # ── Dedication (daily outfit-post streak) ─────────────────────────────
+    Achievement("post_streak_3", "Günlük Stil", "3 gün üst üste kombin paylaş", "🔥", "dedication", "longest_post_streak", 3, 40),
+    Achievement("post_streak_7", "Haftalık Seri", "7 gün üst üste kombin paylaş", "🔥", "dedication", "longest_post_streak", 7, 100),
+    Achievement("post_streak_30", "Vazgeçmeyen", "30 gün üst üste kombin paylaş", "🌋", "dedication", "longest_post_streak", 30, 400),
     # ── Progression (level) ───────────────────────────────────────────────
     Achievement("level_5", "Yükseliyor", "5. seviyeye ulaş", "📈", "progression", "level", 5, 0),
     Achievement("level_10", "Efsane", "10. seviyeye ulaş", "👑", "progression", "level", 10, 0),
