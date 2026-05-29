@@ -229,6 +229,87 @@ class TestInteractionNotifications:
         ), "self-like must not create a notification"
 
 
+class TestEngagementXP:
+    """
+    XP (level progression) is awarded for engagement, separately from RP (rank).
+    Likes/comments received and ratings given/received all grant XP via the
+    user-service internal award endpoint in a background task — so we poll the
+    owner's /auth/me xp and assert it strictly increases (achievement bonuses
+    may add more, so we don't assert exact deltas). RP must NOT change.
+    """
+
+    def _make_post(self, client, headers) -> str:
+        now = datetime.now(timezone.utc)
+        vibe = client.post("/vibes", json={
+            "week_number": random.randint(1000, 9999),
+            "prompt_text": f"XP test {random_suffix()}",
+            "emoji": "📸",
+            "description": "xp test vibe",
+            "start_at": now.isoformat(),
+            "end_at": (now + timedelta(days=1)).isoformat(),
+        }, headers=headers)
+        assert vibe.status_code == 201, vibe.text
+        post = client.post(
+            "/posts",
+            data={"vibe_id": vibe.json()["id"], "caption": "xp test", "visibility": "public"},
+            files={"video": ("v.mp4", b"\x00" * 256, "video/mp4")},
+            headers=headers,
+        )
+        assert post.status_code == 201, post.text
+        return post.json()["id"]
+
+    def _xp_rp(self, client, headers):
+        me = client.get("/auth/me", headers=headers).json()
+        return me["xp"], me["rank_points"]
+
+    def _poll_xp_increase(self, client, headers, baseline_xp, tries=20):
+        for _ in range(tries):
+            xp, _ = self._xp_rp(client, headers)
+            if xp > baseline_xp:
+                return xp
+            time.sleep(0.3)
+        return None
+
+    def test_like_received_awards_xp_not_rp(self, client, fresh_user):
+        s = random_suffix()
+        reg = client.post("/auth/register", json={
+            "username": f"xliker_{s}", "email": f"xliker_{s}@example.com", "password": "EngPass1!",
+        })
+        actor_headers = {"Authorization": f"Bearer {reg.json()['access_token']}"}
+
+        post_id = self._make_post(client, fresh_user["headers"])
+        base_xp, base_rp = self._xp_rp(client, fresh_user["headers"])
+
+        like = client.post(f"/posts/{post_id}/like", headers=actor_headers)
+        assert like.status_code == 200 and like.json()["liked"] is True
+
+        new_xp = self._poll_xp_increase(client, fresh_user["headers"], base_xp)
+        assert new_xp is not None, "owner XP never increased after a like"
+        _, new_rp = self._xp_rp(client, fresh_user["headers"])
+        assert new_rp == base_rp, "a like must not change rank points"
+
+    def test_rating_awards_xp_to_both_parties(self, client, fresh_user):
+        s = random_suffix()
+        reg = client.post("/auth/register", json={
+            "username": f"xrater_{s}", "email": f"xrater_{s}@example.com", "password": "EngPass1!",
+        })
+        rater_headers = {"Authorization": f"Bearer {reg.json()['access_token']}"}
+
+        post_id = self._make_post(client, fresh_user["headers"])
+        owner_base_xp, owner_base_rp = self._xp_rp(client, fresh_user["headers"])
+        rater_base_xp, _ = self._xp_rp(client, rater_headers)
+
+        r = client.post("/ratings", json={"post_id": post_id, "score": 5}, headers=rater_headers)
+        assert r.status_code == 201, r.text
+
+        owner_new = self._poll_xp_increase(client, fresh_user["headers"], owner_base_xp)
+        rater_new = self._poll_xp_increase(client, rater_headers, rater_base_xp)
+        assert owner_new is not None, "owner XP never increased after receiving a rating"
+        assert rater_new is not None, "rater XP never increased after giving a rating"
+        _, owner_new_rp = self._xp_rp(client, fresh_user["headers"])
+        assert owner_new_rp == owner_base_rp, "a rating must not change rank points"
+
+
 class TestLoginRateLimit:
     def test_repeated_failed_logins_get_throttled(self, client, fresh_user):
         """

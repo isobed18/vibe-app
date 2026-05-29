@@ -12,7 +12,8 @@ from content_svc.models.post import Post
 from content_svc.models.comment import Comment
 from content_svc.schemas.social import CommentOut, CommentCreate, CommentListOut
 from content_svc.core.auth import get_current_user_id
-from content_svc.core.services import fetch_user_profiles, notify_post_interaction
+from content_svc.core.services import fetch_user_profiles, notify_post_interaction, award_xp
+from content_svc.core.economy import COMMENT_RECEIVED_XP
 
 logger = logging.getLogger("vibe.content")
 router = APIRouter(prefix="/posts", tags=["comments"])
@@ -81,11 +82,15 @@ def add_comment(
     db.commit()
     db.refresh(comment)
 
-    # Notify the post owner with a short excerpt of the comment.
-    excerpt = text if len(text) <= 80 else text[:77] + "…"
-    background_tasks.add_task(
-        notify_post_interaction, current_user_id, post.user_id, post_id, "comment", excerpt
-    )
+    # Notify + reward the post owner (XP only, not RP), skipping self-comments.
+    if post.user_id and post.user_id != current_user_id:
+        excerpt = text if len(text) <= 80 else text[:77] + "…"
+        background_tasks.add_task(
+            notify_post_interaction, current_user_id, post.user_id, post_id, "comment", excerpt
+        )
+        background_tasks.add_task(
+            award_xp, post.user_id, COMMENT_RECEIVED_XP, "comment_received"
+        )
 
     profiles = fetch_user_profiles([current_user_id])
     return _build_comment_out(comment, profiles)

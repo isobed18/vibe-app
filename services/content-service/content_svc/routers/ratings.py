@@ -8,6 +8,7 @@ from content_svc.schemas.rating import RatingCreate, RatingOut
 from content_svc.core.auth import get_current_user_id
 from content_svc.core.points import recalculate_post_points
 from content_svc.core.services import award_xp, notify_post_interaction
+from content_svc.core.economy import rating_received_xp, RATING_GIVEN_XP
 from datetime import datetime, timezone
 
 router = APIRouter(prefix="/ratings", tags=["ratings"])
@@ -56,11 +57,18 @@ def rate_post(
     db.refresh(rating)
 
     owner_id = post.user_id
-    # Award the post owner XP for the rating they received (score × 2), in the
-    # background so the rater's request returns immediately. This also flows
+    # XP only (no RP) — ratings feed level progression, not the rank ladder.
+    # Owner earns score-scaled XP for the rating they received (capped); the
+    # rater earns a small XP for participating (anti-spam small). Both run in
+    # the background so the rater's request returns immediately, and both flow
     # through user-service's achievement evaluation.
-    background_tasks.add_task(award_xp, owner_id, body.score * 2, "rating_received")
-    # And let them know their outfit was rated.
+    background_tasks.add_task(
+        award_xp, owner_id, rating_received_xp(body.score), "rating_received"
+    )
+    background_tasks.add_task(
+        award_xp, current_user_id, RATING_GIVEN_XP, "rating_given"
+    )
+    # And let the owner know their outfit was rated.
     background_tasks.add_task(
         notify_post_interaction, current_user_id, owner_id, body.post_id, "rating"
     )
