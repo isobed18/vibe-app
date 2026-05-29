@@ -1,4 +1,6 @@
-from fastapi import APIRouter, Depends, HTTPException
+from typing import Literal
+
+from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.orm import Session
 
 from user_svc.database import get_db
@@ -40,6 +42,67 @@ def update_me(
 def get_me_xp(current_user: User = Depends(get_current_user)):
     """Return XP progress info for the current user."""
     return xp_to_next_level(current_user.xp)
+
+
+# ── Leaderboard ───────────────────────────────────────────────────────────────
+# NOTE: must be declared BEFORE the catch-all `/{user_id}` route below, otherwise
+# "leaderboard" would be captured as a user_id path param.
+
+@router.get("/leaderboard", response_model=dict)
+def leaderboard(
+    metric: Literal["rank_points", "xp"] = Query("rank_points"),
+    limit: int = Query(50, ge=1, le=100),
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """
+    Global leaderboard ranked by `rank_points` (default) or `xp`.
+
+    Returns the top `limit` players plus the caller's own rank (even if they
+    fall outside the top list) — so every user always sees where they stand.
+    """
+    sort_col = User.rank_points if metric == "rank_points" else User.xp
+
+    top = (
+        db.query(User)
+        .filter(User.is_active.is_(True))
+        .order_by(sort_col.desc(), User.created_at.asc())
+        .limit(limit)
+        .all()
+    )
+
+    def _entry(rank: int, u: User) -> dict:
+        tier = u.rank_tier.value if hasattr(u.rank_tier, "value") else u.rank_tier
+        return {
+            "rank": rank,
+            "id": u.id,
+            "username": u.username,
+            "avatar_url": u.avatar_url,
+            "level": u.level,
+            "rank_tier": tier,
+            "rank_points": u.rank_points,
+            "xp": u.xp,
+            "current_streak": u.current_streak,
+            "is_me": u.id == current_user.id,
+            "score": getattr(u, metric),
+        }
+
+    entries = [_entry(i + 1, u) for i, u in enumerate(top)]
+
+    # Caller's own standing — computed as (number of users strictly ahead) + 1.
+    my_score = getattr(current_user, metric)
+    ahead = (
+        db.query(User)
+        .filter(User.is_active.is_(True), sort_col > my_score)
+        .count()
+    )
+    my_rank = ahead + 1
+
+    return {
+        "metric": metric,
+        "entries": entries,
+        "me": _entry(my_rank, current_user),
+    }
 
 
 @router.get("/{user_id}", response_model=PublicProfileOut)

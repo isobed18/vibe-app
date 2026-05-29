@@ -1,4 +1,4 @@
-from sqlalchemy import Column, String, DateTime, Boolean, Float, Enum, ForeignKey
+from sqlalchemy import Column, String, DateTime, Boolean, Float, Enum, ForeignKey, Index
 from sqlalchemy.orm import relationship
 from sqlalchemy.sql import func
 import uuid
@@ -29,6 +29,12 @@ class Post(Base):
     vibe_match_score = Column(Float, nullable=True)  # AI score 0-100
     is_active = Column(Boolean, default=True, nullable=False)
     created_at = Column(DateTime(timezone=True), server_default=func.now())
+
+    # Composite index for the discovery feed: WHERE visibility=? AND is_active=?
+    # ORDER BY created_at DESC. Lets SQLite satisfy filter+sort from one index.
+    __table_args__ = (
+        Index("ix_posts_feed", "visibility", "is_active", "created_at"),
+    )
 
     vibe = relationship("Vibe", back_populates="posts")
     ratings = relationship("Rating", back_populates="post")

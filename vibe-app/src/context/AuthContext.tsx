@@ -17,6 +17,8 @@ export type User = {
   rank_points: number;
   followers_count: number;
   following_count: number;
+  current_streak: number;
+  longest_streak: number;
   is_admin: boolean;
 };
 

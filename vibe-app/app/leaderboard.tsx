@@ -1,0 +1,177 @@
+import React, { useCallback, useState } from "react";
+import {
+  View, Text, FlatList, StyleSheet, TouchableOpacity,
+  ActivityIndicator, RefreshControl,
+} from "react-native";
+import { useFocusEffect, useRouter } from "expo-router";
+import { Ionicons } from "@expo/vector-icons";
+import { leaderboardApi } from "../src/services/api";
+import { COLORS } from "../src/constants/config";
+
+type Entry = {
+  rank: number;
+  id: string;
+  username: string;
+  avatar_url: string | null;
+  level: number;
+  rank_tier: string;
+  rank_points: number;
+  xp: number;
+  current_streak: number;
+  is_me: boolean;
+  score: number;
+};
+
+type Metric = "rank_points" | "xp";
+
+const RANK_EMOJI: Record<string, string> = {
+  iron: "🔩", bronze: "🥉", silver: "🥈", gold: "🥇", platinum: "💎", diamond: "👑",
+};
+
+function medal(rank: number): string {
+  if (rank === 1) return "🥇";
+  if (rank === 2) return "🥈";
+  if (rank === 3) return "🥉";
+  return `${rank}`;
+}
+
+function Row({ entry, metric }: { entry: Entry; metric: Metric }) {
+  const score = metric === "rank_points" ? entry.rank_points : entry.xp;
+  return (
+    <View style={[lb.row, entry.is_me && lb.rowMe]}>
+      <Text style={[lb.rank, entry.rank <= 3 && lb.rankTop]}>{medal(entry.rank)}</Text>
+      <View style={lb.avatar}>
+        <Text style={lb.avatarText}>{entry.username[0]?.toUpperCase()}</Text>
+      </View>
+      <View style={{ flex: 1 }}>
+        <Text style={lb.username} numberOfLines={1}>
+          @{entry.username} {entry.is_me ? "(sen)" : ""}
+        </Text>
+        <Text style={lb.sub}>
+          {RANK_EMOJI[entry.rank_tier] ?? ""} {entry.rank_tier} · Lv {entry.level}
+          {entry.current_streak > 0 ? `  🔥${entry.current_streak}` : ""}
+        </Text>
+      </View>
+      <Text style={lb.score}>
+        {score}
+        <Text style={lb.scoreUnit}>{metric === "rank_points" ? " RP" : " XP"}</Text>
+      </Text>
+    </View>
+  );
+}
+
+export default function LeaderboardScreen() {
+  const router = useRouter();
+  const [metric, setMetric] = useState<Metric>("rank_points");
+  const [entries, setEntries] = useState<Entry[]>([]);
+  const [me, setMe] = useState<Entry | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
+
+  const load = useCallback(async (m: Metric) => {
+    try {
+      const { data } = await leaderboardApi.top(m, 50);
+      setEntries(data.entries);
+      setMe(data.me);
+    } catch {}
+    setLoading(false);
+  }, []);
+
+  useFocusEffect(useCallback(() => { setLoading(true); load(metric); }, [metric]));
+
+  const onRefresh = async () => {
+    setRefreshing(true);
+    await load(metric);
+    setRefreshing(false);
+  };
+
+  // Show the caller's own standing as a pinned footer if they're outside the top list.
+  const meInList = me && entries.some((e) => e.id === me.id);
+
+  return (
+    <View style={lb.container}>
+      <View style={lb.header}>
+        <TouchableOpacity onPress={() => router.back()} hitSlop={12}>
+          <Ionicons name="chevron-back" size={26} color={COLORS.text} />
+        </TouchableOpacity>
+        <Text style={lb.title}>🏆 Sıralama</Text>
+        <View style={{ width: 26 }} />
+      </View>
+
+      {/* Metric toggle */}
+      <View style={lb.toggle}>
+        {(["rank_points", "xp"] as Metric[]).map((m) => (
+          <TouchableOpacity
+            key={m}
+            style={[lb.toggleBtn, metric === m && lb.toggleBtnActive]}
+            onPress={() => setMetric(m)}
+          >
+            <Text style={[lb.toggleText, metric === m && lb.toggleTextActive]}>
+              {m === "rank_points" ? "Rank (RP)" : "Seviye (XP)"}
+            </Text>
+          </TouchableOpacity>
+        ))}
+      </View>
+
+      {loading ? (
+        <ActivityIndicator color={COLORS.primary} style={{ marginTop: 60 }} />
+      ) : (
+        <FlatList
+          data={entries}
+          keyExtractor={(e) => e.id}
+          renderItem={({ item }) => <Row entry={item} metric={metric} />}
+          contentContainerStyle={{ paddingHorizontal: 16, paddingBottom: 40 }}
+          refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={COLORS.primary} />}
+          ListEmptyComponent={<Text style={lb.empty}>Henüz sıralama yok.</Text>}
+        />
+      )}
+
+      {/* Pinned own-rank bar when outside the visible top list */}
+      {!loading && me && !meInList && (
+        <View style={lb.pinned}>
+          <Row entry={me} metric={metric} />
+        </View>
+      )}
+    </View>
+  );
+}
+
+const lb = StyleSheet.create({
+  container: { flex: 1, backgroundColor: COLORS.bg },
+  header: {
+    flexDirection: "row", alignItems: "center", justifyContent: "space-between",
+    paddingTop: 52, paddingHorizontal: 16, paddingBottom: 14,
+    backgroundColor: COLORS.surface, borderBottomWidth: 1, borderBottomColor: COLORS.border,
+  },
+  title: { color: COLORS.text, fontWeight: "800", fontSize: 20 },
+  toggle: {
+    flexDirection: "row", margin: 16, backgroundColor: COLORS.card,
+    borderRadius: 12, padding: 4, borderWidth: 1, borderColor: COLORS.border,
+  },
+  toggleBtn: { flex: 1, paddingVertical: 8, borderRadius: 9, alignItems: "center" },
+  toggleBtnActive: { backgroundColor: COLORS.primary },
+  toggleText: { color: COLORS.textMuted, fontWeight: "700", fontSize: 13 },
+  toggleTextActive: { color: "#fff" },
+  row: {
+    flexDirection: "row", alignItems: "center", backgroundColor: COLORS.card,
+    borderRadius: 12, padding: 12, marginBottom: 8,
+    borderWidth: 1, borderColor: COLORS.border,
+  },
+  rowMe: { borderColor: COLORS.primary, backgroundColor: "rgba(168,85,247,0.08)" },
+  rank: { width: 34, textAlign: "center", color: COLORS.textMuted, fontWeight: "800", fontSize: 15 },
+  rankTop: { fontSize: 20 },
+  avatar: {
+    width: 40, height: 40, borderRadius: 20, backgroundColor: COLORS.primary,
+    justifyContent: "center", alignItems: "center", marginHorizontal: 10,
+  },
+  avatarText: { color: "#fff", fontWeight: "800", fontSize: 16 },
+  username: { color: COLORS.text, fontWeight: "700", fontSize: 14 },
+  sub: { color: COLORS.textMuted, fontSize: 11, marginTop: 2 },
+  score: { color: COLORS.text, fontWeight: "800", fontSize: 16 },
+  scoreUnit: { color: COLORS.textMuted, fontSize: 11, fontWeight: "600" },
+  empty: { color: COLORS.textMuted, textAlign: "center", marginTop: 40 },
+  pinned: {
+    paddingHorizontal: 16, paddingTop: 8, paddingBottom: 24,
+    borderTopWidth: 1, borderTopColor: COLORS.border, backgroundColor: COLORS.surface,
+  },
+});

@@ -48,6 +48,8 @@ class UserOut(BaseModel):
     rank_points: int = 0
     followers_count: int = 0
     following_count: int = 0
+    current_streak: int = 0
+    longest_streak: int = 0
     is_admin: bool
     created_at: datetime
 

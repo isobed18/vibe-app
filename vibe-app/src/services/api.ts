@@ -32,6 +32,13 @@ export const authApi = {
     api.patch("/auth/me", data),
   registerPushToken: (push_token: string) =>
     api.post("/auth/push-token", { push_token }),
+  checkIn: () => api.post("/auth/check-in"),
+};
+
+// ── Leaderboard ───────────────────────────────────────────────────────
+export const leaderboardApi = {
+  top: (metric: "rank_points" | "xp" = "rank_points", limit = 50) =>
+    api.get("/users/leaderboard", { params: { metric, limit } }),
 };
 
 // ── Vibes ─────────────────────────────────────────────────────────────

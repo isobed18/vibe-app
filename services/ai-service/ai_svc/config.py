@@ -19,7 +19,15 @@ def _resolve_project_root() -> Path:
 PROJECT_ROOT = _resolve_project_root()
 
 DATABASE_URL = os.getenv("DATABASE_URL", "sqlite:///./ai.db")
+
+APP_ENV = os.getenv("APP_ENV", "development").lower()
 SECRET_KEY = os.getenv("SECRET_KEY", "vibe-dev-secret-change-in-production-32chars")
+if APP_ENV == "production" and SECRET_KEY.startswith("vibe-dev-secret"):
+    raise RuntimeError(
+        "Insecure SECRET_KEY in production. Set a strong value: "
+        'python -c "import secrets; print(secrets.token_hex(32))"'
+    )
+
 ALGORITHM = "HS256"
 ACCESS_TOKEN_EXPIRE_MINUTES = 60 * 24 * 7
 CONTENT_SERVICE_URL = os.getenv("CONTENT_SERVICE_URL", "http://content-service:8002")

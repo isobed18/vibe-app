@@ -6,6 +6,7 @@ import { View, ActivityIndicator, Text, TouchableOpacity } from "react-native";
 import { COLORS } from "../src/constants/config";
 import { GestureHandlerRootView } from "react-native-gesture-handler";
 import { usePushNotifications } from "../src/hooks/usePushNotifications";
+import { authApi } from "../src/services/api";
 
 function RootGuard() {
   const { user, loading, authUnavailable, hasStoredToken, refresh, logout } = useAuth();
@@ -14,6 +15,14 @@ function RootGuard() {
 
   // Register push notification token when user is logged in
   usePushNotifications(!!user);
+
+  // Advance the daily engagement streak once per app session when authenticated.
+  // Idempotent server-side (same UTC day = no-op), so a fire-and-forget call is safe.
+  useEffect(() => {
+    if (user) {
+      authApi.checkIn().catch(() => {});
+    }
+  }, [user?.id]);
 
   useEffect(() => {
     if (loading) return;

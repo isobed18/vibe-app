@@ -106,6 +106,7 @@ const sb = StyleSheet.create({
 
 export default function ProfileScreen() {
   const { user, logout, refresh: refreshUser } = useAuth();
+  const router = useRouter();
   const [posts, setPosts] = useState<Post[]>([]);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
@@ -142,9 +143,14 @@ export default function ProfileScreen() {
     <View style={ps.container}>
       <View style={ps.header}>
         <Text style={ps.title}>Profile</Text>
-        <TouchableOpacity onPress={handleLogout}>
-          <Ionicons name="log-out-outline" size={22} color={COLORS.textMuted} />
-        </TouchableOpacity>
+        <View style={{ flexDirection: "row", alignItems: "center", gap: 18 }}>
+          <TouchableOpacity onPress={() => router.push("/leaderboard")} hitSlop={8}>
+            <Ionicons name="trophy-outline" size={22} color={COLORS.star} />
+          </TouchableOpacity>
+          <TouchableOpacity onPress={handleLogout}>
+            <Ionicons name="log-out-outline" size={22} color={COLORS.textMuted} />
+          </TouchableOpacity>
+        </View>
       </View>
 
       <FlatList
@@ -176,6 +182,12 @@ export default function ProfileScreen() {
                   <View style={ps.levelBadge}>
                     <Text style={ps.levelText}>Lv {user?.level ?? 1}</Text>
                   </View>
+                  {/* Streak badge */}
+                  {(user?.current_streak ?? 0) > 0 && (
+                    <View style={ps.streakBadge}>
+                      <Text style={ps.streakText}>🔥 {user?.current_streak} gün</Text>
+                    </View>
+                  )}
                 </View>
               </View>
             </View>
@@ -272,6 +284,12 @@ const ps = StyleSheet.create({
     borderWidth: 1, borderColor: COLORS.border,
   },
   levelText: { color: COLORS.textMuted, fontSize: 11, fontWeight: "600" },
+  streakBadge: {
+    backgroundColor: "rgba(249,115,22,0.12)", borderRadius: 6,
+    paddingHorizontal: 6, paddingVertical: 2,
+    borderWidth: 1, borderColor: "#f97316",
+  },
+  streakText: { color: "#f97316", fontSize: 11, fontWeight: "700" },
 
   // XP bar
   xpContainer: { marginBottom: 14 },

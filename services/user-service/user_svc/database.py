@@ -45,6 +45,9 @@ def _apply_migrations():
         return
     _MIGRATIONS = [
         ("users", "push_token", "VARCHAR(500)"),
+        ("users", "current_streak", "INTEGER DEFAULT 0"),
+        ("users", "longest_streak", "INTEGER DEFAULT 0"),
+        ("users", "last_active_date", "DATE"),
     ]
     with engine.connect() as conn:
         for table, column, col_type in _MIGRATIONS:

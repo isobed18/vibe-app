@@ -11,7 +11,7 @@ class Rating(Base):
     id = Column(String, primary_key=True, default=lambda: str(uuid.uuid4()))
     # rater_id is a plain String column — no FK constraint (cross-service)
     rater_id = Column(String, nullable=False)
-    post_id = Column(String, ForeignKey("posts.id"), nullable=False)
+    post_id = Column(String, ForeignKey("posts.id"), nullable=False, index=True)
     score = Column(Integer, nullable=False)  # 1-5
     created_at = Column(DateTime(timezone=True), server_default=func.now())
 

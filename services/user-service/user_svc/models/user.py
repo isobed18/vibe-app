@@ -1,4 +1,4 @@
-from sqlalchemy import Column, String, Integer, DateTime, Boolean, Text, Enum
+from sqlalchemy import Column, String, Integer, DateTime, Date, Boolean, Text, Enum
 from sqlalchemy.orm import relationship
 from sqlalchemy.sql import func
 import uuid
@@ -31,12 +31,13 @@ class User(Base):
     updated_at = Column(DateTime(timezone=True), onupdate=func.now())
 
     # XP & Level system
-    xp = Column(Integer, default=0, nullable=False)
+    xp = Column(Integer, default=0, nullable=False, index=True)
     level = Column(Integer, default=1, nullable=False)
 
     # Rank system (separate from XP/level)
     rank_tier = Column(Enum(RankTier), default=RankTier.iron, nullable=False)
-    rank_points = Column(Integer, default=0, nullable=False)
+    # Indexed: leaderboard sorts by rank_points/xp descending.
+    rank_points = Column(Integer, default=0, nullable=False, index=True)
 
     # Social graph counts (denormalized for fast reads)
     followers_count = Column(Integer, default=0, nullable=False)
@@ -44,6 +45,11 @@ class User(Base):
 
     # Push notifications
     push_token = Column(String(500), nullable=True)
+
+    # Daily engagement streak
+    current_streak = Column(Integer, default=0, nullable=False)
+    longest_streak = Column(Integer, default=0, nullable=False)
+    last_active_date = Column(Date, nullable=True)
 
     notifications = relationship("Notification", back_populates="user", foreign_keys="Notification.user_id")
     followers = relationship("UserFollow", back_populates="following", foreign_keys="UserFollow.following_id")
