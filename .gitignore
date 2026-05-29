@@ -31,6 +31,15 @@ vibe.db
 !pipeline/trainer/configs/*.json
 !pipeline/configs/*.json
 !models/registry.json
+# Models actually used in production — tracked via Git LFS
+!models/item_set_style_fit_cross_negative_v1/best_model.pt
+!models/item_set_style_fit_cross_negative_v1/report.json
+!models/item_fit_experiments_v2/exp03_intrusion_pw2_itemcount/best_model.pt
+!models/item_fit_experiments_v2/exp03_intrusion_pw2_itemcount/report.json
+!models/item_set_style_fit_intrusion_negative_v1/best_model.pt
+!models/item_set_style_fit_intrusion_negative_v1/report.json
+!models/vibe_classifier_grouped_fashionsiglip_v1/best_model.pt
+!models/vibe_classifier_grouped_fashionsiglip_v1/report.json
 !vibe-app/package.json
 !vibe-app/tsconfig.json
 !vibe-app/app.json
