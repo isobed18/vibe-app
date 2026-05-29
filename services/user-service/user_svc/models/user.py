@@ -51,6 +51,11 @@ class User(Base):
     longest_streak = Column(Integer, default=0, nullable=False)
     last_active_date = Column(Date, nullable=True)
 
+    # Lifetime achievement counters (denormalized; updated on award events)
+    posts_count = Column(Integer, default=0, nullable=False)
+    battle_wins = Column(Integer, default=0, nullable=False)
+
     notifications = relationship("Notification", back_populates="user", foreign_keys="Notification.user_id")
     followers = relationship("UserFollow", back_populates="following", foreign_keys="UserFollow.following_id")
     following = relationship("UserFollow", back_populates="follower", foreign_keys="UserFollow.follower_id")
+    achievements = relationship("UserAchievement", back_populates="user", foreign_keys="UserAchievement.user_id")

@@ -1,0 +1,156 @@
+import React, { useCallback, useState } from "react";
+import {
+  View, Text, FlatList, StyleSheet, TouchableOpacity,
+  ActivityIndicator, RefreshControl,
+} from "react-native";
+import { useFocusEffect, useRouter } from "expo-router";
+import { Ionicons } from "@expo/vector-icons";
+import { achievementsApi } from "../src/services/api";
+import { COLORS } from "../src/constants/config";
+
+type Achievement = {
+  code: string;
+  title: string;
+  description: string;
+  emoji: string;
+  category: string;
+  xp_reward: number;
+  threshold: number;
+  progress: number;
+  unlocked: boolean;
+  unlocked_at: string | null;
+};
+
+const CATEGORY_LABEL: Record<string, string> = {
+  creator: "Üretici",
+  competitor: "Yarışçı",
+  social: "Sosyal",
+  dedication: "Sadakat",
+  progression: "İlerleme",
+};
+
+const CATEGORY_ORDER = ["creator", "competitor", "social", "dedication", "progression"];
+
+function Badge({ a }: { a: Achievement }) {
+  const pct = a.threshold > 0 ? Math.min(100, (a.progress / a.threshold) * 100) : 0;
+  return (
+    <View style={[s.card, a.unlocked ? s.cardUnlocked : s.cardLocked]}>
+      <Text style={[s.emoji, !a.unlocked && s.emojiLocked]}>{a.unlocked ? a.emoji : "🔒"}</Text>
+      <View style={{ flex: 1 }}>
+        <Text style={[s.title, !a.unlocked && s.titleLocked]} numberOfLines={1}>{a.title}</Text>
+        <Text style={s.desc} numberOfLines={1}>{a.description}</Text>
+        {!a.unlocked && (
+          <View style={s.barTrack}>
+            <View style={[s.barFill, { width: `${pct}%` }]} />
+          </View>
+        )}
+      </View>
+      <View style={s.right}>
+        {a.unlocked ? (
+          <Ionicons name="checkmark-circle" size={22} color={COLORS.primary} />
+        ) : (
+          <Text style={s.progressText}>{a.progress}/{a.threshold}</Text>
+        )}
+        {a.xp_reward > 0 && <Text style={s.xp}>+{a.xp_reward} XP</Text>}
+      </View>
+    </View>
+  );
+}
+
+export default function AchievementsScreen() {
+  const router = useRouter();
+  const [items, setItems] = useState<Achievement[]>([]);
+  const [unlocked, setUnlocked] = useState(0);
+  const [total, setTotal] = useState(0);
+  const [loading, setLoading] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
+
+  const load = useCallback(async () => {
+    try {
+      const { data } = await achievementsApi.mine();
+      setItems(data.achievements);
+      setUnlocked(data.unlocked_count);
+      setTotal(data.total_count);
+    } catch {}
+    setLoading(false);
+  }, []);
+
+  useFocusEffect(useCallback(() => { setLoading(true); load(); }, [load]));
+
+  const onRefresh = async () => {
+    setRefreshing(true);
+    await load();
+    setRefreshing(false);
+  };
+
+  // Group by category, preserving the canonical order.
+  const sections = CATEGORY_ORDER
+    .map((cat) => ({ cat, data: items.filter((i) => i.category === cat) }))
+    .filter((sec) => sec.data.length > 0);
+
+  return (
+    <View style={s.container}>
+      <View style={s.header}>
+        <TouchableOpacity onPress={() => router.back()} hitSlop={12}>
+          <Ionicons name="chevron-back" size={26} color={COLORS.text} />
+        </TouchableOpacity>
+        <Text style={s.headerTitle}>🏅 Rozetler</Text>
+        <View style={{ width: 26 }} />
+      </View>
+
+      {loading ? (
+        <ActivityIndicator color={COLORS.primary} style={{ marginTop: 60 }} />
+      ) : (
+        <FlatList
+          data={sections}
+          keyExtractor={(sec) => sec.cat}
+          contentContainerStyle={{ padding: 16, paddingBottom: 40 }}
+          refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={COLORS.primary} />}
+          ListHeaderComponent={
+            <View style={s.summary}>
+              <Text style={s.summaryBig}>{unlocked}<Text style={s.summaryMuted}>/{total}</Text></Text>
+              <Text style={s.summaryLabel}>rozet açıldı</Text>
+            </View>
+          }
+          renderItem={({ item: sec }) => (
+            <View style={{ marginBottom: 18 }}>
+              <Text style={s.sectionTitle}>{CATEGORY_LABEL[sec.cat] ?? sec.cat}</Text>
+              {sec.data.map((a) => <Badge key={a.code} a={a} />)}
+            </View>
+          )}
+        />
+      )}
+    </View>
+  );
+}
+
+const s = StyleSheet.create({
+  container: { flex: 1, backgroundColor: COLORS.bg },
+  header: {
+    flexDirection: "row", alignItems: "center", justifyContent: "space-between",
+    paddingTop: 52, paddingHorizontal: 16, paddingBottom: 14,
+    backgroundColor: COLORS.surface, borderBottomWidth: 1, borderBottomColor: COLORS.border,
+  },
+  headerTitle: { color: COLORS.text, fontWeight: "800", fontSize: 20 },
+  summary: { alignItems: "center", marginBottom: 20 },
+  summaryBig: { color: COLORS.primary, fontWeight: "900", fontSize: 40 },
+  summaryMuted: { color: COLORS.textMuted, fontWeight: "700", fontSize: 24 },
+  summaryLabel: { color: COLORS.textMuted, fontSize: 13, marginTop: 2 },
+  sectionTitle: { color: COLORS.textMuted, fontWeight: "800", fontSize: 12, textTransform: "uppercase", letterSpacing: 1, marginBottom: 8 },
+  card: {
+    flexDirection: "row", alignItems: "center", borderRadius: 12,
+    padding: 12, marginBottom: 8, borderWidth: 1,
+  },
+  cardUnlocked: { backgroundColor: "rgba(168,85,247,0.08)", borderColor: COLORS.primary },
+  cardLocked: { backgroundColor: COLORS.card, borderColor: COLORS.border },
+  emoji: { fontSize: 28, width: 40, textAlign: "center" },
+  emojiLocked: { opacity: 0.5 },
+  title: { color: COLORS.text, fontWeight: "700", fontSize: 14 },
+  titleLocked: { color: COLORS.textMuted },
+  desc: { color: COLORS.textMuted, fontSize: 11, marginTop: 2 },
+  barTrack: { height: 4, borderRadius: 2, backgroundColor: COLORS.border, marginTop: 6, overflow: "hidden" },
+  barFill: { height: 4, borderRadius: 2, backgroundColor: COLORS.primary },
+  right: { alignItems: "flex-end", marginLeft: 8 },
+  progressText: { color: COLORS.textMuted, fontWeight: "700", fontSize: 12 },
+  xp: { color: COLORS.primary, fontSize: 10, fontWeight: "700", marginTop: 2 },
+});

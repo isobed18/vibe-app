@@ -6,6 +6,7 @@ from user_svc.database import get_db
 from user_svc.core.auth import get_current_user
 from user_svc.core.xp import award_xp, XP_GAINS
 from user_svc.core.notifications import notify_new_follower
+from user_svc.core.achievements import evaluate_achievements
 from user_svc.models.user import User
 from user_svc.models.follow import UserFollow
 from user_svc.schemas.follow import PublicProfileOut
@@ -47,6 +48,9 @@ def follow_user(
 
     # Notification
     notify_new_follower(db, follower=current_user, following=target)
+
+    # The followed user may have crossed a follower-count badge threshold.
+    evaluate_achievements(db, target)
 
     db.commit()
     return {"followed": True, "following_id": user_id}

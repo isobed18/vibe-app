@@ -41,6 +41,11 @@ export const leaderboardApi = {
     api.get("/users/leaderboard", { params: { metric, limit } }),
 };
 
+// ── Achievements / Badges ─────────────────────────────────────────────
+export const achievementsApi = {
+  mine: () => api.get("/users/me/achievements"),
+};
+
 // ── Vibes ─────────────────────────────────────────────────────────────
 export const vibesApi = {
   current: () => api.get("/vibes/current"),

@@ -144,6 +144,9 @@ export default function ProfileScreen() {
       <View style={ps.header}>
         <Text style={ps.title}>Profile</Text>
         <View style={{ flexDirection: "row", alignItems: "center", gap: 18 }}>
+          <TouchableOpacity onPress={() => router.push("/achievements")} hitSlop={8}>
+            <Ionicons name="ribbon-outline" size={22} color={COLORS.star} />
+          </TouchableOpacity>
           <TouchableOpacity onPress={() => router.push("/leaderboard")} hitSlop={8}>
             <Ionicons name="trophy-outline" size={22} color={COLORS.star} />
           </TouchableOpacity>

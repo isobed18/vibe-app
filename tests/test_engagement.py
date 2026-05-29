@@ -102,6 +102,65 @@ class TestLeaderboard:
         assert resp.status_code in (401, 403)
 
 
+class TestAchievements:
+    def test_catalog_shape(self, client, auth_headers):
+        resp = client.get("/users/me/achievements", headers=auth_headers)
+        assert resp.status_code == 200
+        data = resp.json()
+        assert "achievements" in data
+        assert data["total_count"] == len(data["achievements"])
+        assert data["total_count"] > 0
+        a = data["achievements"][0]
+        for key in ("code", "title", "emoji", "category", "threshold", "progress", "unlocked"):
+            assert key in a
+
+    def test_requires_auth(self, client):
+        resp = client.get("/users/me/achievements")
+        assert resp.status_code in (401, 403)
+
+    def test_first_post_badge_unlocks_via_award(self, client, fresh_user):
+        """
+        A brand-new user has no badges. After the post-create XP award (which the
+        content-service fires through the internal endpoint), the 'first_post'
+        badge should be unlocked. We hit the internal endpoint directly on :8001.
+        """
+        import os
+        import httpx
+
+        user_svc = os.getenv("USER_SVC_URL", "http://localhost:8001")
+        with httpx.Client(base_url=user_svc, timeout=10.0) as ic:
+            before = client.get("/users/me/achievements", headers=fresh_user["headers"]).json()
+            first_post = next(a for a in before["achievements"] if a["code"] == "first_post")
+            assert first_post["unlocked"] is False
+
+            r = ic.post(
+                f"/internal/users/{fresh_user['user_id']}/award",
+                json={"xp": 10, "rp": 0, "reason": "post_created"},
+            )
+            assert r.status_code == 200, r.text
+            codes = [a["code"] for a in r.json().get("achievements_unlocked", [])]
+            assert "first_post" in codes
+
+            after = client.get("/users/me/achievements", headers=fresh_user["headers"]).json()
+            fp = next(a for a in after["achievements"] if a["code"] == "first_post")
+            assert fp["unlocked"] is True
+            assert after["unlocked_count"] >= 1
+
+    def test_award_is_idempotent(self, client, fresh_user):
+        """Re-awarding the same event must not re-unlock an already-earned badge."""
+        import os
+        import httpx
+
+        user_svc = os.getenv("USER_SVC_URL", "http://localhost:8001")
+        with httpx.Client(base_url=user_svc, timeout=10.0) as ic:
+            ic.post(f"/internal/users/{fresh_user['user_id']}/award",
+                    json={"xp": 10, "rp": 0, "reason": "post_created"})
+            second = ic.post(f"/internal/users/{fresh_user['user_id']}/award",
+                             json={"xp": 10, "rp": 0, "reason": "post_created"})
+            codes = [a["code"] for a in second.json().get("achievements_unlocked", [])]
+            assert "first_post" not in codes  # already unlocked, not repeated
+
+
 class TestLoginRateLimit:
     def test_repeated_failed_logins_get_throttled(self, client, fresh_user):
         """

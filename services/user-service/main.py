@@ -6,7 +6,7 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from user_svc.config import CORS_ORIGINS
 from user_svc.database import init_db
-from user_svc.routers import auth, users, follows, notifications, internal, websocket
+from user_svc.routers import auth, users, follows, notifications, internal, websocket, achievements
 from user_svc.core.middleware import LoggingMiddleware, add_exception_handlers
 
 logging.basicConfig(
@@ -52,6 +52,7 @@ app.include_router(follows.router)
 app.include_router(notifications.router)
 app.include_router(internal.router)
 app.include_router(websocket.router)
+app.include_router(achievements.router)
 
 
 @app.get("/health", tags=["ops"])

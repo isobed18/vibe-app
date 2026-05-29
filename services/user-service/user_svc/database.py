@@ -48,6 +48,8 @@ def _apply_migrations():
         ("users", "current_streak", "INTEGER DEFAULT 0"),
         ("users", "longest_streak", "INTEGER DEFAULT 0"),
         ("users", "last_active_date", "DATE"),
+        ("users", "posts_count", "INTEGER DEFAULT 0"),
+        ("users", "battle_wins", "INTEGER DEFAULT 0"),
     ]
     with engine.connect() as conn:
         for table, column, col_type in _MIGRATIONS:
@@ -63,6 +65,6 @@ def _apply_migrations():
 
 
 def init_db():
-    from user_svc.models import user, follow, notification  # noqa: F401
+    from user_svc.models import user, follow, notification, achievement  # noqa: F401
     Base.metadata.create_all(bind=engine)
     _apply_migrations()

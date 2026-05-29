@@ -13,6 +13,7 @@ from user_svc.core.ratelimit import (
     register_limiter,
 )
 from user_svc.core.streak import update_streak
+from user_svc.core.achievements import evaluate_achievements
 
 router = APIRouter(prefix="/auth", tags=["auth"])
 
@@ -58,6 +59,7 @@ def login(body: UserLogin, request: Request, db: Session = Depends(get_db)):
 
     # Advance the daily engagement streak on login.
     update_streak(db, user)
+    evaluate_achievements(db, user)
     db.commit()
     db.refresh(user)
 
@@ -107,5 +109,7 @@ def daily_check_in(
     the app can safely call this on every cold start / foreground.
     """
     result = update_streak(db, current_user)
+    # A longer streak may unlock dedication badges (streak XP may also level up).
+    result["achievements_unlocked"] = evaluate_achievements(db, current_user)
     db.commit()
     return result

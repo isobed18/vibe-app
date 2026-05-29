@@ -323,10 +323,12 @@ class TestInternalXPAward:
             assert me.status_code == 200
             before = me.json()
 
-            # Award via internal endpoint
+            # Award via internal endpoint. Use a neutral reason so this stays a
+            # focused test of the XP/RP award math — reasons like "matchup_win"
+            # also increment achievement counters and may grant bonus XP.
             award = c.post(
                 f"/internal/users/{registered_user['user_id']}/award",
-                json={"xp": 50, "rp": 25, "reason": "test_matchup_win"},
+                json={"xp": 50, "rp": 25, "reason": "test_award"},
             )
             assert award.status_code == 200
             result = award.json()

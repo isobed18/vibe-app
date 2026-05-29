@@ -20,6 +20,7 @@ from user_svc.database import get_db
 from user_svc.core.xp import award_xp
 from user_svc.core.rank import award_rank_points
 from user_svc.core.push import send_push_to_user
+from user_svc.core.achievements import evaluate_achievements
 from user_svc.models.user import User
 from user_svc.models.notification import Notification
 
@@ -91,9 +92,20 @@ def internal_award(
         if result:
             user, leveled_up = result
 
+    # Maintain lifetime counters that back achievements. Both content-service
+    # (post create) and league-service (matchup resolve) funnel through here.
+    reason = (body.reason or "").lower()
+    if "post_created" in reason or "post_create" in reason:
+        user.posts_count = (user.posts_count or 0) + 1
+    if "matchup_win" in reason or "battle_win" in reason:
+        user.battle_wins = (user.battle_wins or 0) + 1
+
     old_tier = user.rank_tier.value if hasattr(user.rank_tier, "value") else user.rank_tier
     if body.rp != 0:
         award_rank_points(db, user_id, body.rp)
+
+    # Unlock any achievements newly satisfied by the updated counters/level.
+    newly_unlocked = evaluate_achievements(db, user)
 
     db.commit()
     db.refresh(user)
@@ -109,6 +121,7 @@ def internal_award(
         "new_rank_tier": tier,
         "tier_changed": tier_changed,
         "reason": body.reason,
+        "achievements_unlocked": newly_unlocked,
     }
 
 
