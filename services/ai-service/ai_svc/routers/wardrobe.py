@@ -659,6 +659,58 @@ def complete_outfit_ot(
     return {"seed_item_id": item_id, "complements": results, "elapsed_ms": data.get("elapsed_ms")}
 
 
+def _fetch_user_gender(user_id: str) -> Optional[str]:
+    import httpx
+    from ai_svc.config import USER_SERVICE_URL
+    try:
+        r = httpx.get(f"{USER_SERVICE_URL}/internal/users", params={"ids": user_id}, timeout=3.0)
+        if r.status_code == 200:
+            return (r.json().get(user_id) or {}).get("gender")
+    except Exception:
+        pass
+    return None
+
+
+@router.get("/recommend/polyvore")
+def recommend_from_polyvore(
+    item_ids: str = Query(..., description="comma-separated wardrobe item ids to seed the outfit"),
+    target_category: str = Query("", description="desired slot for the suggestion (optional)"),
+    top_k: int = Query(8, ge=1, le=24),
+    user_id: str = Depends(get_current_user_id),
+    db: Session = Depends(get_db),
+):
+    """
+    Complete the user's partial outfit using the FULL Polyvore catalog (Outfit
+    Transformer CIR), gender-filtered. The seed is one or more of the user's own
+    wardrobe items; results are catalog items that best complement them.
+    """
+    seed_ids = [s.strip() for s in item_ids.split(",") if s.strip()]
+    if not seed_ids:
+        raise HTTPException(400, "En az bir ürün seçmelisin.")
+    seeds = db.query(WardrobeItem).filter(
+        WardrobeItem.user_id == user_id, WardrobeItem.id.in_(seed_ids)
+    ).all()
+    if not seeds:
+        raise HTTPException(404, "Seçilen ürünler bulunamadı.")
+
+    gender = _fetch_user_gender(user_id) or "female"
+    payload = {
+        "seed_items": _ot_items_payload(user_id, seeds),
+        "gender": gender,
+        "target_category": target_category,
+        "top_k": top_k,
+    }
+    if not payload["seed_items"]:
+        raise HTTPException(400, "Ürün görselleri okunamadı.")
+    data = _ot_helper_post("/wardrobe/ot/complete-polyvore", payload)
+    return {
+        "gender": gender,
+        "seed_item_ids": seed_ids,
+        "suggestions": data.get("results", []),
+        "elapsed_ms": data.get("elapsed_ms"),
+    }
+
+
 @router.get("/styles")
 def list_styles():
     """Return available style groups for outfit suggestions."""

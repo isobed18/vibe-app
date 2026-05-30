@@ -64,7 +64,7 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--polyvore-dir", default="D:/projects/polyvore_outfits")
     ap.add_argument("--out", default=None, help="output dir (default: <polyvore>/precomputed_ot)")
-    ap.add_argument("--limit", type=int, default=0, help="0 = all items")
+    ap.add_argument("--per-gender", type=int, default=2000, help="max items per gender (0 = all)")
     ap.add_argument("--batch", type=int, default=64)
     args = ap.parse_args()
 
@@ -81,37 +81,39 @@ def main():
     meta = load_metadata(polyvore_dir)
     print(f"categories: {len(cats)} | items in metadata: {len(meta)}")
 
-    # Resolve every item to (image_path, gender, slot).
-    rows = []
+    # Resolve items per gender (balanced), capping each gender at --per-gender.
+    per_gender = args.per_gender if args.per_gender else 10 ** 9
+    rows_by_gender = {"male": [], "female": []}
     for item_id, info in meta.items():
         cid = str(info.get("category_id") or info.get("semantic_category") or "")
         cat = cats.get(cid)
         if not cat:
             continue
+        g = cat["gender"]
+        if len(rows_by_gender[g]) >= per_gender:
+            if all(len(v) >= per_gender for v in rows_by_gender.values()):
+                break
+            continue
         img = images_dir / f"{item_id}.jpg"
         if not img.exists():
             continue
-        rows.append({
+        rows_by_gender[g].append({
             "item_id": str(item_id),
-            "gender": cat["gender"],
+            "gender": g,
             "category": cat["main"],
             "slot": normalize_category(cat["main"] or cat["sub"]),
             "image": str(img),
             "description": cat["sub"],
         })
-        if args.limit and len(rows) >= args.limit:
-            break
-    print(f"resolved {len(rows)} items with images")
+    print(f"resolved male={len(rows_by_gender['male'])} female={len(rows_by_gender['female'])}")
 
     eng = OutfitTransformerEngine()
 
-    for gender in ("male", "female"):
-        grp = [r for r in rows if r["gender"] == gender]
+    for gender, grp in rows_by_gender.items():
         if not grp:
             print(f"[{gender}] no items, skipping")
             continue
         print(f"[{gender}] embedding {len(grp)} items...")
-        # Load images lazily per batch to keep memory bounded.
         embs = []
         for i in range(0, len(grp), args.batch):
             batch = grp[i:i + args.batch]
@@ -126,7 +128,7 @@ def main():
         np.save(out_dir / f"polyvore_{gender}_embeddings.npy", mat)
         with open(out_dir / f"polyvore_{gender}_manifest.json", "w", encoding="utf-8") as f:
             json.dump([{k: r[k] for k in ("item_id", "gender", "category", "slot", "image")} for r in grp], f)
-        print(f"\n[{gender}] saved {mat.shape} → {out_dir}")
+        print(f"\n[{gender}] saved {mat.shape} -> {out_dir}")
 
     print("Done. Point the recommender at", out_dir)
 

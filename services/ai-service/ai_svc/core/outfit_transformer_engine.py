@@ -241,6 +241,79 @@ class OutfitTransformerEngine:
             for combo, score in ranked
         ]
 
+    # Cache of loaded Polyvore indices: {(index_dir, gender): (emb, manifest)}
+    _poly_cache: Dict[tuple, tuple] = {}
+
+    def _load_polyvore_index(self, index_dir: str, gender: str):
+        import json
+        import numpy as np
+        key = (index_dir, gender)
+        if key in self._poly_cache:
+            return self._poly_cache[key]
+        d = Path(index_dir)
+        emb_path = d / f"polyvore_{gender}_embeddings.npy"
+        man_path = d / f"polyvore_{gender}_manifest.json"
+        if not emb_path.exists() or not man_path.exists():
+            raise FileNotFoundError(
+                f"Polyvore index for '{gender}' not found in {index_dir}. "
+                "Build it with scripts/polyvore_ingest.py"
+            )
+        emb = np.load(str(emb_path)).astype("float32")
+        manifest = json.loads(man_path.read_text(encoding="utf-8"))
+        self._poly_cache[key] = (emb, manifest)
+        return emb, manifest
+
+    def complete_from_polyvore(
+        self, seed_items: List[dict], gender: str, index_dir: str,
+        target_category: str = "", top_k: int = 8,
+    ) -> List[dict]:
+        """
+        CIR over the FULL Polyvore catalog (the model's headline capability):
+        build the target-item embedding from the seed outfit (+ target category)
+        and KNN-search it against the pre-embedded, gender-filtered catalog.
+
+        Returns [{item_id, score, image, category, name}] where `image` is the
+        source path from the manifest (the caller serves/copies it).
+        """
+        if not seed_items:
+            return []
+        import numpy as np
+        self._ensure_imports()
+        torch = self._torch
+        model = self._get_model("complementary")
+        ComplQuery = self._datatypes.FashionComplementaryQuery
+
+        emb, manifest = self._load_polyvore_index(index_dir, gender)
+        if emb.shape[0] == 0:
+            return []
+
+        # Optionally restrict candidates to the target slot.
+        tgt = normalize_category(target_category) if target_category else None
+        idxs = list(range(len(manifest)))
+        if tgt:
+            idxs = [i for i in idxs if manifest[i].get("slot") == tgt] or idxs
+
+        seed = self._to_items(seed_items)
+        with torch.no_grad():
+            q = model.embed_query(
+                [ComplQuery(outfit=seed, category=tgt or "Unknown")],
+                use_precomputed_embedding=False,
+            ).squeeze(0).detach().cpu().numpy()  # [D]
+
+        cand = emb[idxs]                          # [N, D]
+        sims = cand @ q                           # cosine (both L2-normalized)
+        order = np.argsort(-sims)[:top_k]
+        out = []
+        for o in order:
+            mi = manifest[idxs[int(o)]]
+            out.append({
+                "item_id": mi.get("item_id"),
+                "score": round(float(sims[int(o)]), 4),
+                "image": mi.get("image"),
+                "category": mi.get("category") or mi.get("slot"),
+            })
+        return out
+
     def complete_outfit(
         self, seed_items: List[dict], candidate_items: List[dict],
         target_category: str = "", top_k: int = 5,

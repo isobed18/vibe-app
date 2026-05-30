@@ -152,6 +152,12 @@ class OTCompleteRequest(BaseModel):
     target_category: str = ""
     top_k: int = 5
 
+class OTPolyvoreRequest(BaseModel):
+    seed_items: list[OTItem]
+    gender: str = "female"
+    target_category: str = ""
+    top_k: int = 8
+
 class OTListResponse(BaseModel):
     results: list[dict]
     elapsed_ms: float
@@ -317,6 +323,44 @@ def ot_complete(req: OTCompleteRequest):
     except Exception as exc:
         logger.exception("ot_complete failed")
         raise HTTPException(500, f"Outfit Transformer complete failed: {exc}")
+    return OTListResponse(results=results, elapsed_ms=round((time.perf_counter() - t0) * 1000, 1))
+
+
+@app.post("/wardrobe/ot/complete-polyvore", response_model=OTListResponse)
+def ot_complete_polyvore(req: OTPolyvoreRequest):
+    """CIR over the full gender-filtered Polyvore catalog (KNN), images served."""
+    import os as _os
+    import shutil
+    t0 = time.perf_counter()
+    eng = get_ot_engine()
+    index_dir = _os.getenv("POLYVORE_OT_INDEX", "D:/projects/polyvore_outfits/precomputed_ot")
+    # Served dir is shared into the ai-service container as /ai/polyvore-images.
+    rec_dir = PROJECT_ROOT / "services" / "ai-service" / "data" / "polyvore_swipe" / "_rec"
+    rec_dir.mkdir(parents=True, exist_ok=True)
+    try:
+        seed = _items_with_images(req.seed_items)
+        results = eng.complete_from_polyvore(
+            seed, gender=req.gender, index_dir=index_dir,
+            target_category=req.target_category, top_k=req.top_k,
+        )
+    except FileNotFoundError as exc:
+        raise HTTPException(404, str(exc))
+    except Exception as exc:
+        logger.exception("ot_complete_polyvore failed")
+        raise HTTPException(500, f"Outfit Transformer Polyvore CIR failed: {exc}")
+
+    # Copy each recommended image into the served dir and rewrite to a URL.
+    for r in results:
+        src = r.pop("image", None)
+        iid = r.get("item_id")
+        if src and iid:
+            try:
+                dst = rec_dir / f"{iid}.jpg"
+                if not dst.exists():
+                    shutil.copy(src, dst)
+                r["image_url"] = f"/ai/polyvore-images/_rec/{iid}.jpg"
+            except Exception:
+                r["image_url"] = None
     return OTListResponse(results=results, elapsed_ms=round((time.perf_counter() - t0) * 1000, 1))
 
 

@@ -131,6 +131,11 @@ export const wardrobeApi = {
     api.get("/ai/wardrobe/recommend", { params: { top_k }, timeout: 90000 }),
   completeLook: (item_id: string, top_k = 5) =>
     api.get("/ai/wardrobe/recommend/complete", { params: { item_id, top_k }, timeout: 90000 }),
+  // CIR over the FULL Polyvore catalog (gender-filtered). Seed = your item ids.
+  recommendFromPolyvore: (item_ids: string[], target_category = "", top_k = 8) =>
+    api.get("/ai/wardrobe/recommend/polyvore", {
+      params: { item_ids: item_ids.join(","), target_category, top_k }, timeout: 90000,
+    }),
   react: (outfit_hash: string, reaction: "saved" | "rejected", item_ids: string, style?: string, combined_score?: number) =>
     api.post("/ai/wardrobe/react", null, { params: { outfit_hash, reaction, item_ids, style, combined_score } }),
   saved: () => api.get("/ai/wardrobe/saved"),
