@@ -24,6 +24,8 @@ class User(Base):
     password_hash = Column(String(255), nullable=False)
     avatar_url = Column(String(500), nullable=True)
     bio = Column(Text, nullable=True)
+    # "male" | "female" | None — used to gender-filter Polyvore recommendations.
+    gender = Column(String(10), nullable=True)
     total_points = Column(Integer, default=0, nullable=False)
     is_admin = Column(Boolean, default=False, nullable=False)
     is_active = Column(Boolean, default=True, nullable=False)

@@ -61,6 +61,7 @@ def _apply_migrations():
         ("users", "last_battle_date", "DATE"),
         ("users", "weekly_battle_wins", "INTEGER DEFAULT 0"),
         ("users", "last_ranked_at", "TIMESTAMP"),
+        ("users", "gender", "VARCHAR(10)"),
     ]
     with engine.connect() as conn:
         for table, column, col_type in _MIGRATIONS:

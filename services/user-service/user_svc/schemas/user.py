@@ -3,10 +3,30 @@ from typing import Optional
 from datetime import datetime
 
 
+def _normalize_gender(v):
+    if v is None:
+        return None
+    g = str(v).strip().lower()
+    if g in ("male", "m", "erkek"):
+        return "male"
+    if g in ("female", "f", "kadın", "kadin", "woman"):
+        return "female"
+    if g in ("", "none", "unspecified", "other"):
+        return None
+    raise ValueError("gender must be 'male' or 'female'")
+
+
 class UserRegister(BaseModel):
     username: str
     email: EmailStr
     password: str
+    # Used to gender-filter Polyvore recommendations. Optional at signup.
+    gender: Optional[str] = None
+
+    @field_validator("gender")
+    @classmethod
+    def gender_valid(cls, v):
+        return _normalize_gender(v)
 
     @field_validator("username")
     @classmethod
@@ -33,6 +53,12 @@ class UserLogin(BaseModel):
 class UserUpdate(BaseModel):
     bio: Optional[str] = None
     avatar_url: Optional[str] = None
+    gender: Optional[str] = None
+
+    @field_validator("gender")
+    @classmethod
+    def gender_valid(cls, v):
+        return _normalize_gender(v)
 
 
 class UserOut(BaseModel):
@@ -57,6 +83,7 @@ class UserOut(BaseModel):
     battle_wins: int = 0
     weekly_battle_wins: int = 0
     posts_count: int = 0
+    gender: Optional[str] = None
     is_admin: bool
     created_at: datetime
 

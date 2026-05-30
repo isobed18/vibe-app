@@ -34,6 +34,7 @@ def register(body: UserRegister, db: Session = Depends(get_db)):
         username=body.username,
         email=body.email,
         password_hash=hash_password(body.password),
+        gender=body.gender,
     )
     db.add(user)
     db.commit()
@@ -78,6 +79,8 @@ def update_me(body: UserUpdate, current_user: User = Depends(get_current_user), 
         current_user.bio = body.bio
     if body.avatar_url is not None:
         current_user.avatar_url = body.avatar_url
+    if body.gender is not None:
+        current_user.gender = body.gender
     db.commit()
     db.refresh(current_user)
     return current_user

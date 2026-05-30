@@ -28,11 +28,13 @@ def update_me(
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    """Update the current user's bio and/or avatar_url."""
+    """Update the current user's bio, avatar_url and/or gender."""
     if body.bio is not None:
         current_user.bio = body.bio
     if body.avatar_url is not None:
         current_user.avatar_url = body.avatar_url
+    if body.gender is not None:
+        current_user.gender = body.gender
     db.commit()
     db.refresh(current_user)
     return current_user
@@ -145,6 +147,10 @@ def get_user(
         "rank_points": user.rank_points,
         "followers_count": user.followers_count,
         "following_count": user.following_count,
+        "post_streak": user.post_streak or 0,
+        "longest_post_streak": user.longest_post_streak or 0,
+        "battle_streak": user.battle_streak or 0,
+        "longest_battle_streak": user.longest_battle_streak or 0,
         "is_following": is_following,
         "created_at": user.created_at,
     }

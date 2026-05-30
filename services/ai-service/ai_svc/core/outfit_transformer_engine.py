@@ -141,6 +141,24 @@ class OutfitTransformerEngine:
             ))
         return out
 
+    def embed_items(self, items: List[dict], chunk: int = 32):
+        """
+        Return an (N, D) float32 numpy array of per-item embeddings (the same
+        space embed_query produces, so dot-product = compatibility). Used to
+        precompute the Polyvore index and to embed wardrobe items.
+        """
+        import numpy as np
+        self._ensure_imports()
+        torch = self._torch
+        model = self._get_model("complementary")
+        out = []
+        with torch.no_grad():
+            for i in range(0, len(items), chunk):
+                fitems = self._to_items(items[i:i + chunk])
+                emb = model.embed_item(fitems, use_precomputed_embedding=False)
+                out.append(emb.detach().cpu().numpy())
+        return np.concatenate(out, axis=0).astype("float32") if out else np.zeros((0, 128), "float32")
+
     # ── operations ────────────────────────────────────────────────────────
     def score_outfit(self, items: List[dict]) -> float:
         """Compatibility score in [0,1] for a set of items worn together."""

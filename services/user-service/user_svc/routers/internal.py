@@ -68,6 +68,7 @@ def internal_batch_users(
             "avatar_url": u.avatar_url,
             "rank_tier": u.rank_tier.value if hasattr(u.rank_tier, "value") else u.rank_tier,
             "rank_points": u.rank_points,
+            "gender": u.gender,
         }
         for u in users
     }
