@@ -24,6 +24,8 @@ class SwipeItem(Base):
     price = Column(Float, nullable=True)
     source = Column(String, default="scraped")
     source_url = Column(String, nullable=True)
+    # "male" | "female" | "unisex" | None — for gender-filtered swipe decks.
+    gender = Column(String, nullable=True)
     created_at = Column(DateTime, default=lambda: datetime.now(timezone.utc))
 
     actions = relationship("SwipeAction", back_populates="item")

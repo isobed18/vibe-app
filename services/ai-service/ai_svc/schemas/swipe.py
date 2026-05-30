@@ -22,6 +22,7 @@ class SwipeItemOut(BaseModel):
     season: Optional[str] = None
     formality: Optional[float] = None
     price: Optional[float] = None
+    gender: Optional[str] = None
 
     model_config = {"from_attributes": True}
 

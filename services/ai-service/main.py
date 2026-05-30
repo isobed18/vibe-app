@@ -168,6 +168,11 @@ WARDROBE_UPLOADS_DIR = Path("data/wardrobe_uploads")
 WARDROBE_UPLOADS_DIR.mkdir(parents=True, exist_ok=True)
 app.mount("/ai/wardrobe-uploads", StaticFiles(directory=str(WARDROBE_UPLOADS_DIR)), name="wardrobe-uploads")
 
+# Polyvore swipe images (gender-tagged deck).
+POLYVORE_SWIPE_DIR = Path("data/polyvore_swipe")
+POLYVORE_SWIPE_DIR.mkdir(parents=True, exist_ok=True)
+app.mount("/ai/polyvore-images", StaticFiles(directory=str(POLYVORE_SWIPE_DIR)), name="polyvore-images")
+
 app.include_router(swipe.router)
 app.include_router(ai.router)
 app.include_router(vibe_check.router)

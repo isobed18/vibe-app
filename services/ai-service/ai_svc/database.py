@@ -34,7 +34,23 @@ def get_db():
         db.close()
 
 
+def _apply_migrations():
+    """Idempotent SQLite column adds for iterative dev."""
+    if not DATABASE_URL.startswith("sqlite"):
+        return
+    from sqlalchemy import text
+    migrations = [("swipe_items", "gender", "VARCHAR")]
+    with engine.connect() as conn:
+        for table, col, col_type in migrations:
+            try:
+                conn.execute(text(f"ALTER TABLE {table} ADD COLUMN {col} {col_type}"))
+                conn.commit()
+            except Exception:
+                pass  # already exists
+
+
 def init_db():
     from ai_svc.models import swipe  # noqa: F401
     from ai_svc.models import wardrobe  # noqa: F401
     Base.metadata.create_all(bind=engine)
+    _apply_migrations()
