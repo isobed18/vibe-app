@@ -15,7 +15,7 @@ import {
 } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 import * as ImagePicker from "expo-image-picker";
-import { useFocusEffect } from "expo-router";
+import { useFocusEffect, useRouter } from "expo-router";
 import { COLORS, normalizeMediaUrl } from "../../src/constants/config";
 import { wardrobeApi } from "../../src/services/api";
 import { useSettings } from "../../src/context/SettingsContext";
@@ -202,16 +202,12 @@ function OutfitModal({
   const { colors } = useSettings();
   const m = getRecStyles(colors);
 
-  type Mode = "outfits" | "withItem" | "complete" | "polyvore";
-  const [mode, setMode] = useState<Mode>("outfits");
   const [outfits, setOutfits] = useState<any[]>([]);
-  const [itemsOut, setItemsOut] = useState<any[]>([]);
   const [loading, setLoading] = useState(false);
   const [msgIdx, setMsgIdx] = useState(0);
 
   const thumb = (url?: string | null) => (url ? normalizeMediaUrl(url) ?? url : undefined);
   const byId = (id: string) => items.find((i) => i.id === id);
-  const isOutfitView = mode === "outfits" || mode === "withItem";
 
   useEffect(() => {
     if (!loading) return;
@@ -219,30 +215,15 @@ function OutfitModal({
     return () => clearInterval(t);
   }, [loading]);
 
-  const run = useCallback(async (which: Mode) => {
+  const run = useCallback(async () => {
     setLoading(true);
     setOutfits([]);
-    setItemsOut([]);
     setMsgIdx(0);
     try {
-      if (which === "outfits") {
-        const { data } = await wardrobeApi.recommendOutfits(8);
-        setOutfits(data.recommendations ?? []);
-      } else if (which === "withItem" && completeItemId) {
-        // Best outfits from your wardrobe that INCLUDE the tapped item.
-        const { data } = await wardrobeApi.recommendOutfits(8, completeItemId);
-        setOutfits(data.recommendations ?? []);
-      } else if (which === "complete" && completeItemId) {
-        const { data } = await wardrobeApi.completeLook(completeItemId, 8);
-        setItemsOut((data.complements ?? []).map((c: any) => ({
-          score: c.score, image_url: c.item?.image_url, label: c.item?.label, name: c.item?.name,
-        })));
-      } else if (which === "polyvore" && completeItemId) {
-        const { data } = await wardrobeApi.recommendFromPolyvore([completeItemId], "", 12);
-        setItemsOut((data.suggestions ?? []).map((sgg: any) => ({
-          score: sgg.score, image_url: sgg.image_url, label: sgg.category, name: "",
-        })));
-      }
+      // Best outfits from the wardrobe — constrained to INCLUDE the tapped item
+      // when one was selected.
+      const { data } = await wardrobeApi.recommendOutfits(8, completeItemId);
+      setOutfits(data.recommendations ?? []);
     } catch {
       Alert.alert("Hata", "Öneri alınamadı (model çalışıyor mu?)");
     } finally {
@@ -252,15 +233,8 @@ function OutfitModal({
 
   useEffect(() => {
     if (!visible) return;
-    const initial: Mode = completeItemId ? "withItem" : "outfits";
-    setMode(initial);
-    run(initial);
+    run();
   }, [visible, completeItemId, run]);
-
-  const switchMode = (next: Mode) => {
-    setMode(next);
-    run(next);
-  };
 
   return (
     <Modal visible={visible} animationType="slide" presentationStyle="pageSheet">
@@ -270,18 +244,6 @@ function OutfitModal({
           <TouchableOpacity onPress={onClose}><Ionicons name="close" size={26} color={colors.text} /></TouchableOpacity>
         </View>
 
-        <View style={m.tabs}>
-          {completeItemId ? (
-            <>
-              <ModeTab label="Bu Parçayla Kombinler" active={mode === "withItem"} onPress={() => switchMode("withItem")} c={colors} />
-              <ModeTab label="Parça Öner" active={mode === "complete"} onPress={() => switchMode("complete")} c={colors} />
-              <ModeTab label="Polyvore" active={mode === "polyvore"} onPress={() => switchMode("polyvore")} c={colors} />
-            </>
-          ) : (
-            <ModeTab label="Dolabımdan Kombin" active onPress={() => {}} c={colors} />
-          )}
-        </View>
-
         {loading ? (
           <View style={m.loadingWrap}>
             <ActivityIndicator color={colors.primary} size="large" />
@@ -289,13 +251,13 @@ function OutfitModal({
           </View>
         ) : (
           <ScrollView contentContainerStyle={{ padding: 16, paddingBottom: 40 }}>
-            {isOutfitView && completeItemId && byId(completeItemId) && (
+            {completeItemId && byId(completeItemId) && (
               <View style={m.seedRow}>
                 <Image source={{ uri: thumb(byId(completeItemId)!.image_url) }} style={m.seedThumb} />
                 <Text style={m.seedText}>Bu parçanın olduğu en iyi kombinler</Text>
               </View>
             )}
-            {isOutfitView && outfits.map((o, i) => (
+            {outfits.map((o, i) => (
               <View key={i} style={m.outfitCard}>
                 <View style={m.scoreChip}><Text style={m.scoreChipText}>Uyum {Math.round((o.score ?? 0) * 100)}%</Text></View>
                 <View style={m.outfitRow}>
@@ -308,46 +270,11 @@ function OutfitModal({
                 </View>
               </View>
             ))}
-            {isOutfitView && !outfits.length && <Text style={m.empty}>Kombin önerisi için en az bir üst ve alt gerekli.</Text>}
-
-            {!isOutfitView && (
-              <>
-                {completeItemId && byId(completeItemId) && (
-                  <View style={m.seedRow}>
-                    <Image source={{ uri: thumb(byId(completeItemId)!.image_url) }} style={m.seedThumb} />
-                    <Text style={m.seedText}>
-                      {mode === "polyvore" ? "Bunu Polyvore katalogundan tamamlıyoruz" : "Bunu dolabından tamamlıyoruz"}
-                    </Text>
-                  </View>
-                )}
-                <View style={m.grid}>
-                  {itemsOut.map((it, i) => (
-                    <View key={i} style={m.gridCard}>
-                      <Image source={{ uri: thumb(it.image_url) }} style={m.gridThumb} />
-                      <View style={m.gridScore}><Text style={m.gridScoreText}>{(it.score ?? 0).toFixed(1)}</Text></View>
-                      {it.label ? <Text style={m.itemLabel} numberOfLines={1}>{it.label}</Text> : null}
-                    </View>
-                  ))}
-                </View>
-                {!itemsOut.length && <Text style={m.empty}>Öneri bulunamadı.</Text>}
-              </>
-            )}
+            {!outfits.length && <Text style={m.empty}>Kombin önerisi için en az bir üst ve alt gerekli.</Text>}
           </ScrollView>
         )}
       </View>
     </Modal>
-  );
-}
-
-function ModeTab({ label, active, onPress, c }: { label: string; active: boolean; onPress: () => void; c: any }) {
-  return (
-    <TouchableOpacity
-      style={[{ flex: 1, paddingVertical: 10, borderRadius: 10, alignItems: "center", borderWidth: 1, borderColor: c.border },
-        active && { backgroundColor: "rgba(168,85,247,0.12)", borderColor: c.primary }]}
-      onPress={onPress}
-    >
-      <Text style={{ color: active ? c.primary : c.textMuted, fontWeight: "700", fontSize: 13 }}>{label}</Text>
-    </TouchableOpacity>
   );
 }
 
@@ -653,6 +580,7 @@ function TryOnSection({ items }: { items: WardrobeItem[] }) {
 export default function WardrobeScreen() {
   const { colors, t } = useSettings();
   const s = getStylesS(colors);
+  const router = useRouter();
 
   const [activeTab, setActiveTab] = useState<"closet" | "tryon">("closet");
   const [items, setItems] = useState<WardrobeItem[]>([]);
@@ -714,10 +642,16 @@ export default function WardrobeScreen() {
           <Text style={s.title}>{t("wardrobe")}</Text>
           <Text style={s.subtitle}>{items.length} {t("items")}</Text>
         </View>
-        <TouchableOpacity style={s.outfitBtn} onPress={() => { setCompleteItemId(undefined); setOutfitVisible(true); }}>
-          <Ionicons name="sparkles" size={16} color={colors.primary} />
-          <Text style={s.outfitBtnText}>{t("get_outfit")}</Text>
-        </TouchableOpacity>
+        <View style={{ flexDirection: "row", gap: 8 }}>
+          <TouchableOpacity style={s.outfitBtn} onPress={() => router.push("/create-outfit")}>
+            <Ionicons name="construct" size={16} color={colors.primary} />
+            <Text style={s.outfitBtnText}>Oluştur</Text>
+          </TouchableOpacity>
+          <TouchableOpacity style={s.outfitBtn} onPress={() => { setCompleteItemId(undefined); setOutfitVisible(true); }}>
+            <Ionicons name="sparkles" size={16} color={colors.primary} />
+            <Text style={s.outfitBtnText}>{t("get_outfit")}</Text>
+          </TouchableOpacity>
+        </View>
       </View>
 
       {/* Segment Bar (Closet vs Try-On) */}
@@ -874,7 +808,7 @@ const getStylesS = (colors: any) =>
       backgroundColor: "rgba(168,85,247,0.08)",
     },
     outfitBtnText: { color: colors.primary, fontWeight: "700", fontSize: 14 },
-    filterScroll: { maxHeight: 52, backgroundColor: colors.surface, borderBottomWidth: 1, borderBottomColor: colors.border },
+    filterScroll: { height: 52, flexGrow: 0, flexShrink: 0, backgroundColor: colors.surface, borderBottomWidth: 1, borderBottomColor: colors.border },
     filterChip: {
       paddingHorizontal: 12,
       paddingVertical: 6,

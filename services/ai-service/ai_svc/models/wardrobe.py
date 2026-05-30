@@ -38,6 +38,18 @@ class OutfitReaction(Base):
     created_at = Column(DateTime, default=lambda: datetime.now(timezone.utc))
 
 
+class SavedOutfit(Base):
+    """A user-composed outfit (their own combination), with a compatibility score."""
+    __tablename__ = "saved_outfits"
+
+    id = Column(String, primary_key=True, default=lambda: str(uuid.uuid4()))
+    user_id = Column(String, nullable=False, index=True)
+    name = Column(String(120), nullable=True)
+    item_ids = Column(Text, nullable=False)               # JSON list of wardrobe item IDs
+    score = Column(Float, nullable=True)                  # OT compatibility score [0,1]
+    created_at = Column(DateTime, default=lambda: datetime.now(timezone.utc))
+
+
 class TryOnUsage(Base):
     """Tracks user daily TryOn usage limits."""
     __tablename__ = "tryon_usages"

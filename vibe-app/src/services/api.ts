@@ -139,6 +139,19 @@ export const wardrobeApi = {
     api.get("/ai/wardrobe/recommend/polyvore", {
       params: { item_ids: item_ids.join(","), target_category, top_k }, timeout: 90000,
     }),
+  // Fill one slot of a composed outfit from wardrobe (FITB) or polyvore (CIR).
+  fillSlot: (slot: string, seedIds: string[], source: "wardrobe" | "polyvore" = "wardrobe", top_k = 8) =>
+    api.get("/ai/wardrobe/fill-slot", {
+      params: { slot, seed: seedIds.join(","), source, top_k }, timeout: 90000,
+    }),
+  // Compatibility score for a composed outfit.
+  scoreOutfit: (item_ids: string[]) =>
+    api.post("/ai/wardrobe/score", { item_ids }, { timeout: 90000 }),
+  // Save / list / delete user-composed outfits.
+  saveOutfit: (item_ids: string[], name?: string) =>
+    api.post("/ai/wardrobe/outfits", { item_ids, name }, { timeout: 90000 }),
+  listOutfits: () => api.get("/ai/wardrobe/outfits"),
+  deleteOutfit: (id: string) => api.delete(`/ai/wardrobe/outfits/${id}`),
   react: (outfit_hash: string, reaction: "saved" | "rejected", item_ids: string, style?: string, combined_score?: number) =>
     api.post("/ai/wardrobe/react", null, { params: { outfit_hash, reaction, item_ids, style, combined_score } }),
   saved: () => api.get("/ai/wardrobe/saved"),

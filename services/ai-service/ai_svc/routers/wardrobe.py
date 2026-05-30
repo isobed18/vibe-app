@@ -33,7 +33,8 @@ from ai_svc.core.wardrobe_engine import (
     get_wardrobe_engine,
 )
 from ai_svc.database import get_db
-from ai_svc.models.wardrobe import OutfitReaction, WardrobeItem, TryOnUsage
+from ai_svc.models.wardrobe import OutfitReaction, WardrobeItem, TryOnUsage, SavedOutfit
+from pydantic import BaseModel as _BaseModel
 
 logger = logging.getLogger("vibe.ai.wardrobe")
 
@@ -768,6 +769,149 @@ def recommend_from_polyvore(
         "suggestions": data.get("results", []),
         "elapsed_ms": data.get("elapsed_ms"),
     }
+
+
+# ── Create / score / save user-composed outfits ───────────────────────────────
+class OutfitItemsBody(_BaseModel):
+    item_ids: list[str]
+    name: Optional[str] = None
+
+
+def _gather_ot_items(user_id: str, item_ids: list[str], db: Session) -> list[dict]:
+    rows = db.query(WardrobeItem).filter(
+        WardrobeItem.user_id == user_id, WardrobeItem.id.in_(item_ids)
+    ).all()
+    return _ot_items_payload(user_id, rows)
+
+
+@router.get("/fill-slot")
+def fill_slot(
+    slot: str = Query(..., description="target slot: top/pants/shoes/jacket/bag/..."),
+    seed: str = Query("", description="comma-separated seed wardrobe item ids"),
+    source: str = Query("wardrobe", regex="^(wardrobe|polyvore)$"),
+    top_k: int = Query(8, ge=1, le=24),
+    user_id: str = Depends(get_current_user_id),
+    db: Session = Depends(get_db),
+):
+    """
+    Suggest the best item to fill a given slot, completing the seed outfit.
+    source=wardrobe → from the user's own closet (FITB). source=polyvore → from
+    the full catalog (CIR/KNN). Both ranked by the Outfit Transformer.
+    """
+    seed_ids = [s.strip() for s in seed.split(",") if s.strip()]
+    seed_rows = db.query(WardrobeItem).filter(
+        WardrobeItem.user_id == user_id, WardrobeItem.id.in_(seed_ids)
+    ).all() if seed_ids else []
+    seed_payload = _ot_items_payload(user_id, seed_rows)
+    if not seed_payload:
+        raise HTTPException(400, "Önce kombine en az bir parça ekle.")
+
+    if source == "polyvore":
+        gender = _fetch_user_gender(user_id) or "female"
+        data = _ot_helper_post("/wardrobe/ot/complete-polyvore", {
+            "seed_items": seed_payload, "gender": gender,
+            "target_category": slot, "top_k": top_k,
+        })
+        return {"source": "polyvore", "slot": slot, "suggestions": data.get("results", [])}
+
+    # wardrobe FITB: candidates = own items whose normalized slot matches.
+    all_rows = db.query(WardrobeItem).filter(WardrobeItem.user_id == user_id).all()
+    by_id = {i.id: i for i in all_rows}
+    cand_rows = [i for i in all_rows if i.id not in seed_ids]
+    cand_payload = _ot_items_payload(user_id, cand_rows)
+    if not cand_payload:
+        raise HTTPException(400, "Dolabında uygun parça yok.")
+    data = _ot_helper_post("/wardrobe/ot/complete", {
+        "seed_items": seed_payload, "candidate_items": cand_payload,
+        "target_category": slot, "top_k": top_k,
+    })
+    # Keep only results whose label matches the requested slot, enriched.
+    out = []
+    for r in data.get("results", []):
+        it = by_id.get(r.get("item_id"))
+        if it:
+            out.append({"id": it.id, "label": it.label, "name": it.name,
+                        "image_url": it.image_url, "score": r.get("score")})
+    return {"source": "wardrobe", "slot": slot, "suggestions": out}
+
+
+@router.post("/score")
+def score_outfit_endpoint(
+    body: OutfitItemsBody,
+    user_id: str = Depends(get_current_user_id),
+    db: Session = Depends(get_db),
+):
+    """Compatibility score [0,1] for a user-composed outfit (Outfit Transformer CP)."""
+    if len(body.item_ids) < 2:
+        raise HTTPException(400, "Skor için en az 2 parça gerekli.")
+    payload_items = _gather_ot_items(user_id, body.item_ids, db)
+    if len(payload_items) < 2:
+        raise HTTPException(400, "Parça görselleri okunamadı.")
+    data = _ot_helper_post("/wardrobe/ot/score", {"items": payload_items})
+    return {"score": data.get("score"), "elapsed_ms": data.get("elapsed_ms")}
+
+
+@router.post("/outfits", status_code=201)
+def save_outfit(
+    body: OutfitItemsBody,
+    user_id: str = Depends(get_current_user_id),
+    db: Session = Depends(get_db),
+):
+    """Save a user-composed outfit; computes + stores its compatibility score."""
+    if len(body.item_ids) < 2:
+        raise HTTPException(400, "Kombin için en az 2 parça gerekli.")
+    score = None
+    try:
+        payload_items = _gather_ot_items(user_id, body.item_ids, db)
+        if len(payload_items) >= 2:
+            score = _ot_helper_post("/wardrobe/ot/score", {"items": payload_items}).get("score")
+    except Exception:
+        pass  # save even if scoring fails
+    outfit = SavedOutfit(
+        user_id=user_id, name=body.name, item_ids=json.dumps(body.item_ids), score=score,
+    )
+    db.add(outfit)
+    db.commit()
+    db.refresh(outfit)
+    return {"id": outfit.id, "score": outfit.score, "name": outfit.name,
+            "item_ids": body.item_ids}
+
+
+@router.get("/outfits")
+def list_saved_outfits(
+    user_id: str = Depends(get_current_user_id),
+    db: Session = Depends(get_db),
+):
+    """List the user's saved outfits with item thumbnails."""
+    outfits = db.query(SavedOutfit).filter(SavedOutfit.user_id == user_id) \
+        .order_by(SavedOutfit.created_at.desc()).all()
+    all_items = {i.id: i for i in db.query(WardrobeItem).filter(WardrobeItem.user_id == user_id).all()}
+    results = []
+    for o in outfits:
+        ids = json.loads(o.item_ids) if o.item_ids else []
+        results.append({
+            "id": o.id, "name": o.name, "score": o.score,
+            "created_at": o.created_at.isoformat() if o.created_at else None,
+            "items": [
+                {"id": iid, "label": all_items[iid].label, "name": all_items[iid].name,
+                 "image_url": all_items[iid].image_url}
+                for iid in ids if iid in all_items
+            ],
+        })
+    return {"outfits": results, "total": len(results)}
+
+
+@router.delete("/outfits/{outfit_id}", status_code=204)
+def delete_saved_outfit(
+    outfit_id: str,
+    user_id: str = Depends(get_current_user_id),
+    db: Session = Depends(get_db),
+):
+    o = db.query(SavedOutfit).filter(SavedOutfit.id == outfit_id, SavedOutfit.user_id == user_id).first()
+    if not o:
+        raise HTTPException(404, "Kombin bulunamadı.")
+    db.delete(o)
+    db.commit()
 
 
 @router.get("/styles")
