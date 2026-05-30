@@ -57,7 +57,17 @@ model and exposes:
    (assemble + CP-rank) and `complete_outfit`.
 3. **Compatibility score everywhere** — returned on every result.
 
+## Scale / vector DB
+- Current Polyvore index: **male 1806** (the dataset's entire male set with
+  images) + **female 5000**, built by `scripts/polyvore_ingest.py --per-gender`.
+- CIR retrieval is a brute-force cosine (`emb @ q`) over the gender-filtered,
+  slot-filtered subset (a few thousand 128-dim vectors) — **instant**, so a
+  vector DB (FAISS) isn't needed at this scale. Wire FAISS only if the catalog
+  grows past ~50–100k vectors per query.
+
 ## Notes
+- VTO default model is **fashn** (`VTON_MODEL` in `.env`); switch with
+  `scripts/switch_vton.py`.
 - Models run in the GPU helper (`scripts/ml_backend.py`), loaded lazily and kept
   resident in VRAM (that's the GPU memory you saw — expected, not a leak).
 - User photos of their own clothes are background-removed with
