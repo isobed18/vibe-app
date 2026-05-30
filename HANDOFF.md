@@ -2,7 +2,8 @@
 
 ## Current State
 - **Branch**: `feature/wardrobe-style-ai`
-- **Focus**: Wardrobe AI async MinIO + webhook upload flow is working end-to-end.
+- **Focus**: Wardrobe AI async MinIO + webhook upload flow is working end-to-end and pushed. Next focus is outfit compatibility quality/evaluation.
+- **Latest pushed commit**: `2baadd1 feat(wardrobe): add async MinIO AI processing flow`
 - **Runtime**:
   - Docker services are healthy through compose: gateway, user-service, content-service, league-service, ai-service, MinIO.
   - Host ML helper is running on `http://localhost:8010` via `fc_clean_env`.
@@ -36,7 +37,7 @@
 - `git diff --check` -> passed; only CRLF warnings.
 
 ## Next Steps
-1. Commit/push the working async MinIO/webhook baseline, then open/continue PR from `feature/wardrobe-style-ai`.
+1. Open/continue PR from `feature/wardrobe-style-ai` and wait for GitHub Actions.
 2. Start the next focused phase: evaluate and improve outfit compatibility quality.
    - Build a small labeled test set from Polyvore/real wardrobe items.
    - Compare good vs bad outfit scores.
@@ -51,5 +52,6 @@
   - password: `Test1234!`
   - contains smoke top/pants/feet items.
 - The items in that account are synthetic smoke-test images drawn by code, not real fashion-quality samples. They only prove storage, callbacks, VLM metadata, media serving, and endpoint wiring.
+- GitHub CLI (`gh`) was not available locally, so PR creation was not done from terminal.
 - `logs/ml_backend.log` is local runtime output and should not be committed.
 - `tc-session.json` is local-only and ignored by git; update it for LLM handoff continuity.
