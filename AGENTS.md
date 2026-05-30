@@ -321,3 +321,17 @@ Before approving a PR, verify:
 Default PR reviewer: **yusufduman78**
 
 Add with: `gh pr create --reviewer yusufduman78 ...`
+
+---
+
+## AI Context Handoff (HANDOFF.md)
+
+**MANDATORY FOR ALL AI AGENTS (Codex, Cursor, Antigravity, etc.):**
+At the end of your task or before ending your turn, you MUST update the `HANDOFF.md` file in the root directory.
+This ensures seamless context switching between different AI tools.
+The file must contain:
+1. **Current State:** Active branch, active files, current focus.
+2. **Completed:** What was achieved in the current session.
+3. **Next Steps:** What needs to be done next.
+4. **Notes:** Any technical decisions, API keys needed, or bugs discovered.
+Never finish a task without updating `HANDOFF.md`.

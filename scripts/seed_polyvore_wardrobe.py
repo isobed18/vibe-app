@@ -21,7 +21,6 @@ import csv
 import json
 import os
 import random
-import sys
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -41,6 +40,13 @@ SLOT_TO_LABEL = {
 }
 # Slots we want a wearable test outfit to span.
 WANTED_SLOTS = ["tops", "bottoms", "all-body", "shoes", "outerwear", "bags"]
+
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+def default_polyvore_dir() -> Path:
+    return Path(os.getenv("POLYVORE_DIR") or ROOT / "data" / "polyvore_outfits")
 
 
 def load_categories(polyvore_dir: Path) -> dict:
@@ -70,7 +76,7 @@ def main():
     ap.add_argument("--user-id", required=True, help="target user's id")
     ap.add_argument("--gender", choices=["male", "female"], default="male")
     ap.add_argument("--per-slot", type=int, default=2)
-    ap.add_argument("--polyvore-dir", default="D:/projects/polyvore_outfits")
+    ap.add_argument("--polyvore-dir", default=str(default_polyvore_dir()))
     ap.add_argument("--clear", action="store_true", help="clear existing wardrobe first")
     args = ap.parse_args()
 

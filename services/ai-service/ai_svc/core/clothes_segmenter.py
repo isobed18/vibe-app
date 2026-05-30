@@ -48,7 +48,6 @@ class ClothesSegmenter:
 
     def segment_mask(self, image: Image.Image):
         """Return an (H,W) numpy array of label ids for the image."""
-        import numpy as np
         self._load()
         torch = self._torch
         inputs = self._processor(images=image, return_tensors="pt").to(self._device)

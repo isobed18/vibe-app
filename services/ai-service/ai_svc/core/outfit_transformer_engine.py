@@ -40,6 +40,8 @@ logger = logging.getLogger("ai.outfit_transformer")
 # __file__ = <root>/services/ai-service/ai_svc/core/outfit_transformer_engine.py
 # parents: 0=core 1=ai_svc 2=ai-service 3=services 4=<root>
 _DEFAULT_REPO = Path(__file__).resolve().parents[4] / "outfit-transformer"
+_BACKEND_OT = "outfit_transformer"
+_BACKEND_LIGHTWEIGHT = "lightweight"
 
 # Checkpoint filenames as shipped in the repo (note the repo's spelling).
 _CP_CKPT_NAMES = ["compatibility_clip_best.pth", "compatibillity_clip_best.pth"]
@@ -48,6 +50,8 @@ _CIR_CKPT_NAMES = ["complementary_clip_best.pth", "complementary_clip_best.pt"]
 # Major slots used to assemble whole outfits from a wardrobe. One item per slot.
 # Categories are normalized into these buckets.
 OUTFIT_SLOTS = ["tops", "bottoms", "outerwear", "shoes", "bags", "accessories"]
+_INDEX_SLOTS = ["tops", "bottoms", "outerwear", "shoes", "bags", "accessories", "all-body"]
+_LIGHTWEIGHT_DIM = 14
 # An "all-body" item (dress/jumpsuit) replaces tops+bottoms.
 _CATEGORY_BUCKETS = {
     "tops": "tops", "top": "tops", "shirt": "tops", "t-shirt": "tops", "tee": "tops",
@@ -86,6 +90,15 @@ class OutfitTransformerEngine:
         self._models: Dict[str, object] = {}  # task -> model
         self._datatypes = None
         self._torch = None
+        self._last_embedding_backend = "unknown"
+
+    @property
+    def last_embedding_backend(self) -> str:
+        return self._last_embedding_backend
+
+    @property
+    def lightweight_embedding_dim(self) -> int:
+        return _LIGHTWEIGHT_DIM
 
     # ── lazy infra ────────────────────────────────────────────────────────
     def _ensure_imports(self):
@@ -144,6 +157,139 @@ class OutfitTransformerEngine:
             ))
         return out
 
+    def _lightweight_item_embedding(self, item: dict):
+        """Small deterministic fallback embedding for smoke tests and local demos.
+
+        It is not a trained fashion model. It lets gender-filtered Polyvore
+        retrieval and own-wardrobe flows keep working until torch/checkpoints
+        are installed for the real Outfit Transformer backend.
+        """
+        import numpy as np
+
+        image = item.get("image")
+        if image is not None:
+            try:
+                img = image.convert("RGB").resize((64, 64))
+                arr = np.asarray(img, dtype=np.float32) / 255.0
+                flat = arr.reshape(-1, 3)
+                color_mean = flat.mean(axis=0)
+                color_std = flat.std(axis=0)
+                brightness = np.array([flat.mean()], dtype=np.float32)
+            except Exception:
+                color_mean = np.zeros(3, dtype=np.float32)
+                color_std = np.zeros(3, dtype=np.float32)
+                brightness = np.zeros(1, dtype=np.float32)
+        else:
+            color_mean = np.zeros(3, dtype=np.float32)
+            color_std = np.zeros(3, dtype=np.float32)
+            brightness = np.zeros(1, dtype=np.float32)
+
+        slot = normalize_category(item.get("category"))
+        slot_vec = np.zeros(len(_INDEX_SLOTS), dtype=np.float32)
+        if slot in _INDEX_SLOTS:
+            slot_vec[_INDEX_SLOTS.index(slot)] = 1.0
+
+        vec = np.concatenate([color_mean, color_std, brightness, slot_vec]).astype("float32")
+        norm = float(np.linalg.norm(vec))
+        return vec / max(norm, 1e-8)
+
+    def _embed_items_lightweight(self, items: List[dict]):
+        import numpy as np
+
+        if not items:
+            return np.zeros((0, _LIGHTWEIGHT_DIM), dtype="float32")
+        return np.stack([self._lightweight_item_embedding(item) for item in items], axis=0).astype("float32")
+
+    def embed_items_lightweight(self, items: List[dict]):
+        """Public smoke-test embedding path used when OT checkpoints are not installed."""
+        self._last_embedding_backend = _BACKEND_LIGHTWEIGHT
+        return self._embed_items_lightweight(items)
+
+    def _score_batch_lightweight(self, outfits: List[List[dict]]) -> List[float]:
+        import numpy as np
+
+        scores = []
+        for outfit in outfits:
+            if len(outfit) < 2:
+                scores.append(0.0)
+                continue
+            emb = self._embed_items_lightweight(outfit)
+            sim = emb @ emb.T
+            n = len(outfit)
+            off_diag = (float(sim.sum()) - float(np.trace(sim))) / max(n * (n - 1), 1)
+            scores.append(float(np.clip((off_diag + 1.0) / 2.0, 0.0, 1.0)))
+        return scores
+
+    def _complete_outfit_lightweight(
+        self, seed_items: List[dict], candidate_items: List[dict],
+        target_category: str = "", top_k: int = 5,
+    ) -> List[dict]:
+        import numpy as np
+
+        tgt = normalize_category(target_category) if target_category else None
+        candidates = candidate_items
+        if tgt:
+            slot_matches = [it for it in candidate_items if normalize_category(it.get("category")) == tgt]
+            candidates = slot_matches or candidate_items
+
+        seed_emb = self._embed_items_lightweight(seed_items)
+        cand_emb = self._embed_items_lightweight(candidates)
+        if seed_emb.shape[0] == 0 or cand_emb.shape[0] == 0:
+            return []
+
+        q = seed_emb.mean(axis=0)
+        q = q / max(float(np.linalg.norm(q)), 1e-8)
+        sims = cand_emb @ q
+        order = np.argsort(-sims)[:top_k]
+        return [
+            {
+                "item_id": str(candidates[int(i)].get("id")),
+                "category": normalize_category(candidates[int(i)].get("category")),
+                "score": round(float(sims[int(i)]), 4),
+                "backend": _BACKEND_LIGHTWEIGHT,
+            }
+            for i in order
+        ]
+
+    def _complete_from_polyvore_lightweight(
+        self, seed_items: List[dict], emb, manifest: list[dict],
+        target_category: str = "", top_k: int = 8,
+    ) -> List[dict]:
+        import numpy as np
+
+        if emb.shape[1] != _LIGHTWEIGHT_DIM:
+            raise RuntimeError(
+                "Polyvore index was built for Outfit Transformer embeddings, "
+                "but the Outfit Transformer backend is not available."
+            )
+
+        tgt = normalize_category(target_category) if target_category else None
+        idxs = list(range(len(manifest)))
+        if tgt:
+            filtered = [i for i in idxs if manifest[i].get("slot") == tgt]
+            idxs = filtered or idxs
+
+        seed_emb = self._embed_items_lightweight(seed_items)
+        if seed_emb.shape[0] == 0:
+            return []
+        q = seed_emb.mean(axis=0)
+        q = q / max(float(np.linalg.norm(q)), 1e-8)
+
+        cand = emb[idxs]
+        sims = cand @ q
+        order = np.argsort(-sims)[:top_k]
+        out = []
+        for o in order:
+            mi = manifest[idxs[int(o)]]
+            out.append({
+                "item_id": mi.get("item_id"),
+                "score": round(float(sims[int(o)]), 4),
+                "image": mi.get("image"),
+                "category": mi.get("category") or mi.get("slot"),
+                "backend": _BACKEND_LIGHTWEIGHT,
+            })
+        return out
+
     def embed_items(self, items: List[dict], chunk: int = 32):
         """
         Return an (N, D) float32 numpy array of per-item embeddings (the same
@@ -151,47 +297,61 @@ class OutfitTransformerEngine:
         precompute the Polyvore index and to embed wardrobe items.
         """
         import numpy as np
-        self._ensure_imports()
-        torch = self._torch
-        model = self._get_model("complementary")
-        out = []
-        with torch.no_grad():
-            for i in range(0, len(items), chunk):
-                fitems = self._to_items(items[i:i + chunk])
-                emb = model.embed_item(fitems, use_precomputed_embedding=False)
-                out.append(emb.detach().cpu().numpy())
-                logger.info("[OT embed] %d/%d items embedded", min(i + chunk, len(items)), len(items))
-        return np.concatenate(out, axis=0).astype("float32") if out else np.zeros((0, 128), "float32")
+        try:
+            self._ensure_imports()
+            torch = self._torch
+            model = self._get_model("complementary")
+            out = []
+            with torch.no_grad():
+                for i in range(0, len(items), chunk):
+                    fitems = self._to_items(items[i:i + chunk])
+                    emb = model.embed_item(fitems, use_precomputed_embedding=False)
+                    out.append(emb.detach().cpu().numpy())
+                    logger.info("[OT embed] %d/%d items embedded", min(i + chunk, len(items)), len(items))
+            self._last_embedding_backend = _BACKEND_OT
+            return np.concatenate(out, axis=0).astype("float32") if out else np.zeros((0, 128), "float32")
+        except Exception as exc:
+            logger.warning("Outfit Transformer embed unavailable; using lightweight fallback: %s", exc)
+            self._last_embedding_backend = _BACKEND_LIGHTWEIGHT
+            return self._embed_items_lightweight(items)
 
     # ── operations ────────────────────────────────────────────────────────
     def score_outfit(self, items: List[dict]) -> float:
         """Compatibility score in [0,1] for a set of items worn together."""
         if len(items) < 2:
             return 0.0
-        self._ensure_imports()
-        torch = self._torch
-        model = self._get_model("compatibility")
-        fitems = self._to_items(items)
-        Query = self._datatypes.FashionCompatibilityQuery
-        with torch.no_grad():
-            s = model.predict_score([Query(outfit=fitems)], use_precomputed_embedding=False)[0]
-        return float(s.detach().cpu())
+        try:
+            self._ensure_imports()
+            torch = self._torch
+            model = self._get_model("compatibility")
+            fitems = self._to_items(items)
+            Query = self._datatypes.FashionCompatibilityQuery
+            with torch.no_grad():
+                s = model.predict_score([Query(outfit=fitems)], use_precomputed_embedding=False)[0]
+            return float(s.detach().cpu())
+        except Exception as exc:
+            logger.warning("Outfit Transformer scoring unavailable; using lightweight fallback: %s", exc)
+            return self._score_batch_lightweight([items])[0]
 
     def _score_batch(self, outfits: List[List[dict]], chunk: int = 32) -> List[float]:
-        self._ensure_imports()
-        torch = self._torch
-        model = self._get_model("compatibility")
-        Query = self._datatypes.FashionCompatibilityQuery
-        scores: List[float] = []
-        with torch.no_grad():
-            n_chunks = (len(outfits) + chunk - 1) // chunk
-            for ci, i in enumerate(range(0, len(outfits), chunk)):
-                batch = outfits[i:i + chunk]
-                queries = [Query(outfit=self._to_items(o)) for o in batch]
-                out = model.predict_score(queries, use_precomputed_embedding=False)
-                scores.extend([float(x) for x in out.detach().cpu().flatten().tolist()])
-                logger.info("[OT CP] scored chunk %d/%d (%d outfits)", ci + 1, n_chunks, len(batch))
-        return scores
+        try:
+            self._ensure_imports()
+            torch = self._torch
+            model = self._get_model("compatibility")
+            Query = self._datatypes.FashionCompatibilityQuery
+            scores: List[float] = []
+            with torch.no_grad():
+                n_chunks = (len(outfits) + chunk - 1) // chunk
+                for ci, i in enumerate(range(0, len(outfits), chunk)):
+                    batch = outfits[i:i + chunk]
+                    queries = [Query(outfit=self._to_items(o)) for o in batch]
+                    out = model.predict_score(queries, use_precomputed_embedding=False)
+                    scores.extend([float(x) for x in out.detach().cpu().flatten().tolist()])
+                    logger.info("[OT CP] scored chunk %d/%d (%d outfits)", ci + 1, n_chunks, len(batch))
+            return scores
+        except Exception as exc:
+            logger.warning("Outfit Transformer batch scoring unavailable; using lightweight fallback: %s", exc)
+            return self._score_batch_lightweight(outfits)
 
     def recommend_combinations(
         self, items: List[dict], top_k: int = 5, max_candidates: int = 200,
@@ -264,7 +424,7 @@ class OutfitTransformerEngine:
             for combo, score in ranked
         ]
 
-    # Cache of loaded Polyvore indices: {(index_dir, gender): (emb, manifest)}
+    # Cache of loaded Polyvore indices: {(index_dir, gender): (emb, manifest, meta)}
     _poly_cache: Dict[tuple, tuple] = {}
 
     def _load_polyvore_index(self, index_dir: str, gender: str):
@@ -281,10 +441,12 @@ class OutfitTransformerEngine:
                 f"Polyvore index for '{gender}' not found in {index_dir}. "
                 "Build it with scripts/polyvore_ingest.py"
             )
+        meta_path = d / f"polyvore_{gender}_meta.json"
         emb = np.load(str(emb_path)).astype("float32")
         manifest = json.loads(man_path.read_text(encoding="utf-8"))
-        self._poly_cache[key] = (emb, manifest)
-        return emb, manifest
+        meta = json.loads(meta_path.read_text(encoding="utf-8")) if meta_path.exists() else {}
+        self._poly_cache[key] = (emb, manifest, meta)
+        return emb, manifest, meta
 
     def complete_from_polyvore(
         self, seed_items: List[dict], gender: str, index_dir: str,
@@ -301,16 +463,29 @@ class OutfitTransformerEngine:
         if not seed_items:
             return []
         import numpy as np
-        self._ensure_imports()
-        torch = self._torch
-        model = self._get_model("complementary")
-        ComplQuery = self._datatypes.FashionComplementaryQuery
 
-        emb, manifest = self._load_polyvore_index(index_dir, gender)
+        emb, manifest, meta = self._load_polyvore_index(index_dir, gender)
         logger.info("[OT mode3 polyvore-CIR] seed=%d items, gender=%s, catalog=%d items",
                     len(seed_items), gender, emb.shape[0])
         if emb.shape[0] == 0:
             return []
+
+        backend = meta.get("backend")
+        if backend == _BACKEND_LIGHTWEIGHT:
+            return self._complete_from_polyvore_lightweight(
+                seed_items, emb, manifest, target_category=target_category, top_k=top_k
+            )
+
+        try:
+            self._ensure_imports()
+            torch = self._torch
+            model = self._get_model("complementary")
+            ComplQuery = self._datatypes.FashionComplementaryQuery
+        except Exception as exc:
+            logger.warning("Outfit Transformer Polyvore query unavailable: %s", exc)
+            return self._complete_from_polyvore_lightweight(
+                seed_items, emb, manifest, target_category=target_category, top_k=top_k
+            )
 
         # Optionally restrict candidates to the target slot.
         tgt = normalize_category(target_category) if target_category else None
@@ -356,10 +531,16 @@ class OutfitTransformerEngine:
         """
         if not seed_items or not candidate_items:
             return []
-        self._ensure_imports()
-        torch = self._torch
-        model = self._get_model("complementary")
-        ComplQuery = self._datatypes.FashionComplementaryQuery
+        try:
+            self._ensure_imports()
+            torch = self._torch
+            model = self._get_model("complementary")
+            ComplQuery = self._datatypes.FashionComplementaryQuery
+        except Exception as exc:
+            logger.warning("Outfit Transformer complementary retrieval unavailable; using lightweight fallback: %s", exc)
+            return self._complete_outfit_lightweight(
+                seed_items, candidate_items, target_category=target_category, top_k=top_k
+            )
 
         tgt = normalize_category(target_category) if target_category else "Unknown"
         logger.info("[OT mode2 complete-own] seed=%d items (%s), candidates=%d, target=%s",

@@ -62,6 +62,8 @@ def _apply_migrations():
         ("users", "weekly_battle_wins", "INTEGER DEFAULT 0"),
         ("users", "last_ranked_at", "TIMESTAMP"),
         ("users", "gender", "VARCHAR(10)"),
+        ("wardrobe_items", "ai_status", "VARCHAR(20) DEFAULT 'completed'"),
+        ("wardrobe_items", "s3_object_key", "VARCHAR(500)"),
     ]
     with engine.connect() as conn:
         for table, column, col_type in _MIGRATIONS:
@@ -77,6 +79,6 @@ def _apply_migrations():
 
 
 def init_db():
-    from user_svc.models import user, follow, notification, achievement  # noqa: F401
+    from user_svc.models import user, follow, notification, achievement, wardrobe  # noqa: F401
     Base.metadata.create_all(bind=engine)
     _apply_migrations()

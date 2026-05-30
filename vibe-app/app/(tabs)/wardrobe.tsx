@@ -9,7 +9,6 @@ import {
   ScrollView,
   StyleSheet,
   Text,
-  TextInput,
   TouchableOpacity,
   View,
 } from "react-native";
@@ -23,11 +22,6 @@ import { useSettings } from "../../src/context/SettingsContext";
 const { width: W } = Dimensions.get("window");
 const ITEM_SIZE = (W - 48) / 3;
 
-const LABELS = [
-  "top", "pants", "skirt", "dress", "coat", "jacket",
-  "belt", "bag", "hat", "glasses", "scarf", "feet", "shorts", "jewelry",
-] as const;
-
 type WardrobeItem = {
   id: string;
   label: string;
@@ -35,6 +29,8 @@ type WardrobeItem = {
   image_url: string;
   thumbnail_url: string;
   dominant_colors: string[];
+  style_tags?: string[];
+  ai_status?: string;
 };
 
 // ── Add Item Modal ────────────────────────────────────────────────────────────
@@ -51,8 +47,6 @@ function AddItemModal({
   const m = getStylesM(colors);
 
   const [imageUri, setImageUri] = useState<string | null>(null);
-  const [label, setLabel] = useState<string>("top");
-  const [name, setName] = useState("");
   const [uploading, setUploading] = useState(false);
 
   const pickImage = async () => {
@@ -86,16 +80,28 @@ function AddItemModal({
       const filename = imageUri.split("/").pop() ?? "item.jpg";
       const ext = filename.split(".").pop() ?? "jpg";
       formData.append("image", { uri: imageUri, name: filename, type: `image/${ext === "jpg" ? "jpeg" : ext}` } as any);
-      formData.append("label", label);
-      formData.append("name", name || `${label.charAt(0).toUpperCase()}${label.slice(1)}`);
-      await wardrobeApi.addItem(formData);
-      setImageUri(null);
-      setName("");
-      setLabel("top");
-      onAdded();
-      onClose();
+      const { data } = await wardrobeApi.addItem(formData);
+      const tags = data.style_tags ?? data.ai_annotation?.style_tags ?? [];
+      const finish = () => {
+        setImageUri(null);
+        onAdded();
+        onClose();
+      };
+      if (data.ai_annotation || tags.length) {
+        Alert.alert(
+          "AI analizi hazır",
+          [
+            `İsim: ${data.name}`,
+            `Kategori: ${data.label}`,
+            tags.length ? `Stil: ${tags.slice(0, 4).join(", ")}` : null,
+          ].filter(Boolean).join("\n"),
+          [{ text: "Tamam", onPress: finish }]
+        );
+      } else {
+        Alert.alert("Yüklendi", "Parça kaydedildi. AI metadata dönmedi.", [{ text: "Tamam", onPress: finish }]);
+      }
     } catch (err: any) {
-      Alert.alert("Upload failed", err.response?.data?.detail ?? "Something went wrong");
+      Alert.alert("Yükleme başarısız", err.response?.data?.detail ?? "Bir şey ters gitti");
     } finally {
       setUploading(false);
     }
@@ -135,30 +141,12 @@ function AddItemModal({
             </TouchableOpacity>
           </View>
 
-          {/* Category */}
-          <Text style={m.sectionLabel}>Category</Text>
-          <ScrollView horizontal showsHorizontalScrollIndicator={false} style={m.chipScroll}>
-            {LABELS.map((l) => (
-              <TouchableOpacity
-                key={l}
-                style={[m.chip, label === l && m.chipActive]}
-                onPress={() => setLabel(l)}
-              >
-                <Text style={[m.chipText, label === l && m.chipTextActive]}>{l}</Text>
-              </TouchableOpacity>
-            ))}
-          </ScrollView>
-
-          {/* Name */}
-          <Text style={m.sectionLabel}>Name (optional)</Text>
-          <TextInput
-            style={m.input}
-            placeholder={`e.g. Black Leather Jacket`}
-            placeholderTextColor={colors.textMuted}
-            value={name}
-            onChangeText={setName}
-            maxLength={80}
-          />
+          <View style={m.aiInfoBox}>
+            <Ionicons name="sparkles" size={18} color={colors.primary} />
+            <Text style={m.aiInfoText}>
+              Fotoğrafı yükleyince AI kategori, isim ve stil etiketlerini otomatik çıkarır.
+            </Text>
+          </View>
 
           <TouchableOpacity
             style={[m.submitBtn, (!imageUri || uploading) && { opacity: 0.5 }]}
@@ -166,9 +154,12 @@ function AddItemModal({
             disabled={!imageUri || uploading}
           >
             {uploading ? (
-              <ActivityIndicator color="#fff" />
+              <View style={m.uploadingRow}>
+                <ActivityIndicator color="#fff" />
+                <Text style={m.uploadingText}>AI analiz ediyor...</Text>
+              </View>
             ) : (
-              <Text style={m.submitBtnText}>Add to wardrobe</Text>
+              <Text style={m.submitBtnText}>AI ile gardıroba ekle</Text>
             )}
           </TouchableOpacity>
         </ScrollView>
@@ -188,6 +179,12 @@ const LOADING_MSGS = [
   "Neredeyse hazır…",
 ];
 
+const STYLE_PRESETS = [
+  { label: "Clean", value: "clean_minimalist" },
+  { label: "Street", value: "streetwear" },
+  { label: "Classy", value: "high_end_classy" },
+] as const;
+
 function OutfitModal({
   visible,
   onClose,
@@ -205,6 +202,7 @@ function OutfitModal({
   const [outfits, setOutfits] = useState<any[]>([]);
   const [loading, setLoading] = useState(false);
   const [msgIdx, setMsgIdx] = useState(0);
+  const [activeStyle, setActiveStyle] = useState<string | null>(null);
 
   const thumb = (url?: string | null) => (url ? normalizeMediaUrl(url) ?? url : undefined);
   const byId = (id: string) => items.find((i) => i.id === id);
@@ -218,6 +216,7 @@ function OutfitModal({
   const run = useCallback(async () => {
     setLoading(true);
     setOutfits([]);
+    setActiveStyle(null);
     setMsgIdx(0);
     try {
       // Best outfits from the wardrobe — constrained to INCLUDE the tapped item
@@ -230,6 +229,21 @@ function OutfitModal({
       setLoading(false);
     }
   }, [completeItemId]);
+
+  const runForStyle = useCallback(async (style: string) => {
+    setLoading(true);
+    setOutfits([]);
+    setActiveStyle(style);
+    setMsgIdx(0);
+    try {
+      const { data } = await wardrobeApi.suggestForStyle(style, 8);
+      setOutfits(data.suggestions ?? []);
+    } catch {
+      Alert.alert("Hata", "Stil bazlı öneri alınamadı.");
+    } finally {
+      setLoading(false);
+    }
+  }, []);
 
   useEffect(() => {
     if (!visible) return;
@@ -251,25 +265,42 @@ function OutfitModal({
           </View>
         ) : (
           <ScrollView contentContainerStyle={{ padding: 16, paddingBottom: 40 }}>
+            <View style={m.stylePresetRow}>
+              {STYLE_PRESETS.map((preset) => {
+                const active = activeStyle === preset.value;
+                return (
+                  <TouchableOpacity
+                    key={preset.value}
+                    style={[m.presetChip, active && m.presetChipActive]}
+                    onPress={() => runForStyle(preset.value)}
+                  >
+                    <Text style={[m.presetChipText, active && m.presetChipTextActive]}>{preset.label}</Text>
+                  </TouchableOpacity>
+                );
+              })}
+            </View>
             {completeItemId && byId(completeItemId) && (
               <View style={m.seedRow}>
                 <Image source={{ uri: thumb(byId(completeItemId)!.image_url) }} style={m.seedThumb} />
                 <Text style={m.seedText}>Bu parçanın olduğu en iyi kombinler</Text>
               </View>
             )}
-            {outfits.map((o, i) => (
-              <View key={i} style={m.outfitCard}>
-                <View style={m.scoreChip}><Text style={m.scoreChipText}>Uyum {Math.round((o.score ?? 0) * 100)}%</Text></View>
-                <View style={m.outfitRow}>
-                  {(o.items ?? []).map((it: any) => (
-                    <View key={it.id} style={[m.outfitItem, completeItemId === it.id && m.outfitItemPinned]}>
-                      <Image source={{ uri: thumb(it.image_url) }} style={m.outfitThumb} />
-                      <Text style={m.itemLabel} numberOfLines={1}>{it.label}</Text>
-                    </View>
-                  ))}
+            {outfits.map((o, i) => {
+              const score = o.score ?? o.combined_score ?? o.style_match_score ?? 0;
+              return (
+                <View key={i} style={m.outfitCard}>
+                  <View style={m.scoreChip}><Text style={m.scoreChipText}>Uyum {Math.round(score * 100)}%</Text></View>
+                  <View style={m.outfitRow}>
+                    {(o.items ?? []).map((it: any) => (
+                      <View key={it.id} style={[m.outfitItem, completeItemId === it.id && m.outfitItemPinned]}>
+                        <Image source={{ uri: thumb(it.image_url) }} style={m.outfitThumb} />
+                        <Text style={m.itemLabel} numberOfLines={1}>{it.label}</Text>
+                      </View>
+                    ))}
+                  </View>
                 </View>
-              </View>
-            ))}
+              );
+            })}
             {!outfits.length && <Text style={m.empty}>Kombin önerisi için en az bir üst ve alt gerekli.</Text>}
           </ScrollView>
         )}
@@ -297,6 +328,11 @@ function getRecStyles(colors: any) {
     seedRow: { flexDirection: "row", alignItems: "center", gap: 12, marginBottom: 14 },
     seedThumb: { width: 56, height: 56, borderRadius: 10, backgroundColor: colors.surface },
     seedText: { color: colors.text, fontSize: 14, fontWeight: "600", flex: 1 },
+    stylePresetRow: { flexDirection: "row", gap: 8, marginBottom: 14 },
+    presetChip: { borderWidth: 1, borderColor: colors.border, borderRadius: 999, paddingHorizontal: 12, paddingVertical: 7, backgroundColor: colors.card },
+    presetChipActive: { borderColor: colors.primary, backgroundColor: "rgba(168,85,247,0.14)" },
+    presetChipText: { color: colors.textMuted, fontSize: 12, fontWeight: "800" },
+    presetChipTextActive: { color: colors.primary },
     grid: { flexDirection: "row", flexWrap: "wrap", gap: 10 },
     gridCard: { width: "30%", aspectRatio: 0.8, backgroundColor: colors.card, borderRadius: 12, overflow: "hidden", borderWidth: 1, borderColor: colors.border },
     gridThumb: { width: "100%", height: "78%", backgroundColor: colors.surface },
@@ -606,6 +642,12 @@ export default function WardrobeScreen() {
 
   useFocusEffect(useCallback(() => { fetchItems(); }, []));
 
+  useEffect(() => {
+    if (!items.some((item) => item.ai_status === "pending")) return;
+    const timer = setInterval(fetchItems, 3000);
+    return () => clearInterval(timer);
+  }, [items]);
+
   const deleteItem = (item: WardrobeItem) => {
     Alert.alert(
       "Remove item",
@@ -743,6 +785,13 @@ export default function WardrobeScreen() {
                     <View style={s.itemInfo}>
                       <Text style={s.itemLabel}>{item.label}</Text>
                       <Text style={s.itemName} numberOfLines={1}>{item.name}</Text>
+                      {!!item.style_tags?.length && (
+                        <View style={s.tagRow}>
+                          <Text style={s.aiTagText} numberOfLines={1}>
+                            AI {item.style_tags[0].replace(/_/g, " ")}
+                          </Text>
+                        </View>
+                      )}
                       {item.dominant_colors?.length > 1 && (
                         <View style={s.colorDots}>
                           {item.dominant_colors.slice(1, 3).map((c, i) => (
@@ -845,6 +894,8 @@ const getStylesS = (colors: any) =>
     itemInfo: { padding: 6 },
     itemLabel: { color: colors.primary, fontSize: 10, fontWeight: "700", textTransform: "uppercase" },
     itemName: { color: colors.text, fontSize: 11, fontWeight: "600", marginTop: 2 },
+    tagRow: { marginTop: 4, backgroundColor: "rgba(34,197,94,0.12)", borderRadius: 6, paddingHorizontal: 4, paddingVertical: 2 },
+    aiTagText: { color: "#22c55e", fontSize: 9, fontWeight: "800" },
     colorDots: { flexDirection: "row", gap: 3, marginTop: 4 },
     colorDot: { width: 8, height: 8, borderRadius: 4, borderWidth: 1, borderColor: colors.border },
     fab: {
@@ -1072,21 +1123,23 @@ const getStylesM = (colors: any) =>
       paddingVertical: 12, backgroundColor: "rgba(168,85,247,0.06)",
     },
     secondaryBtnText: { color: colors.primary, fontWeight: "700" },
-    sectionLabel: { color: colors.text, fontWeight: "700", fontSize: 14, paddingHorizontal: 16, marginTop: 16, marginBottom: 8 },
-    chipScroll: { paddingLeft: 16, marginBottom: 8 },
-    chip: {
-      paddingHorizontal: 14, paddingVertical: 8, borderRadius: 20, marginRight: 8,
-      backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.border,
+    aiInfoBox: {
+      flexDirection: "row",
+      alignItems: "center",
+      gap: 10,
+      marginHorizontal: 16,
+      marginTop: 14,
+      padding: 12,
+      borderRadius: 12,
+      borderWidth: 1,
+      borderColor: colors.border,
+      backgroundColor: colors.surface,
     },
-    chipActive: { backgroundColor: "rgba(168,85,247,0.12)", borderColor: colors.primary },
-    chipText: { color: colors.textMuted, fontWeight: "600" },
-    chipTextActive: { color: colors.primary },
-    input: {
-      marginHorizontal: 16, backgroundColor: colors.surface, borderRadius: 12, padding: 14,
-      color: colors.text, borderWidth: 1, borderColor: colors.border, fontSize: 15,
-    },
+    aiInfoText: { color: colors.textMuted, flex: 1, fontSize: 13, lineHeight: 18, fontWeight: "600" },
     submitBtn: {
       margin: 16, backgroundColor: colors.primary, borderRadius: 10, padding: 16, alignItems: "center",
     },
+    uploadingRow: { flexDirection: "row", alignItems: "center", gap: 10 },
+    uploadingText: { color: "#fff", fontWeight: "700", fontSize: 14 },
     submitBtnText: { color: "#fff", fontWeight: "700", fontSize: 16 },
   });

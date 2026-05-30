@@ -66,6 +66,8 @@ class WardrobeItemInfo:
     name: str
     embedding: np.ndarray  # (768,)
     image_url: str
+    style_tags: list[str] = None
+    dominant_colors: list[dict] = None
 
 
 @dataclass
@@ -147,8 +149,9 @@ class WardrobeEngine:
             try:
                 import sys
                 import importlib
-                ot_dir = str(PROJECT_ROOT / "outfit-transformer")
-                ot_src = str(PROJECT_ROOT / "outfit-transformer" / "src")
+                ot_root = Path(os.getenv("OUTFIT_TRANSFORMER_DIR") or PROJECT_ROOT / "outfit-transformer")
+                ot_dir = str(ot_root)
+                ot_src = str(ot_root / "src")
 
                 # Save original sys.path
                 orig_sys_path = list(sys.path)
@@ -159,7 +162,16 @@ class WardrobeEngine:
                 if ot_src not in sys.path:
                     sys.path.insert(0, ot_src)
 
-                checkpoint_path = PROJECT_ROOT / "outfit-transformer" / "compatibillity_clip_best.pth"
+                checkpoint_path = next(
+                    (
+                        path for path in [
+                            ot_root / "compatibility_clip_best.pth",
+                            ot_root / "compatibillity_clip_best.pth",
+                        ]
+                        if path.exists()
+                    ),
+                    ot_root / "compatibility_clip_best.pth",
+                )
                 if checkpoint_path.exists():
                     # Import dynamically
                     load_module = importlib.import_module("models.load")
@@ -187,9 +199,20 @@ class WardrobeEngine:
         # Fallback: if no model found, build groups from our known vibe list
         if not self._group_to_idx:
             fallback_groups = [
-                "dark_academia", "streetwear", "old_money", "cottagecore",
-                "balletcore", "gorpcore", "preppy", "biker", "bohemian",
-                "minimalist", "athleisure", "coquette",
+                "streetwear",
+                "gorpcore_and_techwear",
+                "high_end_classy",
+                "academia_and_preppy",
+                "clean_minimalist",
+                "grunge_and_biker",
+                "coastal_and_resort",
+                "soft_coquette",
+                "retro_americana",
+                "boho_artistic",
+                "athleisure",
+                "clubwear_maximalist",
+                "modest_hijabi",
+                "archive_fashion",
             ]
             self._group_to_idx = {g: i for i, g in enumerate(fallback_groups)}
             self._idx_to_group = {i: g for i, g in enumerate(fallback_groups)}

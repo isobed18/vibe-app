@@ -20,22 +20,13 @@ from __future__ import annotations
 import argparse
 import base64
 import io
+import json
 import logging
+import os
 import sys
 import time
-from pathlib import Path
 from typing import Optional
-
-# Path setup
-PROJECT_ROOT = Path(__file__).resolve().parents[1]
-for p in [
-    str(PROJECT_ROOT),
-    str(PROJECT_ROOT / "services/ai-service"),
-    str(PROJECT_ROOT / "fashn-vton/src"),
-    str(PROJECT_ROOT / "outfit-transformer"),
-]:
-    if p not in sys.path:
-        sys.path.insert(0, p)
+from pathlib import Path
 
 from fastapi import FastAPI, HTTPException, File, Form, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
@@ -44,11 +35,33 @@ import uvicorn
 import numpy as np
 from PIL import Image, ImageOps
 
+# Path setup
+PROJECT_ROOT = Path(__file__).resolve().parents[1]
+_path_candidates = [
+    str(PROJECT_ROOT),
+    str(PROJECT_ROOT / "services/ai-service"),
+    str(PROJECT_ROOT / "fashn-vton/src"),
+    str(PROJECT_ROOT / "outfit-transformer"),
+]
+if os.getenv("OUTFIT_TRANSFORMER_DIR"):
+    _path_candidates.append(os.environ["OUTFIT_TRANSFORMER_DIR"])
+for p in _path_candidates:
+    if p not in sys.path:
+        sys.path.insert(0, p)
+
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
 logger = logging.getLogger("ml.backend")
 
 app = FastAPI(title="WardrobeAware ML Backend", version="1.0")
 app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_methods=["*"], allow_headers=["*"])
+
+
+def _default_polyvore_dir() -> Path:
+    return Path(os.getenv("POLYVORE_DIR") or PROJECT_ROOT / "data" / "polyvore_outfits")
+
+
+def _default_polyvore_index() -> Path:
+    return Path(os.getenv("POLYVORE_OT_INDEX") or _default_polyvore_dir() / "precomputed_ot")
 
 # ── Lazy engine ──────────────────────────────────────────────────────────────
 _engine = None
@@ -89,6 +102,121 @@ def get_clothes_segmenter():
 def _decode_b64_image(b64: str):
     raw = base64.b64decode(b64)
     return ImageOps.exif_transpose(Image.open(io.BytesIO(raw))).convert("RGB")
+
+
+WARDROBE_LABELS = [
+    "top", "pants", "skirt", "dress", "coat", "jacket", "belt", "bag",
+    "hat", "glasses", "scarf", "feet", "shorts", "jewelry",
+]
+
+WARDROBE_STYLE_GROUPS = [
+    "streetwear",
+    "gorpcore_and_techwear",
+    "high_end_classy",
+    "academia_and_preppy",
+    "clean_minimalist",
+    "grunge_and_biker",
+    "coastal_and_resort",
+    "soft_coquette",
+    "retro_americana",
+    "boho_artistic",
+    "athleisure",
+    "clubwear_maximalist",
+    "modest_hijabi",
+    "archive_fashion",
+]
+
+STYLE_ALIASES = {
+    "old money": "high_end_classy",
+    "quiet luxury": "high_end_classy",
+    "smart casual": "high_end_classy",
+    "luxury": "high_end_classy",
+    "classy": "high_end_classy",
+    "preppy": "academia_and_preppy",
+    "academia": "academia_and_preppy",
+    "minimalist": "clean_minimalist",
+    "minimalism": "clean_minimalist",
+    "clean girl": "clean_minimalist",
+    "resort": "coastal_and_resort",
+    "resort wear": "coastal_and_resort",
+    "coastal": "coastal_and_resort",
+    "beach": "coastal_and_resort",
+    "grunge": "grunge_and_biker",
+    "biker": "grunge_and_biker",
+    "techwear": "gorpcore_and_techwear",
+    "gorpcore": "gorpcore_and_techwear",
+    "outdoor": "gorpcore_and_techwear",
+    "coquette": "soft_coquette",
+    "soft": "soft_coquette",
+    "bohemian": "boho_artistic",
+    "boho": "boho_artistic",
+    "retro": "retro_americana",
+    "americana": "retro_americana",
+    "athletic": "athleisure",
+    "sporty": "athleisure",
+    "clubwear": "clubwear_maximalist",
+    "maximalist": "clubwear_maximalist",
+    "modest": "modest_hijabi",
+    "hijabi": "modest_hijabi",
+    "archive": "archive_fashion",
+    "vintage designer": "archive_fashion",
+}
+
+
+def _encode_image_for_vlm(image: Image.Image, max_size: int = 1024) -> str:
+    img = image.copy()
+    img.thumbnail((max_size, max_size), Image.Resampling.LANCZOS)
+    buf = io.BytesIO()
+    img.save(buf, "JPEG", quality=88)
+    return base64.b64encode(buf.getvalue()).decode("utf-8")
+
+
+def _parse_json_object(raw: str) -> dict:
+    try:
+        data = json.loads(raw)
+        return data if isinstance(data, dict) else {}
+    except Exception:
+        start = raw.find("{")
+        end = raw.rfind("}")
+        if start >= 0 and end > start:
+            try:
+                data = json.loads(raw[start:end + 1])
+                return data if isinstance(data, dict) else {}
+            except Exception:
+                return {}
+    return {}
+
+
+def _as_str_list(value, limit: int = 8) -> list[str]:
+    if value is None:
+        return []
+    if isinstance(value, str):
+        value = [value]
+    if not isinstance(value, list):
+        return []
+    out: list[str] = []
+    for item in value:
+        text = str(item).strip().lower()
+        if text and text not in out:
+            out.append(text[:64])
+        if len(out) >= limit:
+            break
+    return out
+
+
+def _normalize_style_tags(*values) -> list[str]:
+    raw_terms: list[str] = []
+    for value in values:
+        raw_terms.extend(_as_str_list(value, limit=12))
+
+    allowed = set(WARDROBE_STYLE_GROUPS)
+    tags: list[str] = []
+    for term in raw_terms:
+        key = term.strip().lower().replace("-", "_").replace(" ", "_")
+        mapped = key if key in allowed else STYLE_ALIASES.get(term.strip().lower())
+        if mapped in allowed and mapped not in tags:
+            tags.append(mapped)
+    return tags[:4]
 
 
 def _items_with_images(items: list) -> list:
@@ -139,6 +267,25 @@ class SuggestRandomResponse(BaseModel):
     suggestions: list[dict]
     elapsed_ms: float
 
+class WardrobeAnnotateRequest(BaseModel):
+    image_b64: str
+    label: Optional[str] = None
+    name: Optional[str] = None
+
+class WardrobeAnnotateResponse(BaseModel):
+    suggested_label: str
+    suggested_name: str
+    style_tags: list[str]
+    colors: list[str]
+    materials: list[str]
+    pattern: str
+    season: str
+    formality: str
+    confidence: float
+    notes: str
+    model: str
+    elapsed_ms: float
+
 # ── Outfit Transformer schemas ───────────────────────────────────────────────
 class OTItem(BaseModel):
     id: str
@@ -184,6 +331,91 @@ def list_styles():
     engine = get_engine()
     groups = engine.get_style_groups()
     return {"styles": groups, "count": len(groups)}
+
+@app.post("/wardrobe/annotate", response_model=WardrobeAnnotateResponse)
+def annotate_wardrobe_item(req: WardrobeAnnotateRequest):
+    """Use the local VLM to turn an uploaded garment image into wardrobe metadata."""
+    import httpx
+
+    t0 = time.perf_counter()
+    try:
+        pil = _decode_b64_image(req.image_b64)
+    except Exception as exc:
+        raise HTTPException(400, f"Cannot decode image: {exc}")
+
+    host = os.getenv("OLLAMA_HOST", "http://localhost:11434").rstrip("/")
+    model = os.getenv("VLM_MODEL", "gemma4:e4b")
+    prompt = f"""
+You are a fashion wardrobe metadata annotator for a style recommendation app.
+
+Allowed labels: {", ".join(WARDROBE_LABELS)}
+Allowed app style groups: {", ".join(WARDROBE_STYLE_GROUPS)}
+User-provided label: {req.label or "unknown"}
+User-provided name: {req.name or "none"}
+
+Return ONLY JSON with exactly these keys:
+suggested_label: one allowed label, respecting the user label unless clearly wrong
+suggested_name: short item name, max 5 words
+style_tags: 1-4 values from allowed app style groups only
+colors: 1-5 plain color names
+materials: 0-4 likely fabric/material words
+pattern: plain pattern word such as solid, striped, floral, logo, plaid, denim, leather, unknown
+season: one of spring, summer, autumn, winter, all-season, unknown
+formality: one of casual, smart-casual, formal, sporty, party, unknown
+confidence: number from 0 to 1
+notes: under 16 words, visual facts only
+"""
+    try:
+        resp = httpx.post(
+            f"{host}/api/generate",
+            json={
+                "model": model,
+                "prompt": prompt,
+                "images": [_encode_image_for_vlm(pil)],
+                "stream": False,
+                "format": "json",
+                "options": {"temperature": 0.1},
+            },
+            timeout=120.0,
+        )
+        resp.raise_for_status()
+    except Exception as exc:
+        raise HTTPException(503, f"Ollama wardrobe annotation failed: {exc}")
+
+    raw = resp.json().get("response", "")
+    data = _parse_json_object(raw)
+    style_tags = _normalize_style_tags(
+        data.get("style_tags"),
+        data.get("primary_style"),
+        data.get("secondary_styles"),
+        data.get("vibes"),
+    )
+
+    label = str(data.get("suggested_label") or req.label or "").strip().lower()
+    if label not in WARDROBE_LABELS:
+        label = (req.label or "top").strip().lower()
+    if label not in WARDROBE_LABELS:
+        label = "top"
+
+    try:
+        confidence = float(data.get("confidence", 0.0))
+    except Exception:
+        confidence = 0.0
+
+    return WardrobeAnnotateResponse(
+        suggested_label=label,
+        suggested_name=str(data.get("suggested_name") or req.name or f"{label.title()} item")[:80],
+        style_tags=style_tags,
+        colors=_as_str_list(data.get("colors"), limit=5),
+        materials=_as_str_list(data.get("materials"), limit=4),
+        pattern=str(data.get("pattern") or "unknown")[:40],
+        season=str(data.get("season") or "unknown")[:40],
+        formality=str(data.get("formality") or "unknown")[:40],
+        confidence=max(0.0, min(confidence, 1.0)),
+        notes=str(data.get("notes") or "")[:160],
+        model=model,
+        elapsed_ms=round((time.perf_counter() - t0) * 1000, 1),
+    )
 
 @app.post("/wardrobe/embed", response_model=EmbedResponse)
 def embed_image(req: EmbedRequest):
@@ -375,11 +607,10 @@ def segment_clothes(req: SegmentRequest):
 @app.post("/wardrobe/ot/complete-polyvore", response_model=OTListResponse)
 def ot_complete_polyvore(req: OTPolyvoreRequest):
     """CIR over the full gender-filtered Polyvore catalog (KNN), images served."""
-    import os as _os
     import shutil
     t0 = time.perf_counter()
     eng = get_ot_engine()
-    index_dir = _os.getenv("POLYVORE_OT_INDEX", "D:/projects/polyvore_outfits/precomputed_ot")
+    index_dir = str(_default_polyvore_index())
     # Served dir is shared into the ai-service container as /ai/polyvore-images.
     rec_dir = PROJECT_ROOT / "services" / "ai-service" / "data" / "polyvore_swipe" / "_rec"
     rec_dir.mkdir(parents=True, exist_ok=True)
@@ -422,7 +653,7 @@ async def video_vibe_check(
     raw = await video.read()
     if not raw:
         raise HTTPException(400, "Video file is empty")
-        
+
     from pipeline.inference.video_vibe_review import review_video_file
     return review_video_file(
         raw,
@@ -486,7 +717,7 @@ def run_mock_tryon(person_img: Image.Image, garment_img: Image.Image, category: 
         pos_y = int(person_h * 0.2)
 
     g_resized = garment_img.resize((gw, gh), Image.Resampling.LANCZOS)
-    
+
     # Simple blend: paste a semi-transparent version
     result = person_img.copy()
 

@@ -1,72 +1,92 @@
 /**
  * Push Notification registration hook.
  *
- * On mount:
- *  1. Request permission (shows system dialog on first run)
- *  2. Get Expo push token
- *  3. POST the token to user-service via /auth/push-token
- *  4. Set up a foreground notification listener that shows an in-app alert
- *
- * Usage: call once from the root layout after the user is authenticated.
+ * Expo Go cannot use remote push notifications with expo-notifications on SDK
+ * 53+. Keep the module out of the Expo Go runtime and no-op there so local
+ * testing can continue. Development/standalone builds still register normally.
  */
-import { useEffect, useRef } from "react";
-import * as Notifications from "expo-notifications";
+import { useEffect } from "react";
+import Constants from "expo-constants";
 import { Platform, Alert } from "react-native";
 import { authApi } from "../services/api";
 
-// Configure how notifications are displayed when the app is in foreground
-Notifications.setNotificationHandler({
-  handleNotification: async () => ({
-    shouldShowAlert: true,
-    shouldPlaySound: true,
-    shouldSetBadge: true,
-    shouldShowBanner: true,
-    shouldShowList: true,
-  }),
-});
+type NotificationsModule = typeof import("expo-notifications");
+
+let notificationsModule: NotificationsModule | null | undefined;
+
+async function loadNotifications(): Promise<NotificationsModule | null> {
+  if (Constants.appOwnership === "expo") {
+    return null;
+  }
+  if (notificationsModule !== undefined) {
+    return notificationsModule;
+  }
+
+  try {
+    const module = await import("expo-notifications");
+    module.setNotificationHandler({
+      handleNotification: async () => ({
+        shouldShowAlert: true,
+        shouldPlaySound: true,
+        shouldSetBadge: true,
+        shouldShowBanner: true,
+        shouldShowList: true,
+      }),
+    });
+    notificationsModule = module;
+    return module;
+  } catch {
+    notificationsModule = null;
+    return null;
+  }
+}
 
 export function usePushNotifications(isAuthenticated: boolean) {
-  const notificationListener = useRef<Notifications.EventSubscription | undefined>(undefined);
-  const responseListener = useRef<Notifications.EventSubscription | undefined>(undefined);
-
   useEffect(() => {
     if (!isAuthenticated) return;
 
-    registerForPushNotificationsAsync().then((token) => {
+    let mounted = true;
+    let notificationListener: { remove: () => void } | undefined;
+    let responseListener: { remove: () => void } | undefined;
+
+    (async () => {
+      const Notifications = await loadNotifications();
+      if (!mounted || !Notifications) return;
+
+      const token = await registerForPushNotificationsAsync(Notifications);
       if (token) {
         authApi.registerPushToken(token).catch(() => {
-          // Silently fail — push is non-critical
+          // Push is non-critical; keep the app usable if registration fails.
         });
       }
-    });
 
-    // Listen to foreground notifications
-    notificationListener.current = Notifications.addNotificationReceivedListener(
-      (notification) => {
-        const { title, body } = notification.request.content;
-        // Show a native alert for foreground notifications
-        if (title) {
-          Alert.alert(title, body ?? undefined);
+      notificationListener = Notifications.addNotificationReceivedListener(
+        (notification) => {
+          const { title, body } = notification.request.content;
+          if (title) {
+            Alert.alert(title, body ?? undefined);
+          }
         }
-      }
-    );
+      );
 
-    // Listen to notification taps (background / killed app)
-    responseListener.current = Notifications.addNotificationResponseReceivedListener(
-      (_response) => {
-        // Could navigate to the relevant screen based on data.type
-        // For now, just let Expo Router handle it via lastNotificationResponse
-      }
-    );
+      responseListener = Notifications.addNotificationResponseReceivedListener(
+        () => {
+          // Future navigation hook: route by notification data when needed.
+        }
+      );
+    })();
 
     return () => {
-      notificationListener.current?.remove();
-      responseListener.current?.remove();
+      mounted = false;
+      notificationListener?.remove();
+      responseListener?.remove();
     };
   }, [isAuthenticated]);
 }
 
-async function registerForPushNotificationsAsync(): Promise<string | null> {
+async function registerForPushNotificationsAsync(
+  Notifications: NotificationsModule
+): Promise<string | null> {
   if (Platform.OS === "android") {
     await Notifications.setNotificationChannelAsync("default", {
       name: "default",
