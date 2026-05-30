@@ -127,8 +127,11 @@ export const wardrobeApi = {
   complete: (item_id: string, top_k_per_style = 2) =>
     api.get("/ai/wardrobe/complete", { params: { item_id, top_k_per_style }, timeout: 45000 }),
   // Outfit Transformer (Polyvore-trained) — outfits from your own wardrobe.
-  recommendOutfits: (top_k = 5) =>
-    api.get("/ai/wardrobe/recommend", { params: { top_k }, timeout: 90000 }),
+  // Pass item_id to only get outfits that INCLUDE that item.
+  recommendOutfits: (top_k = 5, item_id?: string) =>
+    api.get("/ai/wardrobe/recommend", {
+      params: { top_k, ...(item_id ? { item_id } : {}) }, timeout: 90000,
+    }),
   completeLook: (item_id: string, top_k = 5) =>
     api.get("/ai/wardrobe/recommend/complete", { params: { item_id, top_k }, timeout: 90000 }),
   // CIR over the FULL Polyvore catalog (gender-filtered). Seed = your item ids.

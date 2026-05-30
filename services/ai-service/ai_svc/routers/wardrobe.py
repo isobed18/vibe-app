@@ -643,17 +643,23 @@ def _ot_helper_post(endpoint: str, payload: dict) -> dict:
 @router.get("/recommend")
 def recommend_outfits_ot(
     top_k: int = Query(5, ge=1, le=20),
+    item_id: Optional[str] = Query(None, description="if set, only outfits that INCLUDE this item"),
     user_id: str = Depends(get_current_user_id),
     db: Session = Depends(get_db),
 ):
     """
     Recommend the best whole outfits assembled from the user's OWN wardrobe,
-    ranked by the Outfit Transformer's compatibility score.
+    ranked by the Outfit Transformer's compatibility score. If `item_id` is set,
+    every returned outfit is guaranteed to include that item.
     """
     db_items = db.query(WardrobeItem).filter(WardrobeItem.user_id == user_id).all()
     if len(db_items) < 2:
         raise HTTPException(400, "Öneri için dolabınızda en az 2 ürün olmalı.")
+    if item_id and not any(i.id == item_id for i in db_items):
+        raise HTTPException(404, "Ürün dolabınızda bulunamadı.")
     payload = {"items": _ot_items_payload(user_id, db_items), "top_k": top_k}
+    if item_id:
+        payload["fixed_item_id"] = item_id
     if len(payload["items"]) < 2:
         raise HTTPException(400, "Ürün görselleri okunamadı.")
     data = _ot_helper_post("/wardrobe/ot/recommend", payload)

@@ -195,6 +195,7 @@ class OutfitTransformerEngine:
 
     def recommend_combinations(
         self, items: List[dict], top_k: int = 5, max_candidates: int = 200,
+        fixed_item_id: Optional[str] = None,
     ) -> List[dict]:
         """
         Assemble whole outfits from the user's OWN wardrobe and rank by CP score.
@@ -202,14 +203,26 @@ class OutfitTransformerEngine:
         Strategy: bucket items by slot, then take the cartesian product across
         the present slots (one item per slot), requiring at least a top+bottom
         OR an all-body item. Cap the candidate set (sampled) to bound compute.
+
+        If `fixed_item_id` is given, every assembled outfit is forced to INCLUDE
+        that item (its slot is pinned to just that item) — i.e. "best outfits
+        that contain this piece".
         """
         import random
 
         by_slot: Dict[str, List[dict]] = {}
         for it in items:
             by_slot.setdefault(normalize_category(it.get("category")), []).append(it)
-        logger.info("[OT mode1 recommend] wardrobe=%d items, slots=%s",
-                    len(items), {k: len(v) for k, v in by_slot.items()})
+
+        # Pin the fixed item's slot to only that item so it appears in every outfit.
+        fixed_slot = None
+        if fixed_item_id:
+            fixed_item = next((it for it in items if str(it.get("id")) == str(fixed_item_id)), None)
+            if fixed_item is not None:
+                fixed_slot = normalize_category(fixed_item.get("category"))
+                by_slot[fixed_slot] = [fixed_item]
+        logger.info("[OT mode1 recommend] wardrobe=%d items, slots=%s, fixed=%s(%s)",
+                    len(items), {k: len(v) for k, v in by_slot.items()}, fixed_item_id, fixed_slot)
 
         candidates: List[List[dict]] = []
 

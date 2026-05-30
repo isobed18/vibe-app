@@ -202,7 +202,8 @@ function OutfitModal({
   const { colors } = useSettings();
   const m = getRecStyles(colors);
 
-  const [mode, setMode] = useState<"outfits" | "complete" | "polyvore">("outfits");
+  type Mode = "outfits" | "withItem" | "complete" | "polyvore";
+  const [mode, setMode] = useState<Mode>("outfits");
   const [outfits, setOutfits] = useState<any[]>([]);
   const [itemsOut, setItemsOut] = useState<any[]>([]);
   const [loading, setLoading] = useState(false);
@@ -210,6 +211,7 @@ function OutfitModal({
 
   const thumb = (url?: string | null) => (url ? normalizeMediaUrl(url) ?? url : undefined);
   const byId = (id: string) => items.find((i) => i.id === id);
+  const isOutfitView = mode === "outfits" || mode === "withItem";
 
   useEffect(() => {
     if (!loading) return;
@@ -217,7 +219,7 @@ function OutfitModal({
     return () => clearInterval(t);
   }, [loading]);
 
-  const run = useCallback(async (which: "outfits" | "complete" | "polyvore") => {
+  const run = useCallback(async (which: Mode) => {
     setLoading(true);
     setOutfits([]);
     setItemsOut([]);
@@ -225,6 +227,10 @@ function OutfitModal({
     try {
       if (which === "outfits") {
         const { data } = await wardrobeApi.recommendOutfits(8);
+        setOutfits(data.recommendations ?? []);
+      } else if (which === "withItem" && completeItemId) {
+        // Best outfits from your wardrobe that INCLUDE the tapped item.
+        const { data } = await wardrobeApi.recommendOutfits(8, completeItemId);
         setOutfits(data.recommendations ?? []);
       } else if (which === "complete" && completeItemId) {
         const { data } = await wardrobeApi.completeLook(completeItemId, 8);
@@ -246,12 +252,12 @@ function OutfitModal({
 
   useEffect(() => {
     if (!visible) return;
-    const initial = completeItemId ? "complete" : "outfits";
+    const initial: Mode = completeItemId ? "withItem" : "outfits";
     setMode(initial);
     run(initial);
   }, [visible, completeItemId, run]);
 
-  const switchMode = (next: "outfits" | "complete" | "polyvore") => {
+  const switchMode = (next: Mode) => {
     setMode(next);
     run(next);
   };
@@ -267,7 +273,8 @@ function OutfitModal({
         <View style={m.tabs}>
           {completeItemId ? (
             <>
-              <ModeTab label="Dolabımdan" active={mode === "complete"} onPress={() => switchMode("complete")} c={colors} />
+              <ModeTab label="Bu Parçayla Kombinler" active={mode === "withItem"} onPress={() => switchMode("withItem")} c={colors} />
+              <ModeTab label="Parça Öner" active={mode === "complete"} onPress={() => switchMode("complete")} c={colors} />
               <ModeTab label="Polyvore" active={mode === "polyvore"} onPress={() => switchMode("polyvore")} c={colors} />
             </>
           ) : (
@@ -282,12 +289,18 @@ function OutfitModal({
           </View>
         ) : (
           <ScrollView contentContainerStyle={{ padding: 16, paddingBottom: 40 }}>
-            {mode === "outfits" && outfits.map((o, i) => (
+            {isOutfitView && completeItemId && byId(completeItemId) && (
+              <View style={m.seedRow}>
+                <Image source={{ uri: thumb(byId(completeItemId)!.image_url) }} style={m.seedThumb} />
+                <Text style={m.seedText}>Bu parçanın olduğu en iyi kombinler</Text>
+              </View>
+            )}
+            {isOutfitView && outfits.map((o, i) => (
               <View key={i} style={m.outfitCard}>
                 <View style={m.scoreChip}><Text style={m.scoreChipText}>Uyum {Math.round((o.score ?? 0) * 100)}%</Text></View>
                 <View style={m.outfitRow}>
                   {(o.items ?? []).map((it: any) => (
-                    <View key={it.id} style={m.outfitItem}>
+                    <View key={it.id} style={[m.outfitItem, completeItemId === it.id && m.outfitItemPinned]}>
                       <Image source={{ uri: thumb(it.image_url) }} style={m.outfitThumb} />
                       <Text style={m.itemLabel} numberOfLines={1}>{it.label}</Text>
                     </View>
@@ -295,9 +308,9 @@ function OutfitModal({
                 </View>
               </View>
             ))}
-            {mode === "outfits" && !outfits.length && <Text style={m.empty}>Kombin önerisi için en az bir üst ve alt ekle.</Text>}
+            {isOutfitView && !outfits.length && <Text style={m.empty}>Kombin önerisi için en az bir üst ve alt gerekli.</Text>}
 
-            {mode !== "outfits" && (
+            {!isOutfitView && (
               <>
                 {completeItemId && byId(completeItemId) && (
                   <View style={m.seedRow}>
@@ -351,6 +364,7 @@ function getRecStyles(colors: any) {
     scoreChipText: { color: colors.primary, fontWeight: "800", fontSize: 12 },
     outfitRow: { flexDirection: "row", flexWrap: "wrap", gap: 10 },
     outfitItem: { alignItems: "center", width: 70 },
+    outfitItemPinned: { borderWidth: 2, borderColor: colors.primary, borderRadius: 12, padding: 2 },
     outfitThumb: { width: 64, height: 64, borderRadius: 10, backgroundColor: colors.surface },
     itemLabel: { color: colors.textMuted, fontSize: 10, marginTop: 4 },
     seedRow: { flexDirection: "row", alignItems: "center", gap: 12, marginBottom: 14 },

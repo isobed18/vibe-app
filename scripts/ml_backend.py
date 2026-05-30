@@ -156,6 +156,7 @@ class OTScoreResponse(BaseModel):
 class OTRecommendRequest(BaseModel):
     items: list[OTItem]
     top_k: int = 5
+    fixed_item_id: Optional[str] = None
 
 class OTCompleteRequest(BaseModel):
     seed_items: list[OTItem]
@@ -315,7 +316,7 @@ def ot_recommend(req: OTRecommendRequest):
     eng = get_ot_engine()
     try:
         items = _items_with_images(req.items)
-        results = eng.recommend_combinations(items, top_k=req.top_k)
+        results = eng.recommend_combinations(items, top_k=req.top_k, fixed_item_id=req.fixed_item_id)
     except Exception as exc:
         logger.exception("ot_recommend failed")
         raise HTTPException(500, f"Outfit Transformer recommend failed: {exc}")
