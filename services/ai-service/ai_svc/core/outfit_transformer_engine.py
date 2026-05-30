@@ -37,7 +37,9 @@ from typing import Dict, List, Optional, Sequence
 logger = logging.getLogger("ai.outfit_transformer")
 
 # Default repo location: <project_root>/outfit-transformer
-_DEFAULT_REPO = Path(__file__).resolve().parents[3] / "outfit-transformer"
+# __file__ = <root>/services/ai-service/ai_svc/core/outfit_transformer_engine.py
+# parents: 0=core 1=ai_svc 2=ai-service 3=services 4=<root>
+_DEFAULT_REPO = Path(__file__).resolve().parents[4] / "outfit-transformer"
 
 # Checkpoint filenames as shipped in the repo (note the repo's spelling).
 _CP_CKPT_NAMES = ["compatibility_clip_best.pth", "compatibillity_clip_best.pth"]
@@ -54,6 +56,7 @@ _CATEGORY_BUCKETS = {
     "jeans": "bottoms", "skirt": "bottoms", "shorts": "bottoms",
     "outerwear": "outerwear", "jacket": "outerwear", "coat": "outerwear", "blazer": "outerwear",
     "shoes": "shoes", "shoe": "shoes", "sneakers": "shoes", "boots": "shoes", "heels": "shoes",
+    "feet": "shoes",  # wardrobe label for footwear
     "bags": "bags", "bag": "bags", "handbag": "bags", "backpack": "bags",
     "accessories": "accessories", "accessory": "accessories", "hat": "accessories",
     "scarf": "accessories", "sunglasses": "accessories", "jewellery": "accessories",
