@@ -26,7 +26,7 @@ from league_svc.models.league import (
     QueueStatus,
 )
 from league_svc.schemas.league import AttachPostRequest, AttachPostOut
-from league_svc.config import USER_SERVICE_URL
+from league_svc.config import USER_SERVICE_URL, FREESTYLE_VIBE
 
 logger = logging.getLogger("league_svc.internal")
 
@@ -88,7 +88,7 @@ def attach_post_to_matchup(
 
 class RankedEnterInternal(BaseModel):
     user_id: str
-    vibe_id: str
+    vibe_id: Optional[str] = None   # None/empty → freestyle queue
     post_id: str
 
 
@@ -106,6 +106,24 @@ def _fetch_user_rank_points(user_id: str) -> int:
     except Exception as exc:
         logger.warning("_fetch_user_rank_points failed for %s: %s", user_id, exc)
     return 1000
+
+
+def _touch_rank_and_get_rp(user_id: str) -> int:
+    """
+    Apply inactivity decay + stamp ranked activity in user-service, returning the
+    (possibly decayed) rank_points for matchmaking. Falls back to a plain RP
+    fetch if the decay endpoint is unavailable.
+    """
+    try:
+        resp = httpx.post(
+            f"{USER_SERVICE_URL}/internal/users/{user_id}/apply-rank-decay",
+            timeout=3.0,
+        )
+        if resp.status_code == 200:
+            return int(resp.json().get("rank_points", 1000))
+    except Exception as exc:
+        logger.warning("_touch_rank_and_get_rp failed for %s: %s", user_id, exc)
+    return _fetch_user_rank_points(user_id)
 
 
 def _notify_user(user_id: str, notif_type: str, title: str, body: str, related_id: Optional[str] = None):
@@ -137,7 +155,7 @@ def internal_enter_ranked_queue(
     Matches with an opponent if one is waiting in ±300 RP range.
     """
     user_id = body.user_id
-    vibe_id = body.vibe_id
+    vibe_id = body.vibe_id or FREESTYLE_VIBE
     post_id = body.post_id
 
     # Skip if user already has a waiting/matched entry for this vibe
@@ -170,8 +188,8 @@ def internal_enter_ranked_queue(
         db.commit()
         return {"status": "attached_to_existing", "matchup_id": active_matchup.id}
 
-    # Fetch user's RP for matchmaking
-    user_rp = _fetch_user_rank_points(user_id)
+    # Fetch user's RP for matchmaking, applying inactivity decay on entry.
+    user_rp = _touch_rank_and_get_rp(user_id)
 
     # Find an opponent waiting for the same vibe in RP range
     opponent = (

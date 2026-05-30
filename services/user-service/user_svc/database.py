@@ -56,6 +56,11 @@ def _apply_migrations():
         ("users", "streak_week_key", "VARCHAR(8)"),
         ("users", "streak_week_mask", "VARCHAR(7) DEFAULT '-------'"),
         ("users", "streak_saves_used", "INTEGER DEFAULT 0"),
+        ("users", "battle_streak", "INTEGER DEFAULT 0"),
+        ("users", "longest_battle_streak", "INTEGER DEFAULT 0"),
+        ("users", "last_battle_date", "DATE"),
+        ("users", "weekly_battle_wins", "INTEGER DEFAULT 0"),
+        ("users", "last_ranked_at", "TIMESTAMP"),
     ]
     with engine.connect() as conn:
         for table, column, col_type in _MIGRATIONS:

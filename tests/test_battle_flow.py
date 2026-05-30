@@ -351,3 +351,53 @@ class TestInternalXPAward:
             )
             assert award.status_code == 200
             assert award.json()["new_rank_points"] >= 0
+
+
+class TestBattleOverhaul:
+    """Vibe-optional battles, weekly-vibe counters, and inactivity rank decay."""
+
+    def test_custom_challenge_without_vibe(self, client, registered_user, second_user):
+        """A friend battle invite must work with no vibe selected (freestyle)."""
+        resp = client.post(
+            "/battles/custom/challenge",
+            json={"opponent_id": second_user["user_id"]},  # no vibe_id
+            headers={"Authorization": f"Bearer {registered_user['token']}"},
+        )
+        assert resp.status_code == 200, resp.text
+        data = resp.json()
+        assert data["status"] == "pending"
+        assert data.get("matchup_id")
+
+    def test_ranked_enter_without_vibe(self, registered_user):
+        """The internal ranked-enter accepts a missing vibe (freestyle bucket)."""
+        with httpx.Client(base_url=LEAGUE_SERVICE_URL, timeout=10.0) as lc:
+            r = lc.post("/internal/ranked/enter", json={
+                "user_id": registered_user["user_id"],
+                "post_id": f"post_{random_suffix()}",
+                # no vibe_id
+            })
+            assert r.status_code == 200, r.text
+            assert r.json()["status"] in ("waiting", "matched", "already_waiting", "attached_to_existing")
+
+    def test_weekly_win_increments_weekly_counter_and_rank_activity(self, registered_user):
+        """A weekly-vibe win bumps weekly_battle_wins and stamps last_ranked_at."""
+        with httpx.Client(base_url=USER_SERVICE_URL, timeout=10.0) as c:
+            H = {"Authorization": f"Bearer {registered_user['token']}"}
+            before = c.get("/users/me", headers=H).json()
+            c.post(
+                f"/internal/users/{registered_user['user_id']}/award",
+                json={"xp": 50, "rp": 20, "reason": "matchup_win_weekly"},
+            )
+            after = c.get("/users/me", headers=H).json()
+            assert after["weekly_battle_wins"] == before.get("weekly_battle_wins", 0) + 1
+            assert after["battle_wins"] == before.get("battle_wins", 0) + 1
+
+    def test_apply_rank_decay_endpoint(self, registered_user):
+        """Decay endpoint returns RP and never errors for a fresh (active) user."""
+        with httpx.Client(base_url=USER_SERVICE_URL, timeout=10.0) as c:
+            r = c.post(f"/internal/users/{registered_user['user_id']}/apply-rank-decay")
+            assert r.status_code == 200, r.text
+            body = r.json()
+            assert "rank_points" in body and "decayed" in body
+            # A just-active user has no idle time → no decay.
+            assert body["decayed"] == 0

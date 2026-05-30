@@ -19,7 +19,10 @@ from datetime import datetime, timezone
 import httpx
 from sqlalchemy.orm import Session
 
-from league_svc.config import POINTS, CONTENT_SERVICE_URL, USER_SERVICE_URL
+from league_svc.config import (
+    POINTS, CONTENT_SERVICE_URL, USER_SERVICE_URL,
+    FREESTYLE_VIBE, WEEKLY_VIBE_RP_MULT, WEEKLY_VIBE_XP_BONUS, FREESTYLE_RP_MULT,
+)
 from league_svc.models.league import LeagueMember, MatchupStatus
 from league_svc.core.services import award_user
 
@@ -33,24 +36,25 @@ XP_DRAW = 15
 # RP for non-ELO paths (draw)
 RP_DRAW = 5
 
-# K-factor by rank tier
+# K-factor by rank tier. Lower K at higher tiers = slower, harder climbing the
+# closer you get to the top (you must consistently win well-rated battles).
 _K_FACTOR: dict[str, int] = {
     "iron": 32,
-    "bronze": 32,
-    "silver": 24,
-    "gold": 24,
-    "platinum": 16,
-    "diamond": 16,
+    "bronze": 30,
+    "silver": 22,
+    "gold": 18,
+    "platinum": 13,
+    "diamond": 10,
 }
-_DEFAULT_K = 32
+_DEFAULT_K = 30
 
 # Floor: you always get at least this much RP for winning (even a low-rated win)
-RP_WIN_FLOOR = 5
+RP_WIN_FLOOR = 4
 # Ceiling: cap gains to avoid runaway RP from extreme upsets
-RP_WIN_CAP = 60
+RP_WIN_CAP = 50
 # Losers always lose at least this much even if they had the higher rating
 RP_LOSS_FLOOR = -3
-RP_LOSS_CAP = -40
+RP_LOSS_CAP = -45
 
 
 def _fetch_post_avg_rating(post_id: str) -> float:
@@ -207,8 +211,19 @@ def resolve_matchup(db: Session, matchup):
     winner_rp_delta = _elo_rp_delta(winner_rp, loser_rp, winner_tier, winner_score, is_winner=True)
     loser_rp_delta = _elo_rp_delta(loser_rp, winner_rp, loser_tier, winner_score, is_winner=False)
 
+    # Battle mode: the weekly vibe is the headline ladder (more RP + bonus XP +
+    # a special badge); freestyle battles still count but grant muted RP.
+    is_weekly = bool(matchup.vibe_id) and matchup.vibe_id != FREESTYLE_VIBE
+    rp_mult = WEEKLY_VIBE_RP_MULT if is_weekly else FREESTYLE_RP_MULT
+    winner_rp_delta = max(RP_WIN_FLOOR, round(winner_rp_delta * rp_mult))
+    # Losses are also scaled, but never softened below the floor magnitude.
+    loser_rp_delta = min(RP_LOSS_FLOOR, round(loser_rp_delta * rp_mult))
+    winner_xp = XP_WIN + (WEEKLY_VIBE_XP_BONUS if is_weekly else 0)
+    win_reason = "matchup_win_weekly" if is_weekly else "matchup_win"
+
     logger.info(
-        "Battle resolved: winner=%s (%.1f★) +%dRP, loser=%s %dRP",
+        "Battle resolved (%s): winner=%s (%.1f★) +%dRP, loser=%s %dRP",
+        "weekly" if is_weekly else "freestyle",
         winner_id, winner_score, winner_rp_delta, loser_id, loser_rp_delta,
     )
 
@@ -227,15 +242,17 @@ def resolve_matchup(db: Session, matchup):
 
     db.flush()
 
-    # Award XP and ELO-weighted RP via user-service
-    award_user(winner_id, xp=XP_WIN, rp=winner_rp_delta, reason="matchup_win")
+    # Award XP and ELO-weighted RP via user-service. Weekly wins carry a special
+    # reason so user-service can count them toward weekly-warrior badges.
+    award_user(winner_id, xp=winner_xp, rp=winner_rp_delta, reason=win_reason)
     award_user(loser_id, xp=XP_LOSS, rp=loser_rp_delta, reason="matchup_loss")
 
     # Notifications
+    _bonus_note = " (Haftalık Vibe bonusu! ⭐)" if is_weekly else ""
     _notify_user(
         winner_id, "matchup_resolved",
         "Karşılaşmayı kazandın! 🏆",
-        f"{winner_score:.1f}★ aldın. +{winner_rp_delta} RP kazandın!",
+        f"{winner_score:.1f}★ aldın. +{winner_rp_delta} RP kazandın!{_bonus_note}",
         related_id=matchup.id,
     )
     _notify_user(

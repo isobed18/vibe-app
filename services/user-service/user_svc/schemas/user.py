@@ -50,6 +50,13 @@ class UserOut(BaseModel):
     following_count: int = 0
     current_streak: int = 0
     longest_streak: int = 0
+    post_streak: int = 0
+    longest_post_streak: int = 0
+    battle_streak: int = 0
+    longest_battle_streak: int = 0
+    battle_wins: int = 0
+    weekly_battle_wins: int = 0
+    posts_count: int = 0
     is_admin: bool
     created_at: datetime
 

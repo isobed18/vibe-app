@@ -46,6 +46,9 @@ ACHIEVEMENTS: List[Achievement] = [
     Achievement("first_win", "İlk Zafer", "İlk battle'ını kazan", "🥇", "competitor", "battle_wins", 1, 50),
     Achievement("wins_10", "Yarışçı", "10 battle kazan", "⚔️", "competitor", "battle_wins", 10, 150),
     Achievement("wins_50", "Şampiyon", "50 battle kazan", "🏆", "competitor", "battle_wins", 50, 500),
+    # ── Competitor (weekly-vibe battles — the headline ladder) ────────────
+    Achievement("weekly_win_1", "Haftanın Savaşçısı", "İlk Haftalık Vibe battle'ını kazan", "⭐", "competitor", "weekly_battle_wins", 1, 75),
+    Achievement("weekly_win_10", "Vibe Ustası", "10 Haftalık Vibe battle kazan", "🌟", "competitor", "weekly_battle_wins", 10, 250),
     # ── Social (followers) ────────────────────────────────────────────────
     Achievement("first_follower", "Tanınıyorsun", "İlk takipçini kazan", "👋", "social", "followers_count", 1, 25),
     Achievement("followers_10", "Popüler", "10 takipçiye ulaş", "🌟", "social", "followers_count", 10, 100),

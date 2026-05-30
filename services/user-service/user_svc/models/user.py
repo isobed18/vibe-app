@@ -51,6 +51,11 @@ class User(Base):
     longest_streak = Column(Integer, default=0, nullable=False)
     last_active_date = Column(Date, nullable=True)
 
+    # Daily Battle participation streak (separate from post / login streaks)
+    battle_streak = Column(Integer, default=0, nullable=False)
+    longest_battle_streak = Column(Integer, default=0, nullable=False)
+    last_battle_date = Column(Date, nullable=True)
+
     # Daily OUTFIT-POST streak (separate from the login streak above). Posting
     # an outfit each day keeps it alive; up to 2 misses/week are auto-"saved"
     # (frozen) so the streak survives. The weekly mask powers the 7-fire UI.
@@ -67,6 +72,10 @@ class User(Base):
     # Lifetime achievement counters (denormalized; updated on award events)
     posts_count = Column(Integer, default=0, nullable=False)
     battle_wins = Column(Integer, default=0, nullable=False)
+    # Wins specifically on the weekly vibe (drives weekly-warrior badges)
+    weekly_battle_wins = Column(Integer, default=0, nullable=False)
+    # Last ranked-battle activity — drives inactivity rank decay.
+    last_ranked_at = Column(DateTime(timezone=True), nullable=True)
 
     notifications = relationship("Notification", back_populates="user", foreign_keys="Notification.user_id")
     followers = relationship("UserFollow", back_populates="following", foreign_keys="UserFollow.following_id")

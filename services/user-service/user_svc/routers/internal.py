@@ -101,6 +101,13 @@ def internal_award(
         user.posts_count = (user.posts_count or 0) + 1
     if "matchup_win" in reason or "battle_win" in reason:
         user.battle_wins = (user.battle_wins or 0) + 1
+        # Weekly-vibe wins also feed a dedicated counter for special badges.
+        if "weekly" in reason:
+            user.weekly_battle_wins = (user.weekly_battle_wins or 0) + 1
+    # Any ranked battle outcome counts as ranked activity (resets decay clock).
+    if "matchup" in reason or "battle" in reason:
+        from datetime import datetime, timezone
+        user.last_ranked_at = datetime.now(timezone.utc)
 
     old_tier = user.rank_tier.value if hasattr(user.rank_tier, "value") else user.rank_tier
     if body.rp != 0:
@@ -124,6 +131,56 @@ def internal_award(
         "tier_changed": tier_changed,
         "reason": body.reason,
         "achievements_unlocked": newly_unlocked,
+    }
+
+
+# Inactivity rank-decay tuning (kept in sync with league-service intent).
+_DECAY_GRACE_DAYS = 10
+_DECAY_PER_DAY = 3
+_DECAY_CAP = 150
+_DECAY_FLOOR = 400
+
+
+@router.post("/users/{user_id}/apply-rank-decay")
+def internal_apply_rank_decay(
+    user_id: str,
+    db: Session = Depends(get_db),
+):
+    """
+    Apply inactivity rank decay and stamp ranked activity. Called by
+    league-service when a user re-enters the ranked queue. Decay is small,
+    capped, and never pushes a user below a protective RP floor. Returns the
+    (possibly reduced) rank_points for matchmaking.
+    """
+    from datetime import datetime, timezone
+    user = db.query(User).filter(User.id == user_id).first()
+    if not user:
+        raise HTTPException(status_code=404, detail="User not found")
+
+    now = datetime.now(timezone.utc)
+    decayed = 0
+    last = user.last_ranked_at
+    if last is not None and (user.rank_points or 0) > _DECAY_FLOOR:
+        if last.tzinfo is None:
+            last = last.replace(tzinfo=timezone.utc)
+        idle_days = (now - last).days
+        if idle_days > _DECAY_GRACE_DAYS:
+            raw = (idle_days - _DECAY_GRACE_DAYS) * _DECAY_PER_DAY
+            decayed = min(_DECAY_CAP, raw)
+            new_rp = max(_DECAY_FLOOR, (user.rank_points or 0) - decayed)
+            decayed = (user.rank_points or 0) - new_rp
+            if decayed > 0:
+                from user_svc.core.rank import award_rank_points
+                award_rank_points(db, user_id, -decayed)
+
+    user.last_ranked_at = now
+    db.commit()
+    db.refresh(user)
+    return {
+        "user_id": user_id,
+        "rank_points": user.rank_points,
+        "rank_tier": user.rank_tier.value if hasattr(user.rank_tier, "value") else user.rank_tier,
+        "decayed": decayed,
     }
 
 
@@ -168,6 +225,24 @@ def internal_register_post(
 
     db.commit()
     return {"user_id": user_id, **result, "achievements_unlocked": newly_unlocked}
+
+
+@router.post("/users/{user_id}/register-battle")
+def internal_register_battle(
+    user_id: str,
+    db: Session = Depends(get_db),
+):
+    """
+    Register a daily battle participation for the battle streak system.
+    """
+    user = db.query(User).filter(User.id == user_id).first()
+    if not user:
+        raise HTTPException(status_code=404, detail="User not found")
+
+    from user_svc.core.battle_streak import register_battle_participation
+    result = register_battle_participation(db, user)
+    db.commit()
+    return {"user_id": user_id, **result}
 
 
 @router.post("/users/{user_id}/notify")

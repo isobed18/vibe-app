@@ -13,7 +13,7 @@ from league_svc.database import get_db
 from league_svc.core.auth import get_current_user_id
 from league_svc.models.league import Matchup, MatchupStatus, LeagueMember, RankedQueueEntry, QueueStatus, League, LeagueType
 from pydantic import BaseModel
-from league_svc.config import ALGORITHM, CONTENT_SERVICE_URL, SECRET_KEY
+from league_svc.config import ALGORITHM, CONTENT_SERVICE_URL, SECRET_KEY, FREESTYLE_VIBE
 
 router = APIRouter(prefix="", tags=["battles"])
 
@@ -118,7 +118,7 @@ def get_battle(
 
 
 class RankedEnterReq(BaseModel):
-    vibe_id: str
+    vibe_id: Optional[str] = None   # None/empty → freestyle queue (no weekly vibe)
     post_id: str
 
 @router.post("/battles/ranked/enter")
@@ -127,6 +127,9 @@ def enter_ranked_queue(
     user_id: str = Depends(get_current_user_id),
     db: Session = Depends(get_db),
 ):
+    # Vibe is optional: a missing vibe enters the freestyle bucket.
+    vibe_id = req.vibe_id or FREESTYLE_VIBE
+
     # Check if already in queue
     existing = db.query(RankedQueueEntry).filter(
         RankedQueueEntry.user_id == user_id,
@@ -145,9 +148,9 @@ def enter_ranked_queue(
     except Exception:
         pass
 
-    # Find opponent
+    # Find opponent in the same vibe bucket (freestyle matches freestyle).
     opponent = db.query(RankedQueueEntry).filter(
-        RankedQueueEntry.vibe_id == req.vibe_id,
+        RankedQueueEntry.vibe_id == vibe_id,
         RankedQueueEntry.status == QueueStatus.waiting,
         RankedQueueEntry.user_id != user_id,
         RankedQueueEntry.rank_points >= user_rp - 300,
@@ -164,7 +167,7 @@ def enter_ranked_queue(
 
         matchup = Matchup(
             league_id=global_league_id,
-            vibe_id=req.vibe_id,
+            vibe_id=vibe_id,
             challenger_id=opponent.user_id,
             opponent_id=user_id,
             challenger_post_id=opponent.post_id,
@@ -180,7 +183,7 @@ def enter_ranked_queue(
     else:
         entry = RankedQueueEntry(
             user_id=user_id,
-            vibe_id=req.vibe_id,
+            vibe_id=vibe_id,
             post_id=req.post_id,
             rank_points=user_rp,
             status=QueueStatus.waiting
@@ -205,3 +208,71 @@ def ranked_queue_status(
     if not entry:
         return {"status": "none"}
     return {"status": entry.status.value if hasattr(entry.status, 'value') else entry.status}
+
+
+class CustomChallengeReq(BaseModel):
+    opponent_id: str
+    vibe_id: Optional[str] = None   # optional — None → freestyle custom battle
+
+
+@router.post("/battles/custom/challenge")
+def challenge_friend(
+    req: CustomChallengeReq,
+    user_id: str = Depends(get_current_user_id),
+    db: Session = Depends(get_db),
+):
+    custom_league_id = "CUSTOM_BATTLES"
+    cl = db.query(League).filter(League.id == custom_league_id).first()
+    if not cl:
+        cl = League(
+            id=custom_league_id,
+            name="Custom Challenges",
+            creator_id="system",
+            league_type=LeagueType.public,
+            is_rank_league=False,
+        )
+        db.add(cl)
+        db.flush()
+
+    # Ensure both users are members of the CUSTOM_BATTLES league
+    for uid in [user_id, req.opponent_id]:
+        member = db.query(LeagueMember).filter(
+            LeagueMember.league_id == custom_league_id,
+            LeagueMember.user_id == uid,
+        ).first()
+        if not member:
+            db.add(LeagueMember(league_id=custom_league_id, user_id=uid))
+
+    # Create the Matchup (vibe optional — freestyle custom battle when absent)
+    matchup = Matchup(
+        league_id=custom_league_id,
+        vibe_id=req.vibe_id or FREESTYLE_VIBE,
+        challenger_id=user_id,
+        opponent_id=req.opponent_id,
+        status=MatchupStatus.pending,
+    )
+    db.add(matchup)
+    db.commit()
+    db.refresh(matchup)
+
+    # Notify opponent they have been challenged
+    challenger_name = user_id
+    try:
+        from league_svc.core.services import get_username
+        challenger_name = get_username(user_id)
+    except Exception:
+        pass
+
+    try:
+        from league_svc.routers.internal import _notify_user
+        _notify_user(
+            req.opponent_id,
+            "custom_battle_invite",
+            f"@{challenger_name} seni düelloya davet etti! ⚔️",
+            "Meydan okumayı kabul et ve kombinini yükle!",
+            related_id=matchup.id,
+        )
+    except Exception:
+        pass
+
+    return {"status": "pending", "matchup_id": matchup.id}
