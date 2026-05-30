@@ -142,6 +142,51 @@ _DECAY_CAP = 150
 _DECAY_FLOOR = 400
 
 
+@router.post("/streak/send-reminders")
+def internal_send_streak_reminders(db: Session = Depends(get_db)):
+    """
+    Notify users whose outfit-post streak is at risk: they have an active streak
+    but haven't posted yet today. Meant to be called once daily (e.g. by a cron
+    at ~20:00) before the streak would break at midnight UTC. Idempotent per day
+    via a one-reminder-per-user-per-day guard on the notification.
+    """
+    from datetime import date, datetime, time, timezone
+    today = date.today()
+    today_start = datetime.combine(today, time.min, tzinfo=timezone.utc)
+    at_risk = (
+        db.query(User)
+        .filter(User.post_streak > 0)
+        .filter((User.last_post_date.is_(None)) | (User.last_post_date < today))
+        .all()
+    )
+    sent = 0
+    for user in at_risk:
+        # Skip if we already reminded them today.
+        already = (
+            db.query(Notification)
+            .filter(
+                Notification.user_id == user.id,
+                Notification.type == "streak_at_risk",
+                Notification.created_at >= today_start,
+            )
+            .first()
+        )
+        if already:
+            continue
+        saves_left = max(0, 2 - (user.streak_saves_used or 0))
+        body = (
+            f"{user.post_streak} günlük serini korumak için bugün bir kombin paylaş! "
+            + (f"({saves_left} jokerin var)" if saves_left else "Joker hakkın kalmadı!")
+        )
+        create_notification(
+            db, user.id, type="streak_at_risk",
+            title="🔥 Serin tehlikede!", body=body,
+        )
+        sent += 1
+    db.commit()
+    return {"reminded": sent, "candidates": len(at_risk)}
+
+
 @router.post("/users/{user_id}/apply-rank-decay")
 def internal_apply_rank_decay(
     user_id: str,
