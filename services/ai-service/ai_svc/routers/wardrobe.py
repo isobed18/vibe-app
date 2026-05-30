@@ -46,6 +46,13 @@ VALID_LABELS = {
     "hat", "glasses", "scarf", "feet", "shorts", "jewelry",
 }
 
+# Users with unlimited virtual try-on (no daily cap). Comma-separated user ids in
+# UNLIMITED_VTO_USER_IDS; defaults include ishak + deniz for testing.
+_DEFAULT_UNLIMITED = "fd82631f-b9a8-4d8e-b87d-a0d713dd2c5a,25da805c-b05b-42bb-bbc0-8ed51a48675b"
+UNLIMITED_VTO_USER_IDS = {
+    u.strip() for u in os.getenv("UNLIMITED_VTO_USER_IDS", _DEFAULT_UNLIMITED).split(",") if u.strip()
+}
+
 
 def _pick_background_color(pil_image: Image.Image) -> tuple[int, int, int]:
     """Pick black or white background based on image brightness.
@@ -764,14 +771,15 @@ async def try_on_item(
     import httpx
     from datetime import datetime, timezone
 
-    # 1. Enforce 3-try-on limit
+    # 1. Enforce daily try-on limit (unless the user has unlimited access).
     today_str = datetime.now(timezone.utc).strftime("%Y-%m-%d")
     usage = (
         db.query(TryOnUsage)
         .filter(TryOnUsage.user_id == user_id, TryOnUsage.usage_date == today_str)
         .first()
     )
-    if usage and usage.count >= 3:
+    unlimited = user_id in UNLIMITED_VTO_USER_IDS
+    if not unlimited and usage and usage.count >= 3:
         raise HTTPException(
             status_code=429,
             detail="Günlük sanal deneme sınırına ulaştınız (Günde en fazla 3 defa). / Daily limit reached (max 3 tries per day).",
@@ -856,17 +864,21 @@ async def try_on_item(
             detail=f"Sanal deneme servisinde hata: {exc}",
         )
 
-    # 3. Update usage limit
-    if not usage:
-        usage = TryOnUsage(user_id=user_id, usage_date=today_str, count=1)
-        db.add(usage)
+    # 3. Update usage limit (skip counting for unlimited users).
+    if not unlimited:
+        if not usage:
+            usage = TryOnUsage(user_id=user_id, usage_date=today_str, count=1)
+            db.add(usage)
+        else:
+            usage.count += 1
+        db.commit()
+        tries_left = max(0, 3 - usage.count)
     else:
-        usage.count += 1
-    db.commit()
+        tries_left = 9999  # unlimited
 
     return {
         "image_b64": result.get("image_b64"),
-        "tries_left": 3 - usage.count,
+        "tries_left": tries_left,
     }
 
 

@@ -12,6 +12,7 @@ class SwipeItem(Base):
 
     id = Column(String, primary_key=True, default=lambda: str(uuid.uuid4()))
     name = Column(String, nullable=False)
+    description = Column(Text, nullable=True)
     image_url = Column(String, nullable=False)
     category = Column(String, nullable=True)
     subcategory = Column(String, nullable=True)

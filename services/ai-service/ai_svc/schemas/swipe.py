@@ -12,6 +12,7 @@ class SwipeRequest(BaseModel):
 class SwipeItemOut(BaseModel):
     id: str
     name: str
+    description: Optional[str] = None
     image_url: str
     category: Optional[str] = None
     subcategory: Optional[str] = None

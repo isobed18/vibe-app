@@ -39,7 +39,10 @@ def _apply_migrations():
     if not DATABASE_URL.startswith("sqlite"):
         return
     from sqlalchemy import text
-    migrations = [("swipe_items", "gender", "VARCHAR")]
+    migrations = [
+        ("swipe_items", "gender", "VARCHAR"),
+        ("swipe_items", "description", "TEXT"),
+    ]
     with engine.connect() as conn:
         for table, col, col_type in migrations:
             try:

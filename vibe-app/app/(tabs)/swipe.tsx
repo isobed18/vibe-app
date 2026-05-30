@@ -26,6 +26,7 @@ import Animated, {
 } from "react-native-reanimated";
 import { COLORS, normalizeMediaUrl } from "../../src/constants/config";
 import { swipeApi } from "../../src/services/api";
+import { useSettings } from "../../src/context/SettingsContext";
 
 const { width: SCREEN_WIDTH, height: SCREEN_HEIGHT } = Dimensions.get("window");
 const SWIPE_THRESHOLD = SCREEN_WIDTH * 0.25;
@@ -33,6 +34,7 @@ const SWIPE_THRESHOLD = SCREEN_WIDTH * 0.25;
 type SwipeItemType = {
   id: string;
   name: string;
+  description: string | null;
   image_url: string;
   category: string | null;
   brand: string | null;
@@ -56,6 +58,8 @@ function OverlayLabel({
   opacity: SharedValue<number>;
   side: "left" | "right";
 }) {
+  const { colors } = useSettings();
+  const s = getStyles(colors);
   const style = useAnimatedStyle(() => ({
     opacity: opacity.value,
   }));
@@ -76,6 +80,9 @@ function OverlayLabel({
 }
 
 export default function StyleSwipeScreen() {
+  const { colors } = useSettings();
+  const s = getStyles(colors);
+
   const [items, setItems] = useState<SwipeItemType[]>([]);
   const [currentIndex, setCurrentIndex] = useState(0);
   const [loading, setLoading] = useState(true);
@@ -205,7 +212,7 @@ export default function StyleSwipeScreen() {
   if (loading && items.length === 0) {
     return (
       <View style={s.center}>
-        <ActivityIndicator size="large" color={COLORS.primary} />
+        <ActivityIndicator size="large" color={colors.primary} />
         <Text style={s.loadingText}>Loading style cards...</Text>
       </View>
     );
@@ -214,7 +221,7 @@ export default function StyleSwipeScreen() {
   if (currentIndex >= items.length) {
     return (
       <View style={s.center}>
-        <Ionicons name="checkmark-circle" size={64} color={COLORS.primary} />
+        <Ionicons name="checkmark-circle" size={64} color={colors.primary} />
         <Text style={s.emptyTitle}>No more styles right now</Text>
         <Text style={s.emptySubtitle}>
           {stats.total} decisions, {stats.likes} saved as your style signal
@@ -250,14 +257,14 @@ export default function StyleSwipeScreen() {
           <Animated.View style={[s.card, cardStyle]} key={`card-${currentItem.id}`}>
             <OverlayLabel
               text="NO"
-              color={COLORS.danger}
+              color={colors.danger}
               icon="close"
               opacity={nopeOpacity}
               side="left"
             />
             <OverlayLabel
               text="YES"
-              color={COLORS.success}
+              color={colors.success}
               icon="checkmark"
               opacity={likeOpacity}
               side="right"
@@ -269,6 +276,11 @@ export default function StyleSwipeScreen() {
               <Text style={s.cardName} numberOfLines={2}>
                 {currentItem.name}
               </Text>
+              {currentItem.description ? (
+                <Text style={s.cardDesc} numberOfLines={2}>
+                  {currentItem.description}
+                </Text>
+              ) : null}
               <View style={s.tagRow}>
                 {currentItem.category && (
                   <View style={s.tag}>
@@ -290,19 +302,19 @@ export default function StyleSwipeScreen() {
         <TouchableOpacity
           accessibilityRole="button"
           accessibilityLabel="No"
-          style={[s.actionButton, { borderColor: COLORS.danger }]}
+          style={[s.actionButton, { borderColor: colors.danger }]}
           onPress={() => swipeByButton("left")}
         >
-          <Ionicons name="close" size={32} color={COLORS.danger} />
+          <Ionicons name="close" size={32} color={colors.danger} />
         </TouchableOpacity>
 
         <TouchableOpacity
           accessibilityRole="button"
           accessibilityLabel="Yes"
-          style={[s.actionButton, { borderColor: COLORS.success }]}
+          style={[s.actionButton, { borderColor: colors.success }]}
           onPress={() => swipeByButton("right")}
         >
-          <Ionicons name="checkmark" size={34} color={COLORS.success} />
+          <Ionicons name="checkmark" size={34} color={colors.success} />
         </TouchableOpacity>
       </View>
 
@@ -311,10 +323,10 @@ export default function StyleSwipeScreen() {
   );
 }
 
-const s = StyleSheet.create({
+const getStyles = (colors: any) => StyleSheet.create({
   container: {
     flex: 1,
-    backgroundColor: COLORS.bg,
+    backgroundColor: colors.bg,
     paddingTop: 50,
   },
   center: {
@@ -322,11 +334,11 @@ const s = StyleSheet.create({
     alignItems: "center",
     justifyContent: "center",
     padding: 20,
-    backgroundColor: COLORS.bg,
+    backgroundColor: colors.bg,
   },
   loadingText: {
     marginTop: 12,
-    color: COLORS.textMuted,
+    color: colors.textMuted,
     fontSize: 16,
   },
   header: {
@@ -339,19 +351,19 @@ const s = StyleSheet.create({
     gap: 12,
   },
   question: {
-    color: COLORS.text,
+    color: colors.text,
     fontSize: 22,
     fontWeight: "800",
     maxWidth: SCREEN_WIDTH * 0.72,
   },
   subQuestion: {
     marginTop: 4,
-    color: COLORS.textMuted,
+    color: colors.textMuted,
     fontSize: 14,
     fontWeight: "600",
   },
   statText: {
-    color: COLORS.textMuted,
+    color: colors.textMuted,
     fontSize: 14,
     fontWeight: "700",
     paddingTop: 4,
@@ -367,9 +379,9 @@ const s = StyleSheet.create({
     height: SCREEN_HEIGHT * 0.62,
     overflow: "hidden",
     borderRadius: 22,
-    backgroundColor: COLORS.surface,
+    backgroundColor: colors.surface,
     borderWidth: 1,
-    borderColor: COLORS.border,
+    borderColor: colors.border,
     shadowColor: "#000",
     shadowOffset: { width: 0, height: 8 },
     shadowOpacity: 0.28,
@@ -382,7 +394,7 @@ const s = StyleSheet.create({
   cardImage: {
     width: "100%",
     height: "72%",
-    backgroundColor: COLORS.card,
+    backgroundColor: colors.card,
   },
   cardInfo: {
     flex: 1,
@@ -390,10 +402,16 @@ const s = StyleSheet.create({
     justifyContent: "center",
   },
   cardName: {
-    marginBottom: 10,
-    color: COLORS.text,
+    marginBottom: 4,
+    color: colors.text,
     fontSize: 21,
     fontWeight: "800",
+  },
+  cardDesc: {
+    marginBottom: 10,
+    color: colors.textMuted,
+    fontSize: 13,
+    lineHeight: 18,
   },
   tagRow: {
     flexDirection: "row",
@@ -404,10 +422,10 @@ const s = StyleSheet.create({
     paddingHorizontal: 10,
     paddingVertical: 5,
     borderRadius: 8,
-    backgroundColor: COLORS.primary,
+    backgroundColor: colors.primary,
   },
   mutedTag: {
-    backgroundColor: COLORS.card,
+    backgroundColor: colors.card,
   },
   tagText: {
     color: "#fff",
@@ -416,7 +434,7 @@ const s = StyleSheet.create({
     textTransform: "uppercase",
   },
   mutedTagText: {
-    color: COLORS.textMuted,
+    color: colors.textMuted,
   },
   overlayLabel: {
     position: "absolute",
@@ -456,23 +474,23 @@ const s = StyleSheet.create({
     borderWidth: 2,
     alignItems: "center",
     justifyContent: "center",
-    backgroundColor: COLORS.surface,
+    backgroundColor: colors.surface,
   },
   remainingText: {
     paddingBottom: 8,
-    color: COLORS.textMuted,
+    color: colors.textMuted,
     textAlign: "center",
     fontSize: 11,
   },
   emptyTitle: {
     marginTop: 16,
-    color: COLORS.text,
+    color: colors.text,
     fontSize: 22,
     fontWeight: "800",
   },
   emptySubtitle: {
     marginTop: 8,
-    color: COLORS.textMuted,
+    color: colors.textMuted,
     fontSize: 14,
     textAlign: "center",
   },
@@ -481,7 +499,7 @@ const s = StyleSheet.create({
     paddingHorizontal: 24,
     paddingVertical: 12,
     borderRadius: 8,
-    backgroundColor: COLORS.primary,
+    backgroundColor: colors.primary,
   },
   refreshText: {
     color: "#fff",

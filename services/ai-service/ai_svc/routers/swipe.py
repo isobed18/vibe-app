@@ -44,7 +44,7 @@ def _item_to_out(item: SwipeItem) -> SwipeItemOut:
         except Exception:
             colors = []
     return SwipeItemOut(
-        id=item.id, name=item.name, image_url=item.image_url,
+        id=item.id, name=item.name, description=item.description, image_url=item.image_url,
         category=item.category, subcategory=item.subcategory, brand=item.brand,
         style_tags=style_tags, colors=colors, pattern=item.pattern,
         season=item.season, formality=item.formality, price=item.price,
@@ -137,8 +137,20 @@ def seed_polyvore_swipe(
 
     base = Path("data/polyvore_swipe")
     if clear:
-        db.query(SwipeItem).filter(SwipeItem.source == "polyvore").delete()
+        old_ids = [i.id for i in db.query(SwipeItem.id).filter(SwipeItem.source == "polyvore").all()]
+        if old_ids:
+            db.query(SwipeAction).filter(SwipeAction.item_id.in_(old_ids)).delete(synchronize_session=False)
+        db.query(SwipeItem).filter(SwipeItem.source == "polyvore").delete(synchronize_session=False)
         db.commit()
+
+    # Optional sidecar with human names/descriptions (written by the seed script).
+    manifest = {}
+    mpath = base / "manifest.json"
+    if mpath.exists():
+        try:
+            manifest = json.loads(mpath.read_text(encoding="utf-8"))
+        except Exception:
+            manifest = {}
 
     created = 0
     for gender_dir in base.glob("*"):
@@ -147,12 +159,16 @@ def seed_polyvore_swipe(
         gender = gender_dir.name  # male | female | unisex
         for img in gender_dir.rglob("*.jpg"):
             rel = img.relative_to(base).as_posix()
-            category = img.parent.name if img.parent != gender_dir else None
+            m = manifest.get(rel, {})
+            category = m.get("category") or (img.parent.name if img.parent != gender_dir else None)
             item = SwipeItem(
                 id=str(uuid.uuid4()),
-                name=f"Polyvore {category or 'item'}",
+                name=m.get("name") or f"Polyvore {category or 'item'}",
+                description=m.get("description"),
                 image_url=f"/ai/polyvore-images/{rel}",
                 category=category,
+                subcategory=m.get("subcategory"),
+                style_tags=json.dumps([t for t in ["polyvore", gender, m.get("subcategory")] if t]),
                 source="polyvore",
                 gender=gender,
             )
