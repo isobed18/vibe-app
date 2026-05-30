@@ -26,12 +26,12 @@ import {
   View,
   Text,
   StyleSheet,
-  TouchableOpacity,
   ActivityIndicator,
 } from "react-native";
-import { COLORS } from "../constants/config";
+import { Ionicons } from "@expo/vector-icons";
 import { streakApi } from "../services/api";
 import { useFocusEffect } from "expo-router";
+import { useSettings } from "../context/SettingsContext";
 
 const DAY_LABELS = ["Pzt", "Sal", "Çar", "Per", "Cum", "Cmt", "Paz"];
 
@@ -51,53 +51,49 @@ type StreakData = {
   days: StreakDay[];
 };
 
-function FireIcon({ status, isToday }: { status: DayStatus; isToday: boolean }) {
-  const size = 28;
-
+function FireIcon({ status, isToday, primaryColor }: { status: DayStatus; isToday: boolean; primaryColor: string }) {
+  // A real flame ONLY on days the user posted (orange) or saved (blue).
+  // Every other day shows a neutral empty circle — never a faded/dim flame.
   if (status === "posted") {
     return (
-      <Text style={{ fontSize: size, lineHeight: size + 4 }}>🔥</Text>
+      <View style={fireWrap.base}>
+        <Ionicons name="flame" size={30} color="#f97316" />
+      </View>
     );
   }
   if (status === "frozen") {
+    // Streak save → blue flame.
     return (
-      <Text style={{ fontSize: size, lineHeight: size + 4 }}>🧊</Text>
+      <View style={fireWrap.base}>
+        <Ionicons name="flame" size={30} color="#38bdf8" />
+      </View>
     );
   }
-  // missed / future / today (not yet posted)
+  // missed / future / today-not-yet-posted → empty circle (today gets a ring).
   return (
     <View
       style={[
-        fc.emptyFire,
-        isToday && fc.todayRing,
-        status === "future" && { opacity: 0.3 },
-        status === "missed" && { opacity: 0.5 },
+        fireWrap.empty,
+        isToday && { borderColor: primaryColor, borderWidth: 2, backgroundColor: "rgba(168,85,247,0.10)" },
       ]}
     >
-      <Text style={[fc.emptyText, isToday && { color: COLORS.primary }]}>🔥</Text>
+      {isToday ? (
+        <Ionicons name="add" size={18} color={primaryColor} />
+      ) : (
+        <View style={fireWrap.dot} />
+      )}
     </View>
   );
 }
 
-const fc = StyleSheet.create({
-  emptyFire: {
-    width: 36,
-    height: 36,
-    borderRadius: 18,
-    backgroundColor: "rgba(255,255,255,0.04)",
-    justifyContent: "center",
-    alignItems: "center",
+const fireWrap = StyleSheet.create({
+  base: { width: 36, height: 36, justifyContent: "center", alignItems: "center" },
+  empty: {
+    width: 36, height: 36, borderRadius: 18,
+    borderWidth: 1, borderColor: "rgba(255,255,255,0.12)",
+    justifyContent: "center", alignItems: "center",
   },
-  todayRing: {
-    borderWidth: 2,
-    borderColor: COLORS.primary,
-    backgroundColor: "rgba(168,85,247,0.08)",
-  },
-  emptyText: {
-    fontSize: 22,
-    lineHeight: 26,
-    opacity: 0.3,
-  },
+  dot: { width: 6, height: 6, borderRadius: 3, backgroundColor: "rgba(255,255,255,0.18)" },
 });
 
 interface Props {
@@ -110,6 +106,7 @@ interface Props {
 }
 
 export function WeekStreakBar({ autoFetch = true, data: externalData, onData }: Props) {
+  const { colors } = useSettings();
   const [data, setData] = useState<StreakData | null>(externalData ?? null);
   const [loading, setLoading] = useState(autoFetch && !externalData);
   const [error, setError] = useState(false);
@@ -136,8 +133,8 @@ export function WeekStreakBar({ autoFetch = true, data: externalData, onData }: 
 
   if (loading) {
     return (
-      <View style={s.container}>
-        <ActivityIndicator size="small" color={COLORS.primary} />
+      <View style={{ padding: 16, alignItems: "center" }}>
+        <ActivityIndicator size="small" color={colors.primary} />
       </View>
     );
   }
@@ -149,32 +146,32 @@ export function WeekStreakBar({ autoFetch = true, data: externalData, onData }: 
   const todayPosted = data.days.some((d) => d.status === "posted" && isToday(d.date));
 
   return (
-    <View style={s.container}>
+    <View style={[styles.container, { backgroundColor: colors.card, borderColor: colors.border }]}>
       {/* Header row */}
-      <View style={s.header}>
-        <View style={s.streakPill}>
-          <Text style={s.fireEmoji}>🔥</Text>
-          <Text style={s.streakCount}>{data.post_streak}</Text>
-          <Text style={s.streakLabel}> günlük seri</Text>
+      <View style={styles.header}>
+        <View style={styles.streakPill}>
+          <Text style={styles.fireEmoji}>🔥</Text>
+          <Text style={styles.streakCount}>{data.post_streak}</Text>
+          <Text style={[styles.streakLabel, { color: colors.textMuted }]}> günlük seri</Text>
         </View>
-        <View style={s.savesPill}>
-          <Text style={s.savesText}>🧊 {data.saves_remaining} joker</Text>
+        <View style={styles.savesPill}>
+          <Text style={styles.savesText}>🧊 {data.saves_remaining} joker</Text>
         </View>
       </View>
 
       {/* 7 fire icons */}
-      <View style={s.daysRow}>
+      <View style={styles.daysRow}>
         {data.days.map((day) => {
-          const isCurrentDay = day.status === "today" || (day.status === "posted" && isToday(day.date));
           return (
-            <View key={day.date} style={s.dayCell}>
-              <FireIcon status={day.status} isToday={day.status === "today"} />
+            <View key={day.date} style={styles.dayCell}>
+              <FireIcon status={day.status} isToday={day.status === "today"} primaryColor={colors.primary} />
               <Text
                 style={[
-                  s.dayLabel,
-                  day.status === "posted" && s.dayLabelActive,
-                  day.status === "frozen" && s.dayLabelFrozen,
-                  day.status === "today" && s.dayLabelToday,
+                  styles.dayLabel,
+                  { color: colors.textMuted },
+                  day.status === "posted" && styles.dayLabelActive,
+                  day.status === "frozen" && styles.dayLabelFrozen,
+                  day.status === "today" && { color: colors.primary, fontWeight: "700" },
                 ]}
               >
                 {DAY_LABELS[day.weekday]}
@@ -185,7 +182,7 @@ export function WeekStreakBar({ autoFetch = true, data: externalData, onData }: 
       </View>
 
       {/* Motivational sub-line */}
-      <Text style={s.hint}>
+      <Text style={[styles.hint, { color: colors.textMuted }]}>
         {todayPosted
           ? "Bugün kombinini paylaştın ✅"
           : data.saves_remaining > 0
@@ -206,13 +203,12 @@ function isToday(dateStr: string): boolean {
   );
 }
 
-const s = StyleSheet.create({
+// Static styles that don't depend on theme (theme-sensitive ones are inline)
+const styles = StyleSheet.create({
   container: {
-    backgroundColor: COLORS.card,
     borderRadius: 16,
     padding: 16,
     borderWidth: 1,
-    borderColor: COLORS.border,
     marginBottom: 14,
   },
   header: {
@@ -233,7 +229,6 @@ const s = StyleSheet.create({
     marginLeft: 4,
   },
   streakLabel: {
-    color: COLORS.textMuted,
     fontSize: 13,
     fontWeight: "500",
   },
@@ -260,7 +255,6 @@ const s = StyleSheet.create({
     gap: 4,
   },
   dayLabel: {
-    color: COLORS.textMuted,
     fontSize: 10,
     fontWeight: "500",
   },
@@ -272,12 +266,7 @@ const s = StyleSheet.create({
     color: "#38bdf8",
     fontWeight: "700",
   },
-  dayLabelToday: {
-    color: COLORS.primary,
-    fontWeight: "700",
-  },
   hint: {
-    color: COLORS.textMuted,
     fontSize: 12,
     textAlign: "center",
     fontStyle: "italic",

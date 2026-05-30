@@ -23,8 +23,10 @@ api.interceptors.response.use(
 
 // ── Auth ──────────────────────────────────────────────────────────────
 export const authApi = {
-  register: (data: { username: string; email: string; password: string }) =>
+  register: (data: { username: string; email: string; password: string; gender?: string | null }) =>
     api.post("/auth/register", data),
+  updateProfile: (data: { bio?: string; avatar_url?: string; gender?: string }) =>
+    api.patch("/auth/me", data),
   login: (data: { email: string; password: string }) =>
     api.post("/auth/login", data),
   me: () => api.get("/auth/me"),

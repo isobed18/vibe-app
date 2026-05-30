@@ -19,6 +19,11 @@ export type User = {
   following_count: number;
   current_streak: number;
   longest_streak: number;
+  post_streak?: number;
+  longest_post_streak?: number;
+  battle_streak?: number;
+  longest_battle_streak?: number;
+  gender?: "male" | "female" | null;
   is_admin: boolean;
 };
 
@@ -28,7 +33,7 @@ type AuthCtx = {
   authUnavailable: boolean;
   hasStoredToken: boolean;
   login: (email: string, password: string) => Promise<void>;
-  register: (username: string, email: string, password: string) => Promise<void>;
+  register: (username: string, email: string, password: string, gender?: string | null) => Promise<void>;
   logout: () => Promise<void>;
   refresh: () => Promise<void>;
 };
@@ -72,8 +77,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     setUser(data.user);
   };
 
-  const register = async (username: string, email: string, password: string) => {
-    const { data } = await authApi.register({ username, email, password });
+  const register = async (username: string, email: string, password: string, gender?: string | null) => {
+    const { data } = await authApi.register({ username, email, password, gender });
     await SecureStore.setItemAsync("vibe_token", data.access_token);
     setHasStoredToken(true);
     setAuthUnavailable(false);
