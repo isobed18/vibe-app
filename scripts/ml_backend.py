@@ -353,29 +353,26 @@ _tryon_pipeline = None
 
 
 def get_tryon_pipeline():
+    """
+    Return the active VTON backend (selected by the VTON_MODEL env: fashn |
+    fitdit | leffa). Returns None to signal "use the mock" when the backend's
+    weights/repo aren't available.
+    """
     global _tryon_pipeline
     if _tryon_pipeline is not None:
         return _tryon_pipeline
-
     try:
-        import os
-        from fashn_vton import TryOnPipeline
-        weights_dir = str(PROJECT_ROOT / "fashn-vton" / "weights")
-        if not os.path.exists(weights_dir):
-            os.makedirs(weights_dir, exist_ok=True)
-            logger.warning("fashn-vton weights directory does not exist or is empty at %s", weights_dir)
+        import os as _os
+        from vton_backends import get_backend
+        backend = get_backend(_os.getenv("VTON_MODEL", "fashn"))
+        if not backend.available():
+            logger.warning("VTON backend '%s' not available (weights missing); using mock.", backend.name)
             return None
-
-        # Verify safetensors exist
-        if not os.path.exists(os.path.join(weights_dir, "model.safetensors")):
-            logger.warning("model.safetensors not found in weights directory %s", weights_dir)
-            return None
-
-        _tryon_pipeline = TryOnPipeline(weights_dir=weights_dir)
-        logger.info("FASHN VTON TryOnPipeline successfully initialized!")
+        _tryon_pipeline = backend
+        logger.info("VTON backend '%s' selected", backend.name)
         return _tryon_pipeline
     except Exception as exc:
-        logger.warning("Could not initialize FASHN VTON pipeline: %s. Using fallback mock try-on.", exc)
+        logger.warning("Could not initialize VTON backend: %s. Using fallback mock try-on.", exc)
         return None
 
 
@@ -431,18 +428,13 @@ def try_on(req: TryOnRequest):
     except Exception as exc:
         raise HTTPException(400, f"Cannot decode images: {exc}")
 
-    pipeline = get_tryon_pipeline()
-    if pipeline is not None:
+    backend = get_tryon_pipeline()
+    if backend is not None:
         try:
-            result = pipeline(
-                person_image=person_img,
-                garment_image=garment_img,
-                category=req.category,
-            )
-            out_img = result.images[0]
-            logger.info("TryOnModel inference succeeded")
+            out_img = backend.run(person_img, garment_img, req.category)
+            logger.info("VTON inference succeeded (%s)", getattr(backend, "name", "?"))
         except Exception as exc:
-            logger.warning("TryOnModel inference failed: %s. Falling back to mock.", exc)
+            logger.warning("VTON inference failed: %s. Falling back to mock.", exc)
             out_img = run_mock_tryon(person_img, garment_img, req.category)
     else:
         out_img = run_mock_tryon(person_img, garment_img, req.category)

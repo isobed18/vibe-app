@@ -373,3 +373,6 @@ external_repos/
 *.db-shm
 *.db-wal
 !data/scraper.db
+
+# Cloned VTON model repos + weights (large)
+external_models/
