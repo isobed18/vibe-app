@@ -110,15 +110,54 @@ def _serialize_item(item: WardrobeItem) -> dict:
     }
 
 
+def _segment_clothes_via_helper(raw: bytes) -> Optional[bytes]:
+    """Background-remove a clothing photo via the GPU helper (segformer). None on failure."""
+    import base64
+    import httpx
+    helper = os.environ.get("WARDROBE_HELPER_URL", "http://host.docker.internal:8010")
+    try:
+        resp = httpx.post(
+            f"{helper}/wardrobe/segment-clothes",
+            json={"image_b64": base64.b64encode(raw).decode("utf-8"), "crop": True},
+            timeout=60.0,
+        )
+        if resp.status_code == 200:
+            return base64.b64decode(resp.json()["image_b64"])
+        logger.warning("segment-clothes non-200: %s", resp.status_code)
+    except Exception as exc:
+        logger.warning("segment-clothes failed: %s", exc)
+    return None
+
+
+def _embed_via_helper(raw: bytes):
+    """Embed an image via the GPU helper /wardrobe/embed (the container lacks the
+    embedding deps). Returns a numpy array or None."""
+    import base64
+    import httpx
+    helper = os.environ.get("WARDROBE_HELPER_URL", "http://host.docker.internal:8010")
+    try:
+        resp = httpx.post(
+            f"{helper}/wardrobe/embed",
+            json={"image_b64": base64.b64encode(raw).decode("utf-8")},
+            timeout=30.0,
+        )
+        if resp.status_code == 200:
+            return np.array(resp.json()["embedding"], dtype=np.float32)
+    except Exception as exc:
+        logger.warning("embed via helper failed: %s", exc)
+    return None
+
+
 @router.post("/items", status_code=201)
 async def add_wardrobe_item(
     image: UploadFile = File(...),
     label: str = Form(...),
     name: Optional[str] = Form(None),
+    remove_bg: bool = Form(True),
     user_id: str = Depends(get_current_user_id),
     db: Session = Depends(get_db),
 ):
-    """Upload a clothing item photo → embed with FashionSigLIP → store in wardrobe."""
+    """Upload a clothing item photo → (remove background) → embed → store in wardrobe."""
     label = label.strip().lower()
     if label not in VALID_LABELS:
         raise HTTPException(400, f"Invalid label '{label}'. Valid: {sorted(VALID_LABELS)}")
@@ -128,15 +167,29 @@ async def add_wardrobe_item(
 
     # Read image
     raw = await image.read()
+
+    # Background removal (segformer_b2_clothes) so user items match the clean,
+    # isolated-garment style the recommender expects. Best-effort.
+    if remove_bg:
+        cleaned = _segment_clothes_via_helper(raw)
+        if cleaned:
+            raw = cleaned
+
     try:
         pil_image = ImageOps.exif_transpose(Image.open(io.BytesIO(raw))).convert("RGB")
     except Exception as exc:
         raise HTTPException(400, f"Could not decode image: {exc}")
 
-    # Embed with FashionSigLIP
+    # Embed with FashionSigLIP — locally if torch is present, else via the GPU
+    # helper, else store without an embedding (OT recommendations use images).
     t0 = time.perf_counter()
-    engine = get_wardrobe_engine()
-    embedding = engine.embed_image(pil_image)
+    embedding = None
+    try:
+        engine = get_wardrobe_engine()
+        embedding = engine.embed_image(pil_image)
+    except Exception as exc:
+        logger.info("local embed unavailable (%s); proxying to helper", exc)
+        embedding = _embed_via_helper(raw)
     embed_ms = round((time.perf_counter() - t0) * 1000)
 
     # Detect dominant colors and pick background
@@ -165,8 +218,8 @@ async def add_wardrobe_item(
         name=name or f"{label.title()} item",
         image_url=f"/ai/wardrobe-uploads/{user_id}/{item_id}.jpg",
         thumbnail_url=f"/ai/wardrobe-uploads/{user_id}/{item_id}_thumb.jpg",
-        embedding_blob=embedding_to_bytes(embedding),
-        embedding_dim=len(embedding),
+        embedding_blob=embedding_to_bytes(embedding) if embedding is not None else None,
+        embedding_dim=len(embedding) if embedding is not None else None,
         dominant_colors=json.dumps(dominant_colors),
         source="upload",
     )

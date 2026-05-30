@@ -75,6 +75,17 @@ def get_ot_engine():
     return _ot_engine
 
 
+_clothes_seg = None
+
+def get_clothes_segmenter():
+    global _clothes_seg
+    if _clothes_seg is None:
+        from ai_svc.core.clothes_segmenter import ClothesSegmenter
+        _clothes_seg = ClothesSegmenter()
+        logger.info("ClothesSegmenter ready")
+    return _clothes_seg
+
+
 def _decode_b64_image(b64: str):
     raw = base64.b64decode(b64)
     return ImageOps.exif_transpose(Image.open(io.BytesIO(raw))).convert("RGB")
@@ -324,6 +335,40 @@ def ot_complete(req: OTCompleteRequest):
         logger.exception("ot_complete failed")
         raise HTTPException(500, f"Outfit Transformer complete failed: {exc}")
     return OTListResponse(results=results, elapsed_ms=round((time.perf_counter() - t0) * 1000, 1))
+
+
+class SegmentRequest(BaseModel):
+    image_b64: str
+    crop: bool = True
+
+class SegmentResponse(BaseModel):
+    image_b64: str
+    changed: bool
+    elapsed_ms: float
+
+
+@app.post("/wardrobe/segment-clothes", response_model=SegmentResponse)
+def segment_clothes(req: SegmentRequest):
+    """Remove the background from a clothing photo (segformer_b2_clothes)."""
+    t0 = time.perf_counter()
+    try:
+        img = _decode_b64_image(req.image_b64)
+    except Exception as exc:
+        raise HTTPException(400, f"Cannot decode image: {exc}")
+    try:
+        seg = get_clothes_segmenter()
+        cleaned = seg.remove_background(img, crop=req.crop)
+        changed = cleaned.size != img.size or True
+    except Exception as exc:
+        logger.exception("segment_clothes failed")
+        raise HTTPException(500, f"Segmentation failed: {exc}")
+    buf = io.BytesIO()
+    cleaned.save(buf, "JPEG", quality=92)
+    return SegmentResponse(
+        image_b64=base64.b64encode(buf.getvalue()).decode("utf-8"),
+        changed=changed,
+        elapsed_ms=round((time.perf_counter() - t0) * 1000, 1),
+    )
 
 
 @app.post("/wardrobe/ot/complete-polyvore", response_model=OTListResponse)
