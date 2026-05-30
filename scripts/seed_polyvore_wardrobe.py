@@ -40,7 +40,7 @@ SLOT_TO_LABEL = {
     "scarves": "scarf", "jewellery": "jewelry",
 }
 # Slots we want a wearable test outfit to span.
-WANTED_SLOTS = ["tops", "bottoms", "shoes", "outerwear", "bags"]
+WANTED_SLOTS = ["tops", "bottoms", "all-body", "shoes", "outerwear", "bags"]
 
 
 def load_categories(polyvore_dir: Path) -> dict:
