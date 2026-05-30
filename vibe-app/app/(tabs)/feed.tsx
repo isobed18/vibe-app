@@ -5,12 +5,14 @@ import {
   TextInput, KeyboardAvoidingView, Platform, Modal, ScrollView,
 } from "react-native";
 import { useVideoPlayer, VideoView } from "expo-video";
-import { postsApi, ratingsApi, vibesApi, likesApi, commentsApi } from "../../src/services/api";
+import { postsApi, ratingsApi, vibesApi, likesApi, commentsApi, battlesApi } from "../../src/services/api";
 import { COLORS, normalizeMediaUrl } from "../../src/constants/config";
 import { Ionicons } from "@expo/vector-icons";
 import { useFocusEffect, useRouter } from "expo-router";
 import { useAuth } from "../../src/context/AuthContext";
 import { useNotifications } from "../../src/context/NotificationsContext";
+import { useSettings } from "../../src/context/SettingsContext";
+import * as Haptics from "expo-haptics";
 
 const { height: SCREEN_HEIGHT } = Dimensions.get("window");
 
@@ -40,6 +42,8 @@ type Comment = {
 };
 
 function AutoVideo({ uri }: { uri: string }) {
+  const { colors } = useSettings();
+  const pc = getStylesPc(colors);
   const player = useVideoPlayer(uri, (p) => {
     p.loop = true;
     p.muted = true;
@@ -68,6 +72,7 @@ function StarRating({
   current: number | null;
   onRated: (s: number) => void;
 }) {
+  const { colors } = useSettings();
   const [selected, setSelected] = useState(current);
   const [submitting, setSubmitting] = useState(false);
 
@@ -93,7 +98,7 @@ function StarRating({
           <Ionicons
             name={selected !== null && s <= selected ? "star" : "star-outline"}
             size={28}
-            color={selected !== null && s <= selected ? COLORS.star : COLORS.textMuted}
+            color={selected !== null && s <= selected ? colors.star : colors.textMuted}
             style={{ marginHorizontal: 3 }}
           />
         </TouchableOpacity>
@@ -116,6 +121,8 @@ function CommentSheet({
   onClose: () => void;
   onCountChange: (n: number) => void;
 }) {
+  const { colors } = useSettings();
+  const cm = getStylesCm(colors);
   const [comments, setComments] = useState<Comment[]>([]);
   const [loading, setLoading] = useState(false);
   const [text, setText] = useState("");
@@ -169,18 +176,18 @@ function CommentSheet({
         <View style={cm.header}>
           <Text style={cm.title}>Comments</Text>
           <TouchableOpacity onPress={onClose}>
-            <Ionicons name="close" size={26} color={COLORS.text} />
+            <Ionicons name="close" size={26} color={colors.text} />
           </TouchableOpacity>
         </View>
 
         {/* Comment list */}
         {loading ? (
-          <ActivityIndicator color={COLORS.primary} style={{ flex: 1 }} />
+          <ActivityIndicator color={colors.primary} style={{ flex: 1 }} />
         ) : (
           <ScrollView style={cm.list} contentContainerStyle={{ paddingBottom: 12 }}>
             {comments.length === 0 && (
               <View style={cm.empty}>
-                <Ionicons name="chatbubble-outline" size={40} color={COLORS.border} />
+                <Ionicons name="chatbubble-outline" size={40} color={colors.border} />
                 <Text style={cm.emptyText}>No comments yet. Be first!</Text>
               </View>
             )}
@@ -195,7 +202,7 @@ function CommentSheet({
                 </View>
                 {c.user_id === currentUserId && (
                   <TouchableOpacity onPress={() => deleteComment(c.id)} style={{ padding: 6 }}>
-                    <Ionicons name="trash-outline" size={16} color={COLORS.danger} />
+                    <Ionicons name="trash-outline" size={16} color={colors.danger} />
                   </TouchableOpacity>
                 )}
               </View>
@@ -208,7 +215,7 @@ function CommentSheet({
           <TextInput
             style={cm.input}
             placeholder="Add a comment…"
-            placeholderTextColor={COLORS.textMuted}
+            placeholderTextColor={colors.textMuted}
             value={text}
             onChangeText={setText}
             maxLength={500}
@@ -233,8 +240,11 @@ function CommentSheet({
 
 // ── Post Card ─────────────────────────────────────────────────────────────────
 function PostCard({ post, isVisible, currentUserId }: { post: Post; isVisible: boolean; currentUserId?: string }) {
+  const { colors } = useSettings();
+  const pc = getStylesPc(colors);
   const [avgRating, setAvgRating] = useState(post.avg_rating);
   const [ratingCount, setRatingCount] = useState(post.rating_count);
+  const [userRating, setUserRating] = useState<number | null>(post.user_rating);
   const [liked, setLiked] = useState(post.user_liked);
   const [likeCount, setLikeCount] = useState(post.like_count);
   const [commentCount, setCommentCount] = useState(post.comment_count);
@@ -245,6 +255,7 @@ function PostCard({ post, isVisible, currentUserId }: { post: Post; isVisible: b
     const n = ratingCount + 1;
     setAvgRating((avgRating * ratingCount + score) / n);
     setRatingCount(n);
+    setUserRating(score); // mark as rated locally so it persists across focus events
   };
 
   const toggleLike = async () => {
@@ -307,17 +318,17 @@ function PostCard({ post, isVisible, currentUserId }: { post: Post; isVisible: b
             ★ {avgRating.toFixed(1)} · {ratingCount} ratings
           </Text>
           {post.user_id === currentUserId ? (
-            <Text style={{ color: COLORS.textMuted, fontSize: 12 }}>
+            <Text style={{ color: colors.textMuted, fontSize: 12 }}>
               Your post is visible in the feed.
             </Text>
-          ) : post.user_rating === null ? (
+          ) : userRating === null ? (
             <>
-              <Text style={{ color: COLORS.textMuted, fontSize: 12 }}>Rate this fit</Text>
+              <Text style={{ color: colors.textMuted, fontSize: 12 }}>Rate this fit</Text>
               <StarRating postId={post.id} current={null} onRated={handleRated} />
             </>
           ) : (
-            <Text style={{ color: COLORS.star, fontSize: 14, fontWeight: "600" }}>
-              You rated {post.user_rating} ★
+            <Text style={{ color: colors.star, fontSize: 14, fontWeight: "600" }}>
+              You rated {userRating} ★
             </Text>
           )}
         </View>
@@ -334,7 +345,381 @@ function PostCard({ post, isVisible, currentUserId }: { post: Post; isVisible: b
   );
 }
 
-const pc = StyleSheet.create({
+// ── Split Battle Card components ──────────────────────────────────────────────
+
+type BattlePost = {
+  id: string;
+  user_id: string;
+  username: string;
+  avatar_url: string | null;
+  video_url: string;
+  thumbnail_url: string | null;
+  caption: string | null;
+  avg_rating: number;
+  rating_count: number;
+  vibe_match_score: number | null;
+  user_rating: number | null;
+};
+
+type Battle = {
+  matchup_id: string;
+  league_id: string;
+  league_name: string | null;
+  vibe_id: string;
+  vibe_prompt: string | null;
+  vibe_emoji: string | null;
+  status: string;
+  challenger_post: BattlePost | null;
+  opponent_post: BattlePost | null;
+  winner_id: string | null;
+  resolved_at: string | null;
+};
+
+function SplitStarRating({
+  postId,
+  current,
+  onRated,
+}: {
+  postId: string;
+  current: number | null;
+  onRated: (s: number) => void;
+}) {
+  const { colors } = useSettings();
+  const [selected, setSelected] = useState(current);
+  const [submitting, setSubmitting] = useState(false);
+
+  const rate = async (score: number) => {
+    if (selected !== null || submitting) return;
+    try {
+      setSubmitting(true);
+      await ratingsApi.rate(postId, score);
+      setSelected(score);
+      onRated(score);
+    } catch {}
+    finally { setSubmitting(false); }
+  };
+
+  return (
+    <View style={{ flexDirection: "row", justifyContent: "center", marginTop: 4 }}>
+      {[1, 2, 3, 4, 5].map((s) => (
+        <TouchableOpacity
+          key={s}
+          onPress={() => rate(s)}
+          disabled={selected !== null || submitting}
+        >
+          <Ionicons
+            name={selected !== null && s <= selected ? "star" : "star-outline"}
+            size={18}
+            color={selected !== null && s <= selected ? colors.star : colors.textMuted}
+            style={{ marginHorizontal: 1 }}
+          />
+        </TouchableOpacity>
+      ))}
+    </View>
+  );
+}
+
+function SplitWinnerBadge() {
+  const { colors } = useSettings();
+  const fbc = getStylesFbc(colors);
+  return (
+    <View style={fbc.winnerBadge}>
+      <Text style={fbc.winnerBadgeText}>👑 KAZANAN</Text>
+    </View>
+  );
+}
+
+function FeedBattleCard({
+  battle,
+  isVisible,
+  currentUserId,
+}: {
+  battle: Battle;
+  isVisible: boolean;
+  currentUserId?: string;
+}) {
+  const { colors } = useSettings();
+  const fbc = getStylesFbc(colors);
+  const isResolved = battle.status === "resolved";
+  const [activePostId, setActivePostId] = useState<string | null>(
+    battle.challenger_post?.id ?? battle.opponent_post?.id ?? null
+  );
+
+  const [challenger, setChallenger] = useState(battle.challenger_post);
+  const [opponent, setOpponent] = useState(battle.opponent_post);
+
+  const handleRate = async (postId: string, score: number) => {
+    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
+    try {
+      await ratingsApi.rate(postId, score);
+      Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+      
+      const update = (p: BattlePost | null): BattlePost | null => {
+        if (!p || p.id !== postId) return p;
+        const newCount = p.rating_count + 1;
+        const newAvg = (p.avg_rating * p.rating_count + score) / newCount;
+        return { ...p, avg_rating: newAvg, rating_count: newCount, user_rating: score };
+      };
+      
+      setChallenger((c) => update(c));
+      setOpponent((o) => update(o));
+    } catch {
+      Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error);
+    }
+  };
+
+  return (
+    <View style={fbc.container}>
+      {/* Top vibe details overlay */}
+      <View style={fbc.topOverlay}>
+        <Text style={fbc.leagueName}>{battle.league_name ?? "⚔️ Ranked Düello"}</Text>
+        <View style={fbc.vibeBadge}>
+          <Text style={fbc.vibeEmoji}>{battle.vibe_emoji ?? "🎨"}</Text>
+          <Text style={fbc.vibePrompt}>{battle.vibe_prompt ?? "Vibe"}</Text>
+        </View>
+      </View>
+
+      {/* Main split screen layout */}
+      <View style={fbc.splitLayout}>
+        {/* Left side: Challenger */}
+        <View style={fbc.side}>
+          {challenger ? (
+            <View style={{ flex: 1 }}>
+              <TouchableOpacity
+                style={fbc.videoWrap}
+                activeOpacity={0.9}
+                onPress={() => setActivePostId(challenger.id)}
+              >
+                {isVisible && activePostId === challenger.id ? (
+                  <AutoVideo uri={normalizeMediaUrl(challenger.video_url) ?? challenger.video_url} />
+                ) : (
+                  <View style={fbc.videoPlaceholder}>
+                    <Ionicons name="play-circle-outline" size={40} color="rgba(255,255,255,0.7)" />
+                  </View>
+                )}
+                {isResolved && battle.winner_id === challenger.user_id && <SplitWinnerBadge />}
+              </TouchableOpacity>
+              
+              <View style={fbc.infoOverlay}>
+                <Text style={fbc.username}>@{challenger.username}</Text>
+                <Text style={fbc.ratingText}>
+                  ★ {challenger.avg_rating > 0 ? challenger.avg_rating.toFixed(1) : "—"} · {challenger.rating_count} oy
+                </Text>
+                
+                {challenger.user_id === currentUserId ? (
+                  <Text style={fbc.myPostText}>Senin Kombinin</Text>
+                ) : challenger.user_rating === null ? (
+                  <SplitStarRating postId={challenger.id} current={null} onRated={(score) => handleRate(challenger.id, score)} />
+                ) : (
+                  <Text style={fbc.ratedText}>Puanın: {challenger.user_rating} ★</Text>
+                )}
+              </View>
+            </View>
+          ) : (
+            <View style={fbc.noPost}>
+              <Text style={fbc.noPostText}>Bekleniyor...</Text>
+            </View>
+          )}
+        </View>
+
+        {/* Right side: Opponent */}
+        <View style={fbc.side}>
+          {opponent ? (
+            <View style={{ flex: 1 }}>
+              <TouchableOpacity
+                style={fbc.videoWrap}
+                activeOpacity={0.9}
+                onPress={() => setActivePostId(opponent.id)}
+              >
+                {isVisible && activePostId === opponent.id ? (
+                  <AutoVideo uri={normalizeMediaUrl(opponent.video_url) ?? opponent.video_url} />
+                ) : (
+                  <View style={fbc.videoPlaceholder}>
+                    <Ionicons name="play-circle-outline" size={40} color="rgba(255,255,255,0.7)" />
+                  </View>
+                )}
+                {isResolved && battle.winner_id === opponent.user_id && <SplitWinnerBadge />}
+              </TouchableOpacity>
+              
+              <View style={fbc.infoOverlay}>
+                <Text style={fbc.username}>@{opponent.username}</Text>
+                <Text style={fbc.ratingText}>
+                  ★ {opponent.avg_rating > 0 ? opponent.avg_rating.toFixed(1) : "—"} · {opponent.rating_count} oy
+                </Text>
+                
+                {opponent.user_id === currentUserId ? (
+                  <Text style={fbc.myPostText}>Senin Kombinin</Text>
+                ) : opponent.user_rating === null ? (
+                  <SplitStarRating postId={opponent.id} current={null} onRated={(score) => handleRate(opponent.id, score)} />
+                ) : (
+                  <Text style={fbc.ratedText}>Puanın: {opponent.user_rating} ★</Text>
+                )}
+              </View>
+            </View>
+          ) : (
+            <View style={fbc.noPost}>
+              <Text style={fbc.noPostText}>Bekleniyor...</Text>
+            </View>
+          )}
+        </View>
+
+        {/* VS Floating Badge */}
+        <View style={fbc.vsOverlay}>
+          <Text style={fbc.vsText}>VS</Text>
+        </View>
+      </View>
+    </View>
+  );
+}
+
+const getStylesFbc = (colors: any) => StyleSheet.create({
+  container: {
+    height: SCREEN_HEIGHT,
+    backgroundColor: "#000",
+    position: "relative",
+  },
+  topOverlay: {
+    position: "absolute",
+    top: 110,
+    left: 16,
+    right: 16,
+    zIndex: 20,
+    backgroundColor: "rgba(0,0,0,0.6)",
+    paddingVertical: 10,
+    paddingHorizontal: 14,
+    borderRadius: 16,
+    borderWidth: 1,
+    borderColor: "rgba(255,255,255,0.15)",
+    alignItems: "center",
+  },
+  leagueName: {
+    color: colors.primary,
+    fontWeight: "800",
+    fontSize: 12,
+    textTransform: "uppercase",
+    letterSpacing: 1,
+  },
+  vibeBadge: {
+    flexDirection: "row",
+    alignItems: "center",
+    marginTop: 4,
+    gap: 6,
+  },
+  vibeEmoji: {
+    fontSize: 16,
+  },
+  vibePrompt: {
+    color: "#fff",
+    fontWeight: "700",
+    fontSize: 14,
+  },
+  splitLayout: {
+    flex: 1,
+    flexDirection: "row",
+  },
+  side: {
+    flex: 1,
+    borderWidth: 0.5,
+    borderColor: "rgba(255,255,255,0.05)",
+  },
+  videoWrap: {
+    flex: 1,
+    backgroundColor: "#050505",
+  },
+  videoPlaceholder: {
+    ...StyleSheet.absoluteFillObject,
+    backgroundColor: "#080808",
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  infoOverlay: {
+    position: "absolute",
+    bottom: 90,
+    left: 8,
+    right: 8,
+    backgroundColor: "rgba(0,0,0,0.75)",
+    borderRadius: 12,
+    padding: 10,
+    alignItems: "center",
+    borderWidth: 1,
+    borderColor: "rgba(255,255,255,0.1)",
+  },
+  username: {
+    color: "#fff",
+    fontWeight: "700",
+    fontSize: 12,
+  },
+  ratingText: {
+    color: colors.textMuted,
+    fontSize: 11,
+    marginTop: 2,
+  },
+  myPostText: {
+    color: colors.primary,
+    fontSize: 11,
+    fontWeight: "600",
+    marginTop: 6,
+  },
+  ratedText: {
+    color: colors.star,
+    fontSize: 12,
+    fontWeight: "600",
+    marginTop: 6,
+  },
+  vsOverlay: {
+    position: "absolute",
+    left: "50%",
+    top: "45%",
+    marginLeft: -22,
+    marginTop: -22,
+    width: 44,
+    height: 44,
+    borderRadius: 22,
+    backgroundColor: colors.primary,
+    alignItems: "center",
+    justifyContent: "center",
+    zIndex: 10,
+    borderWidth: 3,
+    borderColor: "#000",
+    shadowColor: "#000",
+    shadowOffset: { width: 0, height: 4 },
+    shadowOpacity: 0.5,
+    shadowRadius: 5,
+    elevation: 8,
+  },
+  vsText: {
+    color: "#fff",
+    fontWeight: "900",
+    fontSize: 14,
+  },
+  winnerBadge: {
+    position: "absolute",
+    top: 170,
+    alignSelf: "center",
+    backgroundColor: "#f59e0b",
+    paddingHorizontal: 8,
+    paddingVertical: 4,
+    borderRadius: 8,
+    zIndex: 5,
+  },
+  winnerBadgeText: {
+    color: "#000",
+    fontWeight: "800",
+    fontSize: 9,
+  },
+  noPost: {
+    flex: 1,
+    backgroundColor: "#111",
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  noPostText: {
+    color: colors.textMuted,
+    fontSize: 13,
+  },
+});
+
+const getStylesPc = (colors: any) => StyleSheet.create({
   container: { height: SCREEN_HEIGHT, backgroundColor: "#000" },
   video: { ...StyleSheet.absoluteFillObject },
   videoPlaceholder: {
@@ -355,71 +740,77 @@ const pc = StyleSheet.create({
   overlay: { position: "absolute", bottom: 80, left: 0, right: 70, paddingHorizontal: 16 },
   userRow: { flexDirection: "row", alignItems: "center", marginBottom: 8 },
   avatar: {
-    width: 40, height: 40, borderRadius: 20, backgroundColor: COLORS.primary,
+    width: 40, height: 40, borderRadius: 20, backgroundColor: colors.primary,
     justifyContent: "center", alignItems: "center", marginRight: 10,
   },
   avatarText: { color: "#fff", fontWeight: "700", fontSize: 16 },
   username: { color: "#fff", fontWeight: "700", fontSize: 15 },
-  vibeTag: { color: COLORS.primary, fontSize: 12, fontWeight: "600" },
+  vibeTag: { color: colors.primary, fontSize: 12, fontWeight: "600" },
   matchBadge: {
     backgroundColor: "rgba(168,85,247,0.3)", borderRadius: 20,
-    paddingHorizontal: 10, paddingVertical: 4, borderWidth: 1, borderColor: COLORS.primary,
+    paddingHorizontal: 10, paddingVertical: 4, borderWidth: 1, borderColor: colors.primary,
   },
-  matchText: { color: COLORS.primary, fontSize: 11, fontWeight: "700" },
+  matchText: { color: colors.primary, fontSize: 11, fontWeight: "700" },
   caption: { color: "#fff", fontSize: 14, marginBottom: 8 },
   ratingBox: {
     backgroundColor: "rgba(0,0,0,0.65)", borderRadius: 16, padding: 14, alignItems: "center",
   },
-  ratingInfo: { color: COLORS.text, fontSize: 13, marginBottom: 6 },
+  ratingInfo: { color: colors.text, fontSize: 13, marginBottom: 6 },
 });
 
-// ── Comment sheet styles ──────────────────────────────────────────────────────
-const cm = StyleSheet.create({
-  container: { flex: 1, backgroundColor: COLORS.bg },
+const getStylesCm = (colors: any) => StyleSheet.create({
+  container: { flex: 1, backgroundColor: colors.bg },
   header: {
     flexDirection: "row", alignItems: "center", justifyContent: "space-between",
     paddingTop: 16, paddingHorizontal: 20, paddingBottom: 12,
-    borderBottomWidth: 1, borderBottomColor: COLORS.border,
+    borderBottomWidth: 1, borderBottomColor: colors.border,
   },
-  title: { color: COLORS.text, fontWeight: "800", fontSize: 18 },
+  title: { color: colors.text, fontWeight: "800", fontSize: 18 },
   list: { flex: 1, paddingHorizontal: 16, paddingTop: 8 },
   empty: { alignItems: "center", justifyContent: "center", paddingTop: 60, gap: 12 },
-  emptyText: { color: COLORS.textMuted, fontSize: 14 },
+  emptyText: { color: colors.textMuted, fontSize: 14 },
   commentRow: {
     flexDirection: "row", alignItems: "flex-start", gap: 10,
-    paddingVertical: 10, borderBottomWidth: 1, borderBottomColor: COLORS.border,
+    paddingVertical: 10, borderBottomWidth: 1, borderBottomColor: colors.border,
   },
   commentAvatar: {
-    width: 34, height: 34, borderRadius: 17, backgroundColor: COLORS.primary,
+    width: 34, height: 34, borderRadius: 17, backgroundColor: colors.primary,
     alignItems: "center", justifyContent: "center",
   },
   commentAvatarText: { color: "#fff", fontWeight: "700", fontSize: 13 },
-  commentUsername: { color: COLORS.primary, fontWeight: "700", fontSize: 12 },
-  commentText: { color: COLORS.text, fontSize: 14, marginTop: 2, lineHeight: 18 },
+  commentUsername: { color: colors.primary, fontWeight: "700", fontSize: 12 },
+  commentText: { color: colors.text, fontSize: 14, marginTop: 2, lineHeight: 18 },
   inputRow: {
     flexDirection: "row", alignItems: "flex-end", gap: 10,
     paddingHorizontal: 16, paddingVertical: 12,
-    borderTopWidth: 1, borderTopColor: COLORS.border,
-    backgroundColor: COLORS.surface,
+    borderTopWidth: 1, borderTopColor: colors.border,
+    backgroundColor: colors.surface,
   },
   input: {
-    flex: 1, backgroundColor: COLORS.card, borderRadius: 20,
+    flex: 1, backgroundColor: colors.card, borderRadius: 20,
     paddingHorizontal: 14, paddingVertical: 10,
-    color: COLORS.text, fontSize: 14, maxHeight: 100,
-    borderWidth: 1, borderColor: COLORS.border,
+    color: colors.text, fontSize: 14, maxHeight: 100,
+    borderWidth: 1, borderColor: colors.border,
   },
   sendBtn: {
     width: 42, height: 42, borderRadius: 21,
-    backgroundColor: COLORS.primary, alignItems: "center", justifyContent: "center",
+    backgroundColor: colors.primary, alignItems: "center", justifyContent: "center",
   },
 });
 
 export default function FeedScreen() {
   const { user } = useAuth();
+  const { colors } = useSettings();
+  const s = getStylesS(colors);
   const router = useRouter();
   const { unreadCount, refresh: refreshUnread } = useNotifications();
   const [feedTab, setFeedTab] = useState<"discover" | "following">("discover");
-  const [posts, setPosts] = useState<Post[]>([]);
+
+  type FeedItem =
+    | { type: "post"; data: Post }
+    | { type: "battle"; data: Battle };
+
+  const [posts, setPosts] = useState<FeedItem[]>([]);
   const [page, setPage] = useState(1);
   const [hasMore, setHasMore] = useState(true);
   const [loading, setLoading] = useState(false);
@@ -437,14 +828,42 @@ export default function FeedScreen() {
     if (loading) return;
     setLoading(true);
     try {
-      const { data } = await postsApi.feed({
+      const postsRes = await postsApi.feed({
         page: p,
-        limit: 5,
+        limit: 10,
         following: tab === "following",
-        include_own: tab === "discover",
+        include_own: false,
       });
-      setPosts((prev) => reset ? data.posts : [...prev, ...data.posts]);
-      setHasMore(data.has_more);
+      
+      const newPosts = postsRes.data.posts || [];
+      let mixedItems: FeedItem[] = newPosts.map((post: any) => ({ type: "post" as const, data: post }));
+      
+      if (tab === "discover" && p === 1) {
+        try {
+          const battlesRes = await battlesApi.feed({ page: 1, limit: 3 });
+          const activeBattles = battlesRes.data || [];
+          
+          let battleIndex = 0;
+          const temp: FeedItem[] = [];
+          for (let i = 0; i < mixedItems.length; i++) {
+            temp.push(mixedItems[i]);
+            if ((i + 1) % 3 === 0 && battleIndex < activeBattles.length) {
+              temp.push({ type: "battle" as const, data: activeBattles[battleIndex] });
+              battleIndex++;
+            }
+          }
+          while (battleIndex < activeBattles.length) {
+            temp.push({ type: "battle" as const, data: activeBattles[battleIndex] });
+            battleIndex++;
+          }
+          mixedItems = temp;
+        } catch (e) {
+          console.error("Failed to load battles for feed", e);
+        }
+      }
+      
+      setPosts((prev) => reset ? mixedItems : [...prev, ...mixedItems]);
+      setHasMore(postsRes.data.has_more);
       setPage(p);
     } catch {}
     setLoading(false);
@@ -533,9 +952,13 @@ export default function FeedScreen() {
       ) : (
         <FlatList
           data={posts}
-          keyExtractor={(p) => p.id}
+          keyExtractor={(item) => item.type === "battle" ? `battle-${item.data.matchup_id}` : `post-${item.data.id}`}
           renderItem={({ item, index }) => (
-            <PostCard post={item} isVisible={index === visibleIndex} currentUserId={user?.id} />
+            item.type === "battle" ? (
+              <FeedBattleCard battle={item.data} isVisible={index === visibleIndex} currentUserId={user?.id} />
+            ) : (
+              <PostCard post={item.data} isVisible={index === visibleIndex} currentUserId={user?.id} />
+            )
           )}
           pagingEnabled
           initialNumToRender={1}
@@ -548,10 +971,10 @@ export default function FeedScreen() {
           onEndReached={() => hasMore && fetchPosts(page + 1)}
           onEndReachedThreshold={0.3}
           ListFooterComponent={loading
-            ? <ActivityIndicator color={COLORS.primary} style={{ padding: 20 }} />
+            ? <ActivityIndicator color={colors.primary} style={{ padding: 20 }} />
             : null}
           refreshControl={
-            <RefreshControl refreshing={refreshing} onRefresh={refresh} tintColor={COLORS.primary} />
+            <RefreshControl refreshing={refreshing} onRefresh={refresh} tintColor={colors.primary} />
           }
         />
       )}
@@ -559,8 +982,8 @@ export default function FeedScreen() {
   );
 }
 
-const s = StyleSheet.create({
-  container: { flex: 1, backgroundColor: "#000" },
+const getStylesS = (colors: any) => StyleSheet.create({
+  container: { flex: 1, backgroundColor: colors.bg },
   bell: {
     position: "absolute", top: 56, right: 14, zIndex: 20,
     width: 40, height: 40, borderRadius: 20,
@@ -577,27 +1000,27 @@ const s = StyleSheet.create({
   tabBar: {
     flexDirection: "row",
     paddingTop: 52,
-    backgroundColor: "rgba(0,0,0,0.8)",
+    backgroundColor: colors.surface,
     borderBottomWidth: 1,
-    borderBottomColor: COLORS.border,
+    borderBottomColor: colors.border,
   },
   tab: {
     flex: 1, paddingVertical: 12, alignItems: "center",
   },
   tabActive: {
     borderBottomWidth: 2,
-    borderBottomColor: COLORS.primary,
+    borderBottomColor: colors.primary,
   },
-  tabText: { color: COLORS.textMuted, fontWeight: "600", fontSize: 14 },
-  tabTextActive: { color: COLORS.primary },
+  tabText: { color: colors.textMuted, fontWeight: "600", fontSize: 14 },
+  tabTextActive: { color: colors.primary },
   vibeBanner: {
     backgroundColor: "rgba(168,85,247,0.15)", borderBottomWidth: 1,
-    borderBottomColor: COLORS.primary, padding: 10, alignItems: "center",
+    borderBottomColor: colors.primary, padding: 10, alignItems: "center",
   },
-  vibeText: { color: COLORS.text, fontSize: 13 },
-  vibePrompt: { color: COLORS.primary, fontWeight: "700" },
-  vibeTime: { color: COLORS.textMuted, fontSize: 11, marginTop: 2 },
+  vibeText: { color: colors.text, fontSize: 13 },
+  vibePrompt: { color: colors.primary, fontWeight: "700" },
+  vibeTime: { color: colors.textMuted, fontSize: 11, marginTop: 2 },
   empty: { flex: 1, justifyContent: "center", alignItems: "center", padding: 32 },
-  emptyTitle: { color: COLORS.text, fontSize: 18, fontWeight: "700", textAlign: "center" },
-  emptySub: { color: COLORS.textMuted, fontSize: 14, marginTop: 6, textAlign: "center" },
+  emptyTitle: { color: colors.text, fontSize: 18, fontWeight: "700", textAlign: "center" },
+  emptySub: { color: colors.textMuted, fontSize: 14, marginTop: 6, textAlign: "center" },
 });

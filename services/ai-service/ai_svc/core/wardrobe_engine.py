@@ -95,6 +95,7 @@ class WardrobeEngine:
         self._clip_preprocess = None
         self._style_match_model = None
         self._integrity_model = None
+        self._outfit_transformer = None
         self._group_to_idx: dict[str, int] = {}
         self._idx_to_group: dict[int, str] = {}
         self._device = "cuda" if (torch is not None and torch.cuda.is_available()) else "cpu"
@@ -141,6 +142,47 @@ class WardrobeEngine:
                         logger.info("Integrity model loaded from %s", int_path)
                 except Exception as exc:
                     logger.warning("Could not load fit models: %s", exc)
+
+            # Load Outfit Transformer
+            try:
+                import sys
+                import importlib
+                ot_dir = str(PROJECT_ROOT / "outfit-transformer")
+                ot_src = str(PROJECT_ROOT / "outfit-transformer" / "src")
+
+                # Save original sys.path
+                orig_sys_path = list(sys.path)
+
+                # Temporarily add to sys.path
+                if ot_dir not in sys.path:
+                    sys.path.insert(0, ot_dir)
+                if ot_src not in sys.path:
+                    sys.path.insert(0, ot_src)
+
+                checkpoint_path = PROJECT_ROOT / "outfit-transformer" / "compatibillity_clip_best.pth"
+                if checkpoint_path.exists():
+                    # Import dynamically
+                    load_module = importlib.import_module("models.load")
+                    load_model = getattr(load_module, "load_model")
+
+                    self._outfit_transformer = load_model(model_type='clip', checkpoint=str(checkpoint_path))
+                    self._outfit_transformer.eval().to(self._device)
+                    logger.info("OutfitCLIPTransformer loaded from %s", checkpoint_path)
+
+                    # Import datatypes and store on self
+                    datatypes_module = importlib.import_module("data.datatypes")
+                    self._FashionItem = getattr(datatypes_module, "FashionItem")
+                    self._FashionCompatibilityQuery = getattr(datatypes_module, "FashionCompatibilityQuery")
+                else:
+                    logger.warning("OutfitCLIPTransformer checkpoint not found at %s", checkpoint_path)
+
+                # Restore sys.path
+                sys.path = orig_sys_path
+            except Exception as exc:
+                logger.warning("Could not load OutfitCLIPTransformer: %s", exc)
+                # Ensure sys.path is restored even on exception
+                if 'orig_sys_path' in locals():
+                    sys.path = orig_sys_path
 
         # Fallback: if no model found, build groups from our known vibe list
         if not self._group_to_idx:
@@ -273,6 +315,133 @@ class WardrobeEngine:
             "combined_score": round(combined, 4),
         }
 
+    def score_outfits_batch(self, combos: list[list[WardrobeItemInfo]], user_id: str = "") -> list[float]:
+        """Score a list of outfit combinations using OutfitCLIPTransformer."""
+        self._ensure_groups_loaded()
+        if not combos:
+            return []
+
+        if not self._outfit_transformer or not hasattr(self, "_FashionItem") or not hasattr(self, "_FashionCompatibilityQuery"):
+            return self.score_outfits_batch_fallback(combos)
+
+        # Extract user_id if not provided
+        if not user_id and combos and combos[0]:
+            try:
+                parts = combos[0][0].image_url.split("/")
+                if len(parts) > 3:
+                    user_id = parts[3]
+            except Exception:
+                pass
+
+        # Collect all unique wardrobe items in the combos
+        unique_items_map = {}
+        for combo in combos:
+            for item in combo:
+                if item.id not in unique_items_map:
+                    unique_items_map[item.id] = item
+
+        # Resolve user_id's wardrobe uploads directory
+        from ai_svc.config import PROJECT_ROOT
+
+        # Loader for item images
+        pil_images = {}
+        for item_id, item in unique_items_map.items():
+            img_name = item.image_url.split("/")[-1] if item.image_url else f"{item_id}.jpg"
+            img_path = None
+            for base_dir in [PROJECT_ROOT / "data" / "wardrobe_uploads", Path("/app/data/wardrobe_uploads"), Path("data/wardrobe_uploads")]:
+                p = base_dir / user_id / img_name
+                if p.exists():
+                    img_path = p
+                    break
+
+            # If not found, try without user_id directory
+            if img_path is None:
+                for base_dir in [PROJECT_ROOT / "data" / "wardrobe_uploads", Path("/app/data/wardrobe_uploads"), Path("data/wardrobe_uploads")]:
+                    p = base_dir / img_name
+                    if p.exists():
+                        img_path = p
+                        break
+
+            if img_path and img_path.exists():
+                try:
+                    pil_images[item_id] = Image.open(img_path).convert("RGB")
+                except Exception as exc:
+                    logger.warning("Failed to open image for item %s: %s", item_id, exc)
+
+            if item_id not in pil_images:
+                pil_images[item_id] = Image.new("RGB", (224, 224), color=0)
+
+        # Prepare FashionItems for precomputing
+        fashion_items = []
+        for item_id, item in unique_items_map.items():
+            f_item = self._FashionItem(
+                item_id=hash(item_id) % 10000000,
+                category=item.label,
+                image=pil_images[item_id],
+                description=item.name or item.label,
+            )
+            fashion_items.append(f_item)
+
+        # Batch precompute embeddings
+        try:
+            embeddings_np = self._outfit_transformer.precompute_clip_embedding(fashion_items)
+        except Exception as exc:
+            logger.error("Failed to precompute CLIP embeddings: %s", exc)
+            return self.score_outfits_batch_fallback(combos)
+
+        # Store computed embeddings
+        item_embs = {}
+        for i, item_id in enumerate(unique_items_map.keys()):
+            item_embs[item_id] = embeddings_np[i]
+
+        # Build queries
+        queries = []
+        for combo in combos:
+            outfit_items = []
+            for item in combo:
+                f_item = self._FashionItem(
+                    item_id=hash(item.id) % 10000000,
+                    category=item.label,
+                    description=item.name or item.label,
+                    embedding=item_embs[item.id]
+                )
+                outfit_items.append(f_item)
+            queries.append(self._FashionCompatibilityQuery(outfit=outfit_items))
+
+        try:
+            with torch.inference_mode():
+                scores_tensor = self._outfit_transformer.predict_score(queries, use_precomputed_embedding=True)
+                if scores_tensor.dim() == 2 and scores_tensor.shape[1] == 1:
+                    scores = scores_tensor.squeeze(1).cpu().tolist()
+                else:
+                    scores = scores_tensor.cpu().tolist()
+                if isinstance(scores, float):
+                    scores = [scores]
+                return [float(s) for s in scores]
+        except Exception as exc:
+            logger.error("Failed to predict scores using outfit transformer: %s", exc)
+            return self.score_outfits_batch_fallback(combos)
+
+    def score_outfits_batch_fallback(self, combos: list[list[WardrobeItemInfo]]) -> list[float]:
+        scores = []
+        for combo in combos:
+            embeddings = [item.embedding for item in combo]
+            if not embeddings:
+                scores.append(0.0)
+                continue
+            stacked = np.stack(embeddings, axis=0)
+            if len(stacked) > 1:
+                norms = np.linalg.norm(stacked, axis=1, keepdims=True)
+                normed = stacked / np.maximum(norms, 1e-8)
+                sim_matrix = normed @ normed.T
+                n = len(stacked)
+                off_diag = (sim_matrix.sum() - np.trace(sim_matrix)) / max(n * (n - 1), 1)
+                integrity_score = float(np.clip((off_diag + 1) / 2, 0.0, 1.0))
+            else:
+                integrity_score = 0.5
+            scores.append(integrity_score)
+        return scores
+
     def suggest_outfits(
         self,
         items: list[WardrobeItemInfo],
@@ -293,7 +462,7 @@ class WardrobeEngine:
         for item in items:
             by_label.setdefault(item.label, []).append(item)
 
-        suggestions: list[OutfitSuggestion] = []
+        all_candidate_combos = []
 
         for template in OUTFIT_TEMPLATES:
             # Check if user has items for all slots in this template
@@ -328,17 +497,53 @@ class WardrobeEngine:
                     break
 
             for combo in unique_combos:
-                embeddings = [item.embedding for item in combo]
-                scores = self.score_outfit(embeddings, target_group)
-                suggestions.append(OutfitSuggestion(
-                    items=list(combo),
-                    template=template,
-                    style_match_score=scores["style_match_score"],
-                    integrity_score=scores["integrity_score"],
-                    combined_score=scores["combined_score"],
-                ))
+                all_candidate_combos.append((list(combo), template))
 
-        # Sort by combined score, return top_k
+        if not all_candidate_combos:
+            return []
+
+        # Batch score compatibility using score_outfits_batch
+        combos_only = [c[0] for c in all_candidate_combos]
+        user_id = ""
+        try:
+            parts = combos_only[0][0].image_url.split("/")
+            if len(parts) > 3:
+                user_id = parts[3]
+        except Exception:
+            pass
+
+        integrity_scores = self.score_outfits_batch(combos_only, user_id=user_id)
+
+        # Style score and construct OutfitSuggestion
+        suggestions = []
+        for i, (combo, template) in enumerate(all_candidate_combos):
+            style_score = 0.5
+            if torch is not None and self._style_match_model:
+                embeddings = [item.embedding for item in combo]
+                stacked = np.stack(embeddings, axis=0)
+                pooled = stacked.mean(axis=0)
+                pooled = pooled / max(float(np.linalg.norm(pooled)), 1e-8)
+                pooled_t = torch.tensor(pooled, dtype=torch.float32).unsqueeze(0).to(self._device)
+                group_idx = self._group_to_idx.get(target_group, 0)
+                target_t = torch.tensor([group_idx], dtype=torch.long).to(self._device)
+                count_t = torch.tensor([len(combo)], dtype=torch.float32).to(self._device)
+                with torch.inference_mode():
+                    logit = self._style_match_model["model"](pooled_t, target_t, count_t)
+                    style_score = float(torch.sigmoid(logit).item())
+            else:
+                style_score = integrity_scores[i]
+
+            integrity_score = integrity_scores[i]
+            combined = style_score * 0.6 + integrity_score * 0.4
+
+            suggestions.append(OutfitSuggestion(
+                items=combo,
+                template=template,
+                style_match_score=round(style_score, 4),
+                integrity_score=round(integrity_score, 4),
+                combined_score=round(combined, 4),
+            ))
+
         suggestions.sort(key=lambda s: s.combined_score, reverse=True)
         return suggestions[:top_k]
 
@@ -432,21 +637,62 @@ class WardrobeEngine:
         random.shuffle(all_combos)
         all_combos = all_combos[:max_combos]
 
+        if not all_combos:
+            return []
+
+        # Batch score compatibility using score_outfits_batch
+        combos_only = [c["items"] for c in all_combos]
+        user_id = ""
+        try:
+            parts = combos_only[0][0].image_url.split("/")
+            if len(parts) > 3:
+                user_id = parts[3]
+        except Exception:
+            pass
+
+        integrity_scores = self.score_outfits_batch(combos_only, user_id=user_id)
+
         suggestions_by_style: dict[str, list[OutfitSuggestion]] = {}
 
-        for c in all_combos:
+        for i, c in enumerate(all_combos):
             combo_items = c["items"]
-            embeddings = [item.embedding for item in combo_items]
-            best = self.find_best_style(embeddings)
+            integrity_score = integrity_scores[i]
+
+            best_style = "unknown"
+            best_style_score = 0.0
+
+            if torch is not None and self._style_match_model:
+                embeddings = [item.embedding for item in combo_items]
+                stacked = np.stack(embeddings, axis=0)
+                pooled = stacked.mean(axis=0)
+                pooled = pooled / max(float(np.linalg.norm(pooled)), 1e-8)
+                pooled_t = torch.tensor(pooled, dtype=torch.float32).unsqueeze(0).to(self._device)
+                count_t = torch.tensor([len(combo_items)], dtype=torch.float32).to(self._device)
+
+                best_style_score = -1.0
+                for style in self.get_style_groups():
+                    group_idx = self._group_to_idx.get(style, 0)
+                    target_t = torch.tensor([group_idx], dtype=torch.long).to(self._device)
+                    with torch.inference_mode():
+                        logit = self._style_match_model["model"](pooled_t, target_t, count_t)
+                        style_score = float(torch.sigmoid(logit).item())
+                    if style_score > best_style_score:
+                        best_style_score = style_score
+                        best_style = style
+            else:
+                best_style_score = integrity_score
+                best_style = "unknown" if not self.get_style_groups() else self.get_style_groups()[0]
+
+            combined = best_style_score * 0.6 + integrity_score * 0.4
 
             sug = OutfitSuggestion(
                 items=combo_items,
                 template=c["template"],
-                style_match_score=best["scores"]["style_match_score"],
-                integrity_score=best["scores"]["integrity_score"],
-                combined_score=best["scores"]["combined_score"],
+                style_match_score=round(best_style_score, 4),
+                integrity_score=round(integrity_score, 4),
+                combined_score=round(combined, 4),
             )
-            sug.best_style = best["style"]  # Attach dynamic style
+            sug.best_style = best_style
 
             suggestions_by_style.setdefault(sug.best_style, []).append(sug)
 

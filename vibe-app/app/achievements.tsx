@@ -6,7 +6,7 @@ import {
 import { useFocusEffect, useRouter } from "expo-router";
 import { Ionicons } from "@expo/vector-icons";
 import { achievementsApi } from "../src/services/api";
-import { COLORS } from "../src/constants/config";
+import { useSettings } from "../src/context/SettingsContext";
 
 type Achievement = {
   code: string;
@@ -32,6 +32,8 @@ const CATEGORY_LABEL: Record<string, string> = {
 const CATEGORY_ORDER = ["creator", "competitor", "social", "dedication", "progression"];
 
 function Badge({ a }: { a: Achievement }) {
+  const { colors } = useSettings();
+  const s = getStyles(colors);
   const pct = a.threshold > 0 ? Math.min(100, (a.progress / a.threshold) * 100) : 0;
   return (
     <View style={[s.card, a.unlocked ? s.cardUnlocked : s.cardLocked]}>
@@ -47,7 +49,7 @@ function Badge({ a }: { a: Achievement }) {
       </View>
       <View style={s.right}>
         {a.unlocked ? (
-          <Ionicons name="checkmark-circle" size={22} color={COLORS.primary} />
+          <Ionicons name="checkmark-circle" size={22} color={colors.primary} />
         ) : (
           <Text style={s.progressText}>{a.progress}/{a.threshold}</Text>
         )}
@@ -59,6 +61,9 @@ function Badge({ a }: { a: Achievement }) {
 
 export default function AchievementsScreen() {
   const router = useRouter();
+  const { colors } = useSettings();
+  const s = getStyles(colors);
+  
   const [items, setItems] = useState<Achievement[]>([]);
   const [unlocked, setUnlocked] = useState(0);
   const [total, setTotal] = useState(0);
@@ -92,20 +97,20 @@ export default function AchievementsScreen() {
     <View style={s.container}>
       <View style={s.header}>
         <TouchableOpacity onPress={() => router.back()} hitSlop={12}>
-          <Ionicons name="chevron-back" size={26} color={COLORS.text} />
+          <Ionicons name="chevron-back" size={26} color={colors.text} />
         </TouchableOpacity>
         <Text style={s.headerTitle}>🏅 Rozetler</Text>
         <View style={{ width: 26 }} />
       </View>
 
       {loading ? (
-        <ActivityIndicator color={COLORS.primary} style={{ marginTop: 60 }} />
+        <ActivityIndicator color={colors.primary} style={{ marginTop: 60 }} />
       ) : (
         <FlatList
           data={sections}
           keyExtractor={(sec) => sec.cat}
           contentContainerStyle={{ padding: 16, paddingBottom: 40 }}
-          refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={COLORS.primary} />}
+          refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={colors.primary} />}
           ListHeaderComponent={
             <View style={s.summary}>
               <Text style={s.summaryBig}>{unlocked}<Text style={s.summaryMuted}>/{total}</Text></Text>
@@ -124,33 +129,33 @@ export default function AchievementsScreen() {
   );
 }
 
-const s = StyleSheet.create({
-  container: { flex: 1, backgroundColor: COLORS.bg },
+const getStyles = (colors: any) => StyleSheet.create({
+  container: { flex: 1, backgroundColor: colors.bg },
   header: {
     flexDirection: "row", alignItems: "center", justifyContent: "space-between",
     paddingTop: 52, paddingHorizontal: 16, paddingBottom: 14,
-    backgroundColor: COLORS.surface, borderBottomWidth: 1, borderBottomColor: COLORS.border,
+    backgroundColor: colors.surface, borderBottomWidth: 1, borderBottomColor: colors.border,
   },
-  headerTitle: { color: COLORS.text, fontWeight: "800", fontSize: 20 },
+  headerTitle: { color: colors.text, fontWeight: "800", fontSize: 20 },
   summary: { alignItems: "center", marginBottom: 20 },
-  summaryBig: { color: COLORS.primary, fontWeight: "900", fontSize: 40 },
-  summaryMuted: { color: COLORS.textMuted, fontWeight: "700", fontSize: 24 },
-  summaryLabel: { color: COLORS.textMuted, fontSize: 13, marginTop: 2 },
-  sectionTitle: { color: COLORS.textMuted, fontWeight: "800", fontSize: 12, textTransform: "uppercase", letterSpacing: 1, marginBottom: 8 },
+  summaryBig: { color: colors.primary, fontWeight: "900", fontSize: 40 },
+  summaryMuted: { color: colors.textMuted, fontWeight: "700", fontSize: 24 },
+  summaryLabel: { color: colors.textMuted, fontSize: 13, marginTop: 2 },
+  sectionTitle: { color: colors.textMuted, fontWeight: "800", fontSize: 12, textTransform: "uppercase", letterSpacing: 1, marginBottom: 8 },
   card: {
     flexDirection: "row", alignItems: "center", borderRadius: 12,
     padding: 12, marginBottom: 8, borderWidth: 1,
   },
-  cardUnlocked: { backgroundColor: "rgba(168,85,247,0.08)", borderColor: COLORS.primary },
-  cardLocked: { backgroundColor: COLORS.card, borderColor: COLORS.border },
+  cardUnlocked: { backgroundColor: "rgba(168,85,247,0.08)", borderColor: colors.primary },
+  cardLocked: { backgroundColor: colors.card, borderColor: colors.border },
   emoji: { fontSize: 28, width: 40, textAlign: "center" },
   emojiLocked: { opacity: 0.5 },
-  title: { color: COLORS.text, fontWeight: "700", fontSize: 14 },
-  titleLocked: { color: COLORS.textMuted },
-  desc: { color: COLORS.textMuted, fontSize: 11, marginTop: 2 },
-  barTrack: { height: 4, borderRadius: 2, backgroundColor: COLORS.border, marginTop: 6, overflow: "hidden" },
-  barFill: { height: 4, borderRadius: 2, backgroundColor: COLORS.primary },
+  title: { color: colors.text, fontWeight: "700", fontSize: 14 },
+  titleLocked: { color: colors.textMuted },
+  desc: { color: colors.textMuted, fontSize: 11, marginTop: 2 },
+  barTrack: { height: 4, borderRadius: 2, backgroundColor: colors.border, marginTop: 6, overflow: "hidden" },
+  barFill: { height: 4, borderRadius: 2, backgroundColor: colors.primary },
   right: { alignItems: "flex-end", marginLeft: 8 },
-  progressText: { color: COLORS.textMuted, fontWeight: "700", fontSize: 12 },
-  xp: { color: COLORS.primary, fontSize: 10, fontWeight: "700", marginTop: 2 },
+  progressText: { color: colors.textMuted, fontWeight: "700", fontSize: 12 },
+  xp: { color: colors.primary, fontSize: 10, fontWeight: "700", marginTop: 2 },
 });

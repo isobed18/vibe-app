@@ -36,3 +36,12 @@ class OutfitReaction(Base):
     style = Column(String(50), nullable=True)            # detected style group
     combined_score = Column(Float, nullable=True)
     created_at = Column(DateTime, default=lambda: datetime.now(timezone.utc))
+
+
+class TryOnUsage(Base):
+    """Tracks user daily TryOn usage limits."""
+    __tablename__ = "tryon_usages"
+
+    user_id = Column(String, primary_key=True)
+    usage_date = Column(String(10), primary_key=True)  # YYYY-MM-DD format
+    count = Column(Integer, default=0, nullable=False)

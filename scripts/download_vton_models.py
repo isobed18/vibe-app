@@ -13,10 +13,32 @@ After downloading, switch with:
 from __future__ import annotations
 
 import argparse
+import os
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 EXTERNAL = ROOT / "external_models"
+
+
+def _hf_login():
+    """Authenticate to Hugging Face using a token from the environment.
+
+    NEVER hardcode the token. Provide it via the HF_TOKEN env var (or in the
+    gitignored .env) before running this script:
+        setx HF_TOKEN "hf_xxx"      # Windows, new shells
+        $env:HF_TOKEN="hf_xxx"      # PowerShell, current shell
+    """
+    token = os.getenv("HF_TOKEN")
+    if not token:
+        env = ROOT / ".env"
+        if env.exists():
+            for line in env.read_text(encoding="utf-8").splitlines():
+                if line.strip().startswith("HF_TOKEN="):
+                    token = line.split("=", 1)[1].strip().strip('"').strip("'")
+                    break
+    if token:
+        from huggingface_hub import login
+        login(token=token)
 
 # HuggingFace repos that host the weights.
 FITDIT_REPO = "BoyuanJiang/FitDiT"          # → external_models/FitDiT/weights
@@ -35,6 +57,8 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--model", required=True, choices=["fitdit", "leffa"])
     args = ap.parse_args()
+
+    _hf_login()  # uses HF_TOKEN env / .env, never a hardcoded token
 
     if args.model == "fitdit":
         download(FITDIT_REPO, EXTERNAL / "FitDiT" / "weights")

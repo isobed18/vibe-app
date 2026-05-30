@@ -1,6 +1,7 @@
 import { Stack } from "expo-router";
 import { AuthProvider, useAuth } from "../src/context/AuthContext";
 import { NotificationsProvider } from "../src/context/NotificationsContext";
+import { SettingsProvider, useSettings } from "../src/context/SettingsContext";
 import { useEffect } from "react";
 import { useRouter, useSegments } from "expo-router";
 import { View, ActivityIndicator, Text, TouchableOpacity } from "react-native";
@@ -11,6 +12,7 @@ import { authApi } from "../src/services/api";
 
 function RootGuard() {
   const { user, loading, authUnavailable, hasStoredToken, refresh, logout } = useAuth();
+  const { colors } = useSettings();
   const segments = useSegments();
   const router = useRouter();
 
@@ -37,33 +39,33 @@ function RootGuard() {
 
   if (loading) {
     return (
-      <View style={{ flex: 1, justifyContent: "center", alignItems: "center", backgroundColor: COLORS.bg }}>
-        <ActivityIndicator color={COLORS.primary} size="large" />
+      <View style={{ flex: 1, justifyContent: "center", alignItems: "center", backgroundColor: colors.bg }}>
+        <ActivityIndicator color={colors.primary} size="large" />
       </View>
     );
   }
 
   if (!user && authUnavailable && hasStoredToken) {
     return (
-      <View style={{ flex: 1, justifyContent: "center", alignItems: "center", backgroundColor: COLORS.bg, padding: 24 }}>
-        <Text style={{ color: COLORS.text, fontSize: 18, fontWeight: "700", textAlign: "center" }}>
+      <View style={{ flex: 1, justifyContent: "center", alignItems: "center", backgroundColor: colors.bg, padding: 24 }}>
+        <Text style={{ color: colors.text, fontSize: 18, fontWeight: "700", textAlign: "center" }}>
           Backend'e ulaşılamıyor
         </Text>
-        <Text style={{ color: COLORS.textMuted, fontSize: 13, textAlign: "center", marginTop: 8 }}>
+        <Text style={{ color: colors.textMuted, fontSize: 13, textAlign: "center", marginTop: 8 }}>
           Oturumun saklandı. API adresi veya Docker hazır olunca tekrar deneyebilirsin.
         </Text>
-        <TouchableOpacity onPress={refresh} style={{ marginTop: 18, backgroundColor: COLORS.primary, paddingHorizontal: 18, paddingVertical: 10, borderRadius: 10 }}>
+        <TouchableOpacity onPress={refresh} style={{ marginTop: 18, backgroundColor: colors.primary, paddingHorizontal: 18, paddingVertical: 10, borderRadius: 10 }}>
           <Text style={{ color: "#fff", fontWeight: "700" }}>Tekrar dene</Text>
         </TouchableOpacity>
         <TouchableOpacity onPress={logout} style={{ marginTop: 12 }}>
-          <Text style={{ color: COLORS.textMuted }}>Çıkış yap</Text>
+          <Text style={{ color: colors.textMuted }}>Çıkış yap</Text>
         </TouchableOpacity>
       </View>
     );
   }
 
   return (
-    <Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: COLORS.bg } }}>
+    <Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: colors.bg } }}>
       <Stack.Screen name="(auth)" />
       <Stack.Screen name="(tabs)" />
     </Stack>
@@ -73,11 +75,13 @@ function RootGuard() {
 export default function RootLayout() {
   return (
     <GestureHandlerRootView style={{ flex: 1 }}>
-      <AuthProvider>
-        <NotificationsProvider>
-          <RootGuard />
-        </NotificationsProvider>
-      </AuthProvider>
+      <SettingsProvider>
+        <AuthProvider>
+          <NotificationsProvider>
+            <RootGuard />
+          </NotificationsProvider>
+        </AuthProvider>
+      </SettingsProvider>
     </GestureHandlerRootView>
   );
 }

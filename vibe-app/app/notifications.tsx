@@ -6,8 +6,8 @@ import {
 import { useFocusEffect, useRouter } from "expo-router";
 import { Ionicons } from "@expo/vector-icons";
 import { notificationsApi } from "../src/services/api";
-import { COLORS } from "../src/constants/config";
 import { useNotifications } from "../src/context/NotificationsContext";
+import { useSettings } from "../src/context/SettingsContext";
 
 type Notif = {
   id: string;
@@ -17,19 +17,6 @@ type Notif = {
   related_id: string | null;
   is_read: boolean;
   created_at: string;
-};
-
-// Per-type icon + accent so the feed of notifications is scannable at a glance.
-const TYPE_META: Record<string, { icon: keyof typeof Ionicons.glyphMap; color: string }> = {
-  new_follower: { icon: "person-add", color: "#3b82f6" },
-  matchup_resolved: { icon: "flash", color: "#f59e0b" },
-  battle_update: { icon: "flash", color: "#f59e0b" },
-  season_reward: { icon: "gift", color: "#ec4899" },
-  rank_change: { icon: "trending-up", color: "#10b981" },
-  achievement_unlocked: { icon: "ribbon", color: COLORS.primary },
-  post_like: { icon: "heart", color: "#ef4444" },
-  post_comment: { icon: "chatbubble", color: "#3b82f6" },
-  post_rating: { icon: "star", color: "#f59e0b" },
 };
 
 function relativeTime(iso: string): string {
@@ -47,6 +34,22 @@ function relativeTime(iso: string): string {
 
 export default function NotificationsScreen() {
   const router = useRouter();
+  const { colors } = useSettings();
+  const s = getStyles(colors);
+  
+  // Per-type icon + accent so the feed of notifications is scannable at a glance.
+  const TYPE_META: Record<string, { icon: keyof typeof Ionicons.glyphMap; color: string }> = {
+    new_follower: { icon: "person-add", color: "#3b82f6" },
+    matchup_resolved: { icon: "flash", color: "#f59e0b" },
+    battle_update: { icon: "flash", color: "#f59e0b" },
+    season_reward: { icon: "gift", color: "#ec4899" },
+    rank_change: { icon: "trending-up", color: "#10b981" },
+    achievement_unlocked: { icon: "ribbon", color: colors.primary },
+    post_like: { icon: "heart", color: "#ef4444" },
+    post_comment: { icon: "chatbubble", color: "#3b82f6" },
+    post_rating: { icon: "star", color: "#f59e0b" },
+  };
+
   const { lastNotification, reset, decrement } = useNotifications();
   const [items, setItems] = useState<Notif[]>([]);
   const [unread, setUnread] = useState(0);
@@ -112,7 +115,7 @@ export default function NotificationsScreen() {
     <View style={s.container}>
       <View style={s.header}>
         <TouchableOpacity onPress={() => router.back()} hitSlop={12}>
-          <Ionicons name="chevron-back" size={26} color={COLORS.text} />
+          <Ionicons name="chevron-back" size={26} color={colors.text} />
         </TouchableOpacity>
         <Text style={s.headerTitle}>Bildirimler</Text>
         {unread > 0 ? (
@@ -125,21 +128,21 @@ export default function NotificationsScreen() {
       </View>
 
       {loading ? (
-        <ActivityIndicator color={COLORS.primary} style={{ marginTop: 60 }} />
+        <ActivityIndicator color={colors.primary} style={{ marginTop: 60 }} />
       ) : (
         <FlatList
           data={items}
           keyExtractor={(n) => n.id}
           contentContainerStyle={{ padding: 16, paddingBottom: 40 }}
-          refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={COLORS.primary} />}
+          refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={colors.primary} />}
           ListEmptyComponent={
             <View style={s.empty}>
-              <Ionicons name="notifications-off-outline" size={40} color={COLORS.textMuted} />
+              <Ionicons name="notifications-off-outline" size={40} color={colors.textMuted} />
               <Text style={s.emptyText}>Henüz bildirim yok.</Text>
             </View>
           }
           renderItem={({ item }) => {
-            const meta = TYPE_META[item.type] ?? { icon: "notifications", color: COLORS.textMuted };
+            const meta = TYPE_META[item.type] ?? { icon: "notifications", color: colors.textMuted };
             return (
               <TouchableOpacity
                 style={[s.row, !item.is_read && s.rowUnread]}
@@ -166,29 +169,29 @@ export default function NotificationsScreen() {
   );
 }
 
-const s = StyleSheet.create({
-  container: { flex: 1, backgroundColor: COLORS.bg },
+const getStyles = (colors: any) => StyleSheet.create({
+  container: { flex: 1, backgroundColor: colors.bg },
   header: {
     flexDirection: "row", alignItems: "center", justifyContent: "space-between",
     paddingTop: 52, paddingHorizontal: 16, paddingBottom: 14,
-    backgroundColor: COLORS.surface, borderBottomWidth: 1, borderBottomColor: COLORS.border,
+    backgroundColor: colors.surface, borderBottomWidth: 1, borderBottomColor: colors.border,
   },
-  headerTitle: { color: COLORS.text, fontWeight: "800", fontSize: 20 },
-  markAll: { color: COLORS.primary, fontWeight: "700", fontSize: 13, width: 60, textAlign: "right" },
+  headerTitle: { color: colors.text, fontWeight: "800", fontSize: 20 },
+  markAll: { color: colors.primary, fontWeight: "700", fontSize: 13, width: 60, textAlign: "right" },
   row: {
-    flexDirection: "row", alignItems: "center", backgroundColor: COLORS.card,
-    borderRadius: 12, padding: 12, marginBottom: 8, borderWidth: 1, borderColor: COLORS.border,
+    flexDirection: "row", alignItems: "center", backgroundColor: colors.card,
+    borderRadius: 12, padding: 12, marginBottom: 8, borderWidth: 1, borderColor: colors.border,
   },
-  rowUnread: { borderColor: COLORS.primary, backgroundColor: "rgba(168,85,247,0.07)" },
+  rowUnread: { borderColor: colors.primary, backgroundColor: "rgba(168,85,247,0.07)" },
   iconWrap: {
     width: 38, height: 38, borderRadius: 19,
     justifyContent: "center", alignItems: "center", marginRight: 12,
   },
-  title: { color: COLORS.text, fontWeight: "600", fontSize: 14, lineHeight: 19 },
-  body: { color: COLORS.textMuted, fontSize: 12, marginTop: 2 },
+  title: { color: colors.text, fontWeight: "600", fontSize: 14, lineHeight: 19 },
+  body: { color: colors.textMuted, fontSize: 12, marginTop: 2 },
   rightCol: { alignItems: "flex-end", marginLeft: 8 },
-  time: { color: COLORS.textMuted, fontSize: 11 },
-  dot: { width: 8, height: 8, borderRadius: 4, backgroundColor: COLORS.primary, marginTop: 6 },
+  time: { color: colors.textMuted, fontSize: 11 },
+  dot: { width: 8, height: 8, borderRadius: 4, backgroundColor: colors.primary, marginTop: 6 },
   empty: { alignItems: "center", marginTop: 80 },
-  emptyText: { color: COLORS.textMuted, fontSize: 14, marginTop: 12 },
+  emptyText: { color: colors.textMuted, fontSize: 14, marginTop: 12 },
 });

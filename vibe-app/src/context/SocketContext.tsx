@@ -23,6 +23,7 @@ export type SocketEvent =
   | { type: "standing_update"; data: { league_id: string; standings: any[] } }
   | { type: "new_follower"; data: { follower_id: string; follower_username: string } }
   | { type: "notification"; data: { id: string; title: string; body: string; type: string } }
+  | { type: "match_found"; data?: any }
   | { type: "pong" };
 
 // ── League socket hook ──────────────────────────────────────────────────────

@@ -22,6 +22,7 @@ import * as Haptics from "expo-haptics";
 import { COLORS, normalizeMediaUrl } from "../../src/constants/config";
 import { battlesApi, ratingsApi } from "../../src/services/api";
 import { useLeagueSocket } from "../../src/context/SocketContext";
+import { useSettings } from "../../src/context/SettingsContext";
 
 const { width: SW } = Dimensions.get("window");
 
@@ -56,6 +57,8 @@ type Battle = {
 };
 
 function AutoVideo({ uri }: { uri: string }) {
+  const { colors } = useSettings();
+  const styles = getStyles(colors);
   const player = useVideoPlayer(uri, (p) => {
     p.loop = true;
     p.muted = true;
@@ -79,6 +82,7 @@ function StarRating({
   initialRating: number | null;
   onRated: (postId: string, score: number, newAvg: number, count: number) => void;
 }) {
+  const { colors } = useSettings();
   const [selected, setSelected] = useState<number | null>(initialRating);
   const [submitting, setSubmitting] = useState(false);
 
@@ -100,180 +104,154 @@ function StarRating({
   };
 
   return (
-    <View style={styles.stars}>
-      {[1, 2, 3, 4, 5].map((s) => (
-        <TouchableOpacity
-          key={s}
-          onPress={() => handleRate(s)}
-          disabled={selected !== null || submitting}
-        >
-          <Text style={[styles.star, selected !== null && s <= selected && styles.starFilled]}>
-            ★
-          </Text>
-        </TouchableOpacity>
-      ))}
+    <View style={{ flexDirection: "row", gap: 6, justifyContent: "center", marginTop: 4 }}>
+      {[1, 2, 3, 4, 5].map((s) => {
+        const isFilled = selected !== null && s <= selected;
+        return (
+          <TouchableOpacity
+            key={s}
+            onPress={() => handleRate(s)}
+            disabled={selected !== null || submitting}
+            hitSlop={6}
+          >
+            <Ionicons
+              name={isFilled ? "star" : "star-outline"}
+              size={24}
+              color={isFilled ? colors.star : colors.textMuted}
+            />
+          </TouchableOpacity>
+        );
+      })}
     </View>
   );
 }
 
-// ── Battle Post Card ───────────────────────────────────────────────────────
+// ── Post Card Component ────────────────────────────────────────────────────
 
-function WinnerBadge() {
-  const scale = useRef(new Animated.Value(1)).current;
-
-  useEffect(() => {
-    const pulse = Animated.loop(
-      Animated.sequence([
-        Animated.timing(scale, { toValue: 1.12, duration: 600, useNativeDriver: true }),
-        Animated.timing(scale, { toValue: 1.0, duration: 600, useNativeDriver: true }),
-      ])
-    );
-    pulse.start();
-    return () => pulse.stop();
-  }, []);
-
-  return (
-    <Animated.View style={[styles.winnerBadge, { transform: [{ scale }] }]}>
-      <Text style={styles.winnerBadgeText}>🏆 KAZANAN</Text>
-    </Animated.View>
-  );
-}
-
-function BattlePostCard({
+function PostCard({
   post,
   isWinner,
   isLoser,
-  isActive,
-  onActivate,
   onRated,
 }: {
   post: BattlePost;
   isWinner: boolean;
   isLoser: boolean;
-  isActive: boolean;
-  onActivate: () => void;
   onRated: (postId: string, score: number, newAvg: number, count: number) => void;
 }) {
+  const { colors } = useSettings();
+  const styles = getStyles(colors);
   const videoUrl = normalizeMediaUrl(post.video_url) ?? post.video_url;
 
   return (
     <View style={[styles.postCard, isWinner && styles.winnerCard, isLoser && styles.loserCard]}>
-      {/* Video */}
-      <TouchableOpacity style={styles.videoWrap} activeOpacity={0.9} onPress={onActivate}>
-        {isActive ? (
-          <AutoVideo uri={videoUrl} />
-        ) : (
-          <View style={styles.videoPlaceholder}>
-            <Text style={styles.playIcon}>▶</Text>
-            <Text style={styles.playText}>Oynat</Text>
+      <View style={styles.videoWrap}>
+        <AutoVideo uri={videoUrl} />
+        {isWinner && (
+          <View style={styles.winnerBadge}>
+            <Text style={styles.winnerBadgeText}>KAZANDI</Text>
           </View>
         )}
-        {isWinner && <WinnerBadge />}
-      </TouchableOpacity>
+      </View>
 
-      {/* User info */}
       <View style={styles.postInfo}>
         <View style={styles.userRow}>
           <View style={styles.avatar}>
-            <Text style={styles.avatarText}>{post.username[0].toUpperCase()}</Text>
+            <Text style={styles.avatarText}>{post.username[0]?.toUpperCase()}</Text>
           </View>
-          <View>
-            <Text style={styles.username}>@{post.username}</Text>
-            {post.caption && (
-              <Text style={styles.caption} numberOfLines={1}>{post.caption}</Text>
-            )}
-          </View>
+          <Text style={styles.username}>@{post.username}</Text>
         </View>
 
-        {/* Rating info */}
         <View style={styles.ratingRow}>
-          <Text style={styles.avgRating}>
-            {post.avg_rating > 0 ? `⭐ ${post.avg_rating.toFixed(1)}` : "—"}
-          </Text>
-          <Text style={styles.ratingCount}>{post.rating_count} oy</Text>
+          <Text style={styles.avgRating}>★ {post.avg_rating.toFixed(1)}</Text>
           {post.vibe_match_score !== null && (
-            <Text style={styles.vibeScore}>🎯 {Math.round(post.vibe_match_score)}</Text>
+            <Text style={styles.vibeScore}>%{Math.round(post.vibe_match_score)} Vibe</Text>
           )}
         </View>
 
-        {/* Rating widget */}
-        <StarRating
-          postId={post.id}
-          initialRating={post.user_rating}
-          onRated={onRated}
-        />
+        {post.caption ? (
+          <Text style={styles.caption} numberOfLines={1}>
+            {post.caption}
+          </Text>
+        ) : null}
+
+        <View style={{ marginTop: 8 }}>
+          <StarRating postId={post.id} initialRating={post.user_rating} onRated={onRated} />
+        </View>
       </View>
     </View>
   );
 }
 
-// ── Battle Card ────────────────────────────────────────────────────────────
+// ── Battle Card Component ──────────────────────────────────────────────────
+
+import { Ionicons } from "@expo/vector-icons";
 
 function BattleCard({
   battle,
   onRated,
 }: {
   battle: Battle;
-  onRated: (postId: string, score: number) => void;
+  onRated: (matchupId: string, postId: string, rating: number) => void;
 }) {
+  const { colors } = useSettings();
+  const styles = getStyles(colors);
+  const cWinner = battle.winner_id === battle.challenger_post?.user_id;
+  const oWinner = battle.winner_id === battle.opponent_post?.user_id;
   const isResolved = battle.status === "resolved";
-  const firstPostId = battle.challenger_post?.id ?? battle.opponent_post?.id ?? null;
-  const [activePostId, setActivePostId] = useState<string | null>(firstPostId);
 
-  const handleRated = (postId: string, score: number) => {
-    onRated(postId, score);
+  const handlePostRated = (postId: string, rating: number) => {
+    onRated(battle.matchup_id, postId, rating);
   };
 
   return (
     <View style={styles.battleCard}>
       {/* Header */}
       <View style={styles.battleHeader}>
-        <Text style={styles.leagueName}>{battle.league_name ?? "Lig"}</Text>
+        <Text style={styles.leagueName} numberOfLines={1}>
+          {battle.league_name ?? "Global Arena"}
+        </Text>
         <View style={styles.vibeBadge}>
-          <Text style={styles.vibeEmoji}>{battle.vibe_emoji ?? "🎨"}</Text>
+          <Text style={styles.vibeEmoji}>{battle.vibe_emoji ?? "✨"}</Text>
           <Text style={styles.vibePrompt} numberOfLines={1}>
-            {battle.vibe_prompt ?? "Vibe"}
+            {battle.vibe_prompt}
           </Text>
         </View>
         <View style={[styles.statusBadge, isResolved && styles.statusResolved]}>
-          <Text style={styles.statusText}>
-            {isResolved ? "✅ Bitti" : "⚔️ Aktif"}
-          </Text>
+          <Text style={styles.statusText}>{isResolved ? "Bitti" : "Oylama"}</Text>
         </View>
       </View>
 
-      {/* VS divider */}
-      <Text style={styles.vsDivider}>⚔️ VS ⚔️</Text>
-
-      {/* Two posts */}
+      {/* VS split screen posts container */}
       <View style={styles.postsContainer}>
         {battle.challenger_post ? (
-          <BattlePostCard
+          <PostCard
             post={battle.challenger_post}
-            isWinner={isResolved && battle.winner_id === battle.challenger_post.user_id}
-            isLoser={isResolved && battle.winner_id !== null && battle.winner_id !== battle.challenger_post.user_id}
-            isActive={activePostId === battle.challenger_post.id}
-            onActivate={() => setActivePostId(battle.challenger_post?.id ?? null)}
-            onRated={handleRated}
+            isWinner={isResolved && cWinner}
+            isLoser={isResolved && !cWinner}
+            onRated={handlePostRated}
           />
         ) : (
           <View style={styles.noPostCard}>
-            <Text style={styles.noPostText}>Video bekleniyor…</Text>
+            <Text style={styles.noPostText}>Video bekleniyor</Text>
           </View>
         )}
 
+        {/* Floating VS Badge overlay */}
+        <View style={styles.vsBadgeOverlay}>
+          <Text style={styles.vsBadgeText}>VS</Text>
+        </View>
+
         {battle.opponent_post ? (
-          <BattlePostCard
+          <PostCard
             post={battle.opponent_post}
-            isWinner={isResolved && battle.winner_id === battle.opponent_post.user_id}
-            isLoser={isResolved && battle.winner_id !== null && battle.winner_id !== battle.opponent_post.user_id}
-            isActive={activePostId === battle.opponent_post.id}
-            onActivate={() => setActivePostId(battle.opponent_post?.id ?? null)}
-            onRated={handleRated}
+            isWinner={isResolved && oWinner}
+            isLoser={isResolved && !oWinner}
+            onRated={handlePostRated}
           />
         ) : (
           <View style={styles.noPostCard}>
-            <Text style={styles.noPostText}>Video bekleniyor…</Text>
+            <Text style={styles.noPostText}>Video bekleniyor</Text>
           </View>
         )}
       </View>
@@ -281,216 +259,166 @@ function BattleCard({
   );
 }
 
-function hasBattleContent(battle: Battle): boolean {
-  return Boolean(battle.challenger_post || battle.opponent_post);
-}
+// ── Main Battle Feed Screen ────────────────────────────────────────────────
 
-// ── Main Screen ────────────────────────────────────────────────────────────
+export default function BattleFeedScreen() {
+  const { colors } = useSettings();
+  const styles = getStyles(colors);
 
-
-export default function BattlesScreen() {
   const [battles, setBattles] = useState<Battle[]>([]);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [page, setPage] = useState(1);
   const [hasMore, setHasMore] = useState(true);
-  const [queueStatus, setQueueStatus] = useState<string>("none");
-  const prevQueueStatus = useRef<string>("none");
-  const pollTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
-
-  // Sliding-in animation for match-found banner
-  const matchFoundAnim = useRef(new Animated.Value(-80)).current;
   const [showMatchFound, setShowMatchFound] = useState(false);
 
-  const triggerMatchFoundBanner = () => {
-    setShowMatchFound(true);
-    Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
-    Animated.sequence([
-      Animated.spring(matchFoundAnim, { toValue: 0, useNativeDriver: true, damping: 12, stiffness: 120 }),
-      Animated.delay(3000),
-      Animated.timing(matchFoundAnim, { toValue: -80, duration: 400, useNativeDriver: true }),
-    ]).start(() => setShowMatchFound(false));
-  };
+  // Subscribe to live matchup resolution events
+  const { lastEvent } = useLeagueSocket("all");
 
-  const loadBattles = useCallback(async (reset = false) => {
-    try {
-      const p = reset ? 1 : page;
-      const { data } = await battlesApi.feed({ page: p, limit: 5 });
-      if (reset) {
-        setBattles(data.filter(hasBattleContent));
-        setPage(2);
-      } else {
-        setBattles((prev) => [...prev, ...data.filter(hasBattleContent)]);
-        setPage(p + 1);
-      }
-      setHasMore(data.length === 5);
-
+  const loadBattles = useCallback(
+    async (pageNum = 1, isRefresh = false) => {
       try {
-        const { data: statusData } = await battlesApi.rankedStatus();
-        const newStatus = statusData?.status || "none";
+        const limit = 10;
+        const { data } = await battlesApi.feed({ page: pageNum, limit });
+        const items: Battle[] = data.matchups ?? [];
 
-        // Detect transition from waiting → matched
-        if (prevQueueStatus.current === "waiting" && newStatus === "matched") {
-          triggerMatchFoundBanner();
+        if (isRefresh || pageNum === 1) {
+          setBattles(items);
+          setPage(1);
+          setHasMore(items.length >= limit);
+        } else {
+          setBattles((prev) => {
+            const existing = new Set(prev.map((b) => b.matchup_id));
+            const fresh = items.filter((b) => !existing.has(b.matchup_id));
+            return [...prev, ...fresh];
+          });
+          setPage(pageNum);
+          setHasMore(items.length >= limit);
         }
-        prevQueueStatus.current = newStatus;
-        setQueueStatus(newStatus);
-      } catch {
-        setQueueStatus("none");
+      } catch (err) {
+        console.warn("Failed to load battles:", err);
+      } finally {
+        setLoading(false);
+        setRefreshing(false);
       }
-    } catch (e) {
-      console.error("Battle feed error", e);
-    }
-  }, [page]);
-
-  // Auto-poll every 10s while waiting for a match
-  useEffect(() => {
-    if (queueStatus === "waiting") {
-      pollTimer.current = setTimeout(() => {
-        loadBattles(true);
-      }, 10000);
-    } else {
-      if (pollTimer.current) {
-        clearTimeout(pollTimer.current);
-        pollTimer.current = null;
-      }
-    }
-    return () => {
-      if (pollTimer.current) clearTimeout(pollTimer.current);
-    };
-  }, [queueStatus, loadBattles]);
+    },
+    []
+  );
 
   useFocusEffect(
     useCallback(() => {
-      setLoading(true);
-      loadBattles(true).finally(() => setLoading(false));
-    }, [])
+      loadBattles(1, true);
+    }, [loadBattles])
   );
 
-  const handleRefresh = async () => {
+  // Listen to live ws events (auto-refresh if my resolved battle or matching occurred)
+  useEffect(() => {
+    if (!lastEvent) return;
+    if (lastEvent.type === "matchup_resolved" || lastEvent.type === "match_found") {
+      Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+      if (lastEvent.type === "match_found") {
+        setShowMatchFound(true);
+        setTimeout(() => setShowMatchFound(false), 4000);
+      }
+      loadBattles(1, true);
+    }
+  }, [lastEvent, loadBattles]);
+
+  const handleRefresh = () => {
     setRefreshing(true);
-    await loadBattles(true);
-    setRefreshing(false);
+    loadBattles(1, true);
   };
 
-  const handleRated = (postId: string, score: number) => {
+  const handleRated = (matchupId: string, postId: string, rating: number) => {
+    // Optimistic UI update inside feeds
     setBattles((prev) =>
       prev.map((b) => {
-        const update = (p: BattlePost | null): BattlePost | null => {
-          if (!p || p.id !== postId) return p;
-          const newCount = p.rating_count + 1;
-          const newAvg = (p.avg_rating * p.rating_count + score) / newCount;
-          return { ...p, avg_rating: newAvg, rating_count: newCount, user_rating: score };
-        };
+        if (b.matchup_id !== matchupId) return b;
+        const chall = b.challenger_post;
+        const opp = b.opponent_post;
         return {
           ...b,
-          challenger_post: update(b.challenger_post),
-          opponent_post: update(b.opponent_post),
+          challenger_post: chall?.id === postId ? { ...chall, user_rating: rating } : chall,
+          opponent_post: opp?.id === postId ? { ...opp, user_rating: rating } : opp,
         };
       })
     );
   };
 
-  if (loading) {
+  if (loading && battles.length === 0) {
     return (
       <View style={styles.center}>
-        <ActivityIndicator color={COLORS.primary} size="large" />
-      </View>
-    );
-  }
-
-  if (battles.length === 0) {
-    return (
-      <View style={styles.center}>
-        {queueStatus === "waiting" ? (
-          <>
-            <ActivityIndicator color={COLORS.accent} size="large" style={{ marginBottom: 16 }} />
-            <Text style={styles.emptyTitle}>Eşleşme Aranıyor...</Text>
-            <Text style={styles.emptyText}>Rankınıza uygun bir rakip bulunduğunda battle başlayacak.</Text>
-          </>
-        ) : (
-          <>
-            <Text style={styles.empty}>⚔️</Text>
-            <Text style={styles.emptyTitle}>Aktif Battle Yok</Text>
-            <Text style={styles.emptyText}>
-              Şu an dahil olduğun bir battle yok. Hemen Ranked Battle'a girerek sıraya katıl!
-            </Text>
-            <TouchableOpacity style={[styles.loadMore, { marginTop: 24, backgroundColor: COLORS.primary }]} onPress={() => router.push('/upload')}>
-              <Text style={[styles.loadMoreText, { color: '#fff' }]}>⚡ Ranked Battle'a Katıl</Text>
-            </TouchableOpacity>
-          </>
-        )}
+        <ActivityIndicator size="large" color={colors.primary} />
       </View>
     );
   }
 
   return (
     <View style={{ flex: 1 }}>
-      {/* Match-found banner */}
       {showMatchFound && (
-        <Animated.View style={[styles.matchFoundBanner, { transform: [{ translateY: matchFoundAnim }] }]}>
-          <Text style={styles.matchFoundText}>⚔️ Eşleşme Bulundu! Battle başlıyor...</Text>
-        </Animated.View>
+        <View style={styles.matchFoundBanner}>
+          <Text style={styles.matchFoundText}>⚔️ YENİ DÜELLO EŞLEŞMESİ BULUNDU! ⚔️</Text>
+        </View>
       )}
 
-    <ScrollView
-      style={styles.container}
-      refreshControl={
-        <RefreshControl refreshing={refreshing} onRefresh={handleRefresh} tintColor={COLORS.primary} />
-      }
-      onMomentumScrollEnd={({ nativeEvent }) => {
-        const { layoutMeasurement, contentOffset, contentSize } = nativeEvent;
-        const isEnd = layoutMeasurement.height + contentOffset.y >= contentSize.height - 20;
-        if (isEnd && hasMore) loadBattles();
-      }}
-    >
-      <View style={styles.header}>
-        <Text style={styles.headerTitle}>⚔️ Battle Feed</Text>
-        {queueStatus === "waiting" ? (
-           <Text style={[styles.headerSub, { color: COLORS.accent, fontWeight: 'bold' }]}>⏳ Ranked eşleşme aranıyor...</Text>
-        ) : (
-           <Text style={styles.headerSub}>İki rakip, bir kazanan. Sen oylarsın!</Text>
+      <ScrollView
+        style={styles.container}
+        refreshControl={
+          <RefreshControl refreshing={refreshing} onRefresh={handleRefresh} tintColor={colors.primary} />
+        }
+      >
+        <View style={styles.header}>
+          <Text style={styles.headerTitle}>Battle Arena</Text>
+          <Text style={styles.headerSub}>Aktif moda savaşları ve oylamalar</Text>
+        </View>
+
+        {battles.length === 0 && (
+          <View style={[styles.center, { marginTop: 40 }]}>
+            <Text style={styles.empty}>⚔️</Text>
+            <Text style={styles.emptyTitle}>Henüz düello yok</Text>
+            <Text style={styles.emptyText}>
+              Özel düello göndermek için profilinden takip ettiğin bir arkadaşını seç!
+            </Text>
+          </View>
         )}
-      </View>
 
-      {battles.map((battle) => (
-        <BattleCard
-          key={battle.matchup_id}
-          battle={battle}
-          onRated={handleRated}
-        />
-      ))}
+        {battles.map((battle) => (
+          <BattleCard
+            key={battle.matchup_id}
+            battle={battle}
+            onRated={handleRated}
+          />
+        ))}
 
-      {hasMore && (
-        <TouchableOpacity style={styles.loadMore} onPress={() => loadBattles()}>
-          <Text style={styles.loadMoreText}>Daha fazla yükle</Text>
-        </TouchableOpacity>
-      )}
+        {hasMore && (
+          <TouchableOpacity style={styles.loadMore} onPress={() => loadBattles(page + 1)}>
+            <Text style={styles.loadMoreText}>Daha fazla yükle</Text>
+          </TouchableOpacity>
+        )}
 
-      <View style={{ height: 40 }} />
-    </ScrollView>
+        <View style={{ height: 40 }} />
+      </ScrollView>
     </View>
   );
 }
 
-
 // ── Styles ─────────────────────────────────────────────────────────────────
 
-const styles = StyleSheet.create({
-  container: { flex: 1, backgroundColor: COLORS.bg },
-  center: { flex: 1, alignItems: "center", justifyContent: "center", backgroundColor: COLORS.bg, padding: 32 },
+const getStyles = (colors: any) => StyleSheet.create({
+  container: { flex: 1, backgroundColor: colors.bg },
+  center: { flex: 1, alignItems: "center", justifyContent: "center", backgroundColor: colors.bg, padding: 32 },
   header: { padding: 20, paddingTop: 60 },
-  headerTitle: { fontSize: 24, fontWeight: "800", color: COLORS.text },
-  headerSub: { fontSize: 13, color: COLORS.textMuted, marginTop: 4 },
+  headerTitle: { fontSize: 24, fontWeight: "800", color: colors.text },
+  headerSub: { fontSize: 13, color: colors.textMuted, marginTop: 4 },
 
   // Battle card
   battleCard: {
-    backgroundColor: COLORS.surface,
+    backgroundColor: colors.surface,
     margin: 12,
     borderRadius: 16,
     overflow: "hidden",
     borderWidth: 1,
-    borderColor: COLORS.border,
+    borderColor: colors.border,
   },
   battleHeader: {
     flexDirection: "row",
@@ -498,27 +426,26 @@ const styles = StyleSheet.create({
     padding: 12,
     gap: 8,
     borderBottomWidth: 1,
-    borderBottomColor: COLORS.border,
+    borderBottomColor: colors.border,
   },
-  leagueName: { color: COLORS.primary, fontWeight: "700", fontSize: 13, flex: 1 },
+  leagueName: { color: colors.primary, fontWeight: "700", fontSize: 13, flex: 1 },
   vibeBadge: { flexDirection: "row", alignItems: "center", gap: 4 },
   vibeEmoji: { fontSize: 16 },
-  vibePrompt: { color: COLORS.textMuted, fontSize: 12, maxWidth: 100 },
-  statusBadge: { backgroundColor: COLORS.card, paddingHorizontal: 8, paddingVertical: 3, borderRadius: 8 },
+  vibePrompt: { color: colors.textMuted, fontSize: 12, maxWidth: 100 },
+  statusBadge: { backgroundColor: colors.card, paddingHorizontal: 8, paddingVertical: 3, borderRadius: 8 },
   statusResolved: { backgroundColor: "#16a34a22" },
-  statusText: { color: COLORS.text, fontSize: 11, fontWeight: "600" },
-  vsDivider: { textAlign: "center", fontSize: 18, color: COLORS.accent, paddingVertical: 8, fontWeight: "800" },
-  postsContainer: { gap: 1 },
+  statusText: { color: colors.text, fontSize: 11, fontWeight: "600" },
+  vsDivider: { textAlign: "center", fontSize: 18, color: colors.accent, paddingVertical: 8, fontWeight: "800" },
+  postsContainer: { flexDirection: "row", gap: 2, position: "relative" },
 
   // Post card
   postCard: {
-    backgroundColor: COLORS.card,
-    borderBottomWidth: 1,
-    borderBottomColor: COLORS.border,
+    flex: 1,
+    backgroundColor: colors.card,
   },
-  winnerCard: { borderLeftWidth: 3, borderLeftColor: "#f59e0b" },
-  loserCard: { opacity: 0.8 },
-  videoWrap: { height: 220, position: "relative" },
+  winnerCard: { borderWidth: 2, borderColor: "#f59e0b" },
+  loserCard: { opacity: 0.6 },
+  videoWrap: { height: 240, position: "relative" },
   video: { width: "100%", height: "100%" },
   videoPlaceholder: {
     width: "100%",
@@ -528,7 +455,7 @@ const styles = StyleSheet.create({
     justifyContent: "center",
   },
   playIcon: { color: "rgba(255,255,255,0.8)", fontSize: 34, marginBottom: 6 },
-  playText: { color: COLORS.textMuted, fontSize: 12, fontWeight: "600" },
+  playText: { color: colors.textMuted, fontSize: 12, fontWeight: "600" },
   winnerBadge: {
     position: "absolute", top: 8, right: 8,
     backgroundColor: "#f59e0b", paddingHorizontal: 10, paddingVertical: 4, borderRadius: 8,
@@ -538,46 +465,46 @@ const styles = StyleSheet.create({
   userRow: { flexDirection: "row", alignItems: "center", gap: 10, marginBottom: 8 },
   avatar: {
     width: 32, height: 32, borderRadius: 16,
-    backgroundColor: COLORS.primary, alignItems: "center", justifyContent: "center",
+    backgroundColor: colors.primary, alignItems: "center", justifyContent: "center",
   },
   avatarText: { color: "#fff", fontWeight: "700", fontSize: 13 },
-  username: { color: COLORS.text, fontWeight: "600", fontSize: 13 },
-  caption: { color: COLORS.textMuted, fontSize: 12 },
+  username: { color: colors.text, fontWeight: "600", fontSize: 13 },
+  caption: { color: colors.textMuted, fontSize: 12 },
   ratingRow: { flexDirection: "row", alignItems: "center", gap: 12, marginBottom: 8 },
-  avgRating: { color: COLORS.star, fontWeight: "700" },
-  ratingCount: { color: COLORS.textMuted, fontSize: 12 },
-  vibeScore: { color: COLORS.accent, fontSize: 12, fontWeight: "600" },
+  avgRating: { color: colors.star, fontWeight: "700" },
+  ratingCount: { color: colors.textMuted, fontSize: 12 },
+  vibeScore: { color: colors.accent, fontSize: 12, fontWeight: "600" },
 
   // Stars
   stars: { flexDirection: "row", gap: 4 },
-  star: { fontSize: 24, color: COLORS.border },
-  starFilled: { color: COLORS.star },
+  star: { fontSize: 24, color: colors.border },
+  starFilled: { color: colors.star },
 
   // No post placeholder
   noPostCard: {
     height: 180,
     alignItems: "center",
     justifyContent: "center",
-    backgroundColor: COLORS.card,
+    backgroundColor: colors.card,
   },
-  noPostText: { color: COLORS.textMuted, fontSize: 14 },
+  noPostText: { color: colors.textMuted, fontSize: 14 },
 
   // Load more
   loadMore: {
     margin: 16,
     padding: 14,
-    backgroundColor: COLORS.surface,
+    backgroundColor: colors.surface,
     borderRadius: 12,
     alignItems: "center",
     borderWidth: 1,
-    borderColor: COLORS.border,
+    borderColor: colors.border,
   },
-  loadMoreText: { color: COLORS.primary, fontWeight: "600" },
+  loadMoreText: { color: colors.primary, fontWeight: "600" },
 
   // Empty state
   empty: { fontSize: 48, marginBottom: 12 },
-  emptyTitle: { color: COLORS.text, fontSize: 20, fontWeight: "700", marginBottom: 8 },
-  emptyText: { color: COLORS.textMuted, fontSize: 14, textAlign: "center" },
+  emptyTitle: { color: colors.text, fontSize: 20, fontWeight: "700", marginBottom: 8 },
+  emptyText: { color: colors.textMuted, fontSize: 14, textAlign: "center" },
 
   // Match found banner
   matchFoundBanner: {
@@ -586,7 +513,7 @@ const styles = StyleSheet.create({
     left: 0,
     right: 0,
     zIndex: 100,
-    backgroundColor: COLORS.primary,
+    backgroundColor: colors.primary,
     paddingVertical: 16,
     paddingHorizontal: 20,
     alignItems: "center",
@@ -601,5 +528,30 @@ const styles = StyleSheet.create({
     fontSize: 16,
     fontWeight: "800",
     letterSpacing: 0.5,
+  },
+  vsBadgeOverlay: {
+    position: "absolute",
+    left: "50%",
+    top: "35%",
+    marginLeft: -18,
+    width: 36,
+    height: 36,
+    borderRadius: 18,
+    backgroundColor: colors.primary,
+    alignItems: "center",
+    justifyContent: "center",
+    zIndex: 10,
+    borderWidth: 2,
+    borderColor: "#000",
+    shadowColor: "#000",
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.3,
+    shadowRadius: 4,
+    elevation: 4,
+  },
+  vsBadgeText: {
+    color: "#fff",
+    fontWeight: "900",
+    fontSize: 12,
   },
 });

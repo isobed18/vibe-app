@@ -6,7 +6,7 @@ import {
 import { useFocusEffect, useRouter } from "expo-router";
 import { Ionicons } from "@expo/vector-icons";
 import { leaderboardApi } from "../src/services/api";
-import { COLORS } from "../src/constants/config";
+import { useSettings } from "../src/context/SettingsContext";
 
 type Entry = {
   rank: number;
@@ -36,6 +36,8 @@ function medal(rank: number): string {
 }
 
 function Row({ entry, metric }: { entry: Entry; metric: Metric }) {
+  const { colors } = useSettings();
+  const lb = getStyles(colors);
   const score = metric === "rank_points" ? entry.rank_points : entry.xp;
   return (
     <View style={[lb.row, entry.is_me && lb.rowMe]}>
@@ -62,6 +64,9 @@ function Row({ entry, metric }: { entry: Entry; metric: Metric }) {
 
 export default function LeaderboardScreen() {
   const router = useRouter();
+  const { colors } = useSettings();
+  const lb = getStyles(colors);
+
   const [metric, setMetric] = useState<Metric>("rank_points");
   const [entries, setEntries] = useState<Entry[]>([]);
   const [me, setMe] = useState<Entry | null>(null);
@@ -92,7 +97,7 @@ export default function LeaderboardScreen() {
     <View style={lb.container}>
       <View style={lb.header}>
         <TouchableOpacity onPress={() => router.back()} hitSlop={12}>
-          <Ionicons name="chevron-back" size={26} color={COLORS.text} />
+          <Ionicons name="chevron-back" size={26} color={colors.text} />
         </TouchableOpacity>
         <Text style={lb.title}>🏆 Sıralama</Text>
         <View style={{ width: 26 }} />
@@ -114,14 +119,14 @@ export default function LeaderboardScreen() {
       </View>
 
       {loading ? (
-        <ActivityIndicator color={COLORS.primary} style={{ marginTop: 60 }} />
+        <ActivityIndicator color={colors.primary} style={{ marginTop: 60 }} />
       ) : (
         <FlatList
           data={entries}
           keyExtractor={(e) => e.id}
           renderItem={({ item }) => <Row entry={item} metric={metric} />}
           contentContainerStyle={{ paddingHorizontal: 16, paddingBottom: 40 }}
-          refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={COLORS.primary} />}
+          refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={colors.primary} />}
           ListEmptyComponent={<Text style={lb.empty}>Henüz sıralama yok.</Text>}
         />
       )}
@@ -136,42 +141,42 @@ export default function LeaderboardScreen() {
   );
 }
 
-const lb = StyleSheet.create({
-  container: { flex: 1, backgroundColor: COLORS.bg },
+const getStyles = (colors: any) => StyleSheet.create({
+  container: { flex: 1, backgroundColor: colors.bg },
   header: {
     flexDirection: "row", alignItems: "center", justifyContent: "space-between",
     paddingTop: 52, paddingHorizontal: 16, paddingBottom: 14,
-    backgroundColor: COLORS.surface, borderBottomWidth: 1, borderBottomColor: COLORS.border,
+    backgroundColor: colors.surface, borderBottomWidth: 1, borderBottomColor: colors.border,
   },
-  title: { color: COLORS.text, fontWeight: "800", fontSize: 20 },
+  title: { color: colors.text, fontWeight: "800", fontSize: 20 },
   toggle: {
-    flexDirection: "row", margin: 16, backgroundColor: COLORS.card,
-    borderRadius: 12, padding: 4, borderWidth: 1, borderColor: COLORS.border,
+    flexDirection: "row", margin: 16, backgroundColor: colors.card,
+    borderRadius: 12, padding: 4, borderWidth: 1, borderColor: colors.border,
   },
   toggleBtn: { flex: 1, paddingVertical: 8, borderRadius: 9, alignItems: "center" },
-  toggleBtnActive: { backgroundColor: COLORS.primary },
-  toggleText: { color: COLORS.textMuted, fontWeight: "700", fontSize: 13 },
+  toggleBtnActive: { backgroundColor: colors.primary },
+  toggleText: { color: colors.textMuted, fontWeight: "700", fontSize: 13 },
   toggleTextActive: { color: "#fff" },
   row: {
-    flexDirection: "row", alignItems: "center", backgroundColor: COLORS.card,
+    flexDirection: "row", alignItems: "center", backgroundColor: colors.card,
     borderRadius: 12, padding: 12, marginBottom: 8,
-    borderWidth: 1, borderColor: COLORS.border,
+    borderWidth: 1, borderColor: colors.border,
   },
-  rowMe: { borderColor: COLORS.primary, backgroundColor: "rgba(168,85,247,0.08)" },
-  rank: { width: 34, textAlign: "center", color: COLORS.textMuted, fontWeight: "800", fontSize: 15 },
+  rowMe: { borderColor: colors.primary, backgroundColor: "rgba(168,85,247,0.08)" },
+  rank: { width: 34, textAlign: "center", color: colors.textMuted, fontWeight: "800", fontSize: 15 },
   rankTop: { fontSize: 20 },
   avatar: {
-    width: 40, height: 40, borderRadius: 20, backgroundColor: COLORS.primary,
+    width: 40, height: 40, borderRadius: 20, backgroundColor: colors.primary,
     justifyContent: "center", alignItems: "center", marginHorizontal: 10,
   },
   avatarText: { color: "#fff", fontWeight: "800", fontSize: 16 },
-  username: { color: COLORS.text, fontWeight: "700", fontSize: 14 },
-  sub: { color: COLORS.textMuted, fontSize: 11, marginTop: 2 },
-  score: { color: COLORS.text, fontWeight: "800", fontSize: 16 },
-  scoreUnit: { color: COLORS.textMuted, fontSize: 11, fontWeight: "600" },
-  empty: { color: COLORS.textMuted, textAlign: "center", marginTop: 40 },
+  username: { color: colors.text, fontWeight: "700", fontSize: 14 },
+  sub: { color: colors.textMuted, fontSize: 11, marginTop: 2 },
+  score: { color: colors.text, fontWeight: "800", fontSize: 16 },
+  scoreUnit: { color: colors.textMuted, fontSize: 11, fontWeight: "600" },
+  empty: { color: colors.textMuted, textAlign: "center", marginTop: 40 },
   pinned: {
     paddingHorizontal: 16, paddingTop: 8, paddingBottom: 24,
-    borderTopWidth: 1, borderTopColor: COLORS.border, backgroundColor: COLORS.surface,
+    borderTopWidth: 1, borderTopColor: colors.border, backgroundColor: colors.surface,
   },
 });

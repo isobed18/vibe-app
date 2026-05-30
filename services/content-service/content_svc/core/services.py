@@ -202,3 +202,20 @@ def attach_post_to_matchup(league_id: str, vibe_id: str, user_id: str, post_id: 
     except Exception as exc:
         logger.warning("attach_post_to_matchup failed for post %s: %s", post_id, exc)
     return False
+
+
+def register_battle_streak(user_id: str) -> dict:
+    """
+    Tell user-service a user entered/participated in a battle today,
+    advancing their daily battle streak. Fire-and-forget.
+    """
+    try:
+        resp = httpx.post(
+            f"{USER_SERVICE_URL}/internal/users/{user_id}/register-battle",
+            timeout=_TIMEOUT,
+        )
+        if resp.status_code == 200:
+            return resp.json()
+    except Exception as exc:
+        logger.warning("register_battle_streak failed for %s: %s", user_id, exc)
+    return {}

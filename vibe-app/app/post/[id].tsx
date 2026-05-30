@@ -5,6 +5,7 @@ import { useVideoPlayer, VideoView } from "expo-video";
 import { Ionicons } from "@expo/vector-icons";
 import { postsApi } from "../../src/services/api";
 import { COLORS, normalizeMediaUrl } from "../../src/constants/config";
+import { useSettings } from "../../src/context/SettingsContext";
 
 type Post = {
   id: string;
@@ -33,6 +34,7 @@ function VideoPlayer({ uri }: { uri: string }) {
 
 export default function PostDetailScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
+  const { colors } = useSettings();
   const [post, setPost] = useState<Post | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
@@ -47,16 +49,16 @@ export default function PostDetailScreen() {
 
   if (loading) {
     return (
-      <View style={s.center}>
-        <ActivityIndicator color={COLORS.primary} />
+      <View style={[s.center, { backgroundColor: colors.bg }]}>
+        <ActivityIndicator color={colors.primary} />
       </View>
     );
   }
 
   if (!post) {
     return (
-      <View style={s.center}>
-        <Text style={s.error}>{error || "Post not found"}</Text>
+      <View style={[s.center, { backgroundColor: colors.bg }]}>
+        <Text style={[s.error, { color: colors.text }]}>{error || "Post not found"}</Text>
       </View>
     );
   }
@@ -93,7 +95,7 @@ export default function PostDetailScreen() {
 
 const s = StyleSheet.create({
   container: { flex: 1, backgroundColor: "#000" },
-  center: { flex: 1, alignItems: "center", justifyContent: "center", backgroundColor: COLORS.bg },
+  center: { flex: 1, alignItems: "center", justifyContent: "center" },
   video: { ...StyleSheet.absoluteFillObject },
   overlay: { position: "absolute", left: 0, right: 0, bottom: 32, padding: 16 },
   userRow: { flexDirection: "row", alignItems: "center", marginBottom: 10 },
@@ -121,5 +123,5 @@ const s = StyleSheet.create({
   caption: { color: "#fff", fontSize: 14, marginBottom: 12 },
   ratingRow: { flexDirection: "row", alignItems: "center", gap: 6 },
   rating: { color: "#fff", fontWeight: "700" },
-  error: { color: COLORS.text, fontSize: 16 },
+  error: { fontSize: 16 },
 });

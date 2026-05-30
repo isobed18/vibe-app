@@ -10,7 +10,7 @@ import { Ionicons } from "@expo/vector-icons";
 import { useFocusEffect, useRouter } from "expo-router";
 import { xp_to_next_level_client } from "../../src/utils/xpUtils";
 import { WeekStreakBar } from "../../src/components/WeekStreakBar";
-
+import { useSettings } from "../../src/context/SettingsContext";
 
 // Rank display helpers
 const RANK_EMOJI: Record<RankTier, string> = {
@@ -34,6 +34,7 @@ type Post = {
 };
 
 function RatingBar({ value }: { value: number }) {
+  const { colors } = useSettings();
   const stars = Math.round(value);
   return (
     <View style={{ flexDirection: "row" }}>
@@ -42,7 +43,7 @@ function RatingBar({ value }: { value: number }) {
           key={s}
           name={s <= stars ? "star" : "star-outline"}
           size={14}
-          color={s <= stars ? COLORS.star : COLORS.textMuted}
+          color={s <= stars ? colors.star : colors.textMuted}
           style={{ marginRight: 1 }}
         />
       ))}
@@ -52,6 +53,8 @@ function RatingBar({ value }: { value: number }) {
 
 function PostHistoryCard({ post }: { post: Post }) {
   const router = useRouter();
+  const { colors } = useSettings();
+  const ph = getStylesPh(colors);
   const date = new Date(post.created_at).toLocaleDateString(undefined, { month: "short", day: "numeric" });
   return (
     <TouchableOpacity style={ph.card} onPress={() => router.push(`/post/${post.id}`)}>
@@ -70,24 +73,26 @@ function PostHistoryCard({ post }: { post: Post }) {
   );
 }
 
-const ph = StyleSheet.create({
+const getStylesPh = (colors: any) => StyleSheet.create({
   card: {
-    backgroundColor: COLORS.card, borderRadius: 14, padding: 14,
-    marginBottom: 10, borderWidth: 1, borderColor: COLORS.border,
+    backgroundColor: colors.card, borderRadius: 14, padding: 14,
+    marginBottom: 10, borderWidth: 1, borderColor: colors.border,
   },
   vibeBadge: {
     backgroundColor: "rgba(168,85,247,0.1)", borderRadius: 8,
     paddingHorizontal: 8, paddingVertical: 4, alignSelf: "flex-start", marginBottom: 8,
   },
-  vibeText: { color: COLORS.primary, fontWeight: "600", fontSize: 12 },
+  vibeText: { color: colors.primary, fontWeight: "600", fontSize: 12 },
   meta: { gap: 4 },
-  date: { color: COLORS.textMuted, fontSize: 11 },
+  date: { color: colors.textMuted, fontSize: 11 },
   ratingRow: { flexDirection: "row", alignItems: "center" },
-  ratingText: { color: COLORS.textMuted, fontSize: 12 },
-  vis: { color: COLORS.textMuted, fontSize: 11 },
+  ratingText: { color: colors.textMuted, fontSize: 12 },
+  vis: { color: colors.textMuted, fontSize: 11 },
 });
 
 function StatBadge({ label, value, color }: { label: string; value: string | number; color?: string }) {
+  const { colors } = useSettings();
+  const sb = getStylesSb(colors);
   return (
     <View style={sb.box}>
       <Text style={[sb.value, color ? { color } : {}]}>{value}</Text>
@@ -96,18 +101,20 @@ function StatBadge({ label, value, color }: { label: string; value: string | num
   );
 }
 
-const sb = StyleSheet.create({
+const getStylesSb = (colors: any) => StyleSheet.create({
   box: {
-    flex: 1, backgroundColor: COLORS.card, borderRadius: 14,
+    flex: 1, backgroundColor: colors.card, borderRadius: 14,
     padding: 16, alignItems: "center", marginHorizontal: 4,
-    borderWidth: 1, borderColor: COLORS.border,
+    borderWidth: 1, borderColor: colors.border,
   },
-  value: { color: COLORS.text, fontWeight: "800", fontSize: 22, marginBottom: 2 },
-  label: { color: COLORS.textMuted, fontSize: 11, fontWeight: "600" },
+  value: { color: colors.text, fontWeight: "800", fontSize: 22, marginBottom: 2 },
+  label: { color: colors.textMuted, fontSize: 11, fontWeight: "600" },
 });
 
 export default function ProfileScreen() {
   const { user, logout, refresh: refreshUser } = useAuth();
+  const { colors } = useSettings();
+  const ps = getStylesPs(colors);
   const router = useRouter();
   const [posts, setPosts] = useState<Post[]>([]);
   const [loading, setLoading] = useState(true);
@@ -145,15 +152,21 @@ export default function ProfileScreen() {
     <View style={ps.container}>
       <View style={ps.header}>
         <Text style={ps.title}>Profile</Text>
-        <View style={{ flexDirection: "row", alignItems: "center", gap: 18 }}>
+        <View style={{ flexDirection: "row", alignItems: "center", gap: 16 }}>
+          <TouchableOpacity onPress={() => router.push("/notifications")} hitSlop={8}>
+            <Ionicons name="notifications-outline" size={22} color={colors.textMuted} />
+          </TouchableOpacity>
+          <TouchableOpacity onPress={() => router.push("/settings")} hitSlop={8}>
+            <Ionicons name="settings-outline" size={22} color={colors.textMuted} />
+          </TouchableOpacity>
           <TouchableOpacity onPress={() => router.push("/achievements")} hitSlop={8}>
-            <Ionicons name="ribbon-outline" size={22} color={COLORS.star} />
+            <Ionicons name="ribbon-outline" size={22} color={colors.star} />
           </TouchableOpacity>
           <TouchableOpacity onPress={() => router.push("/leaderboard")} hitSlop={8}>
-            <Ionicons name="trophy-outline" size={22} color={COLORS.star} />
+            <Ionicons name="trophy-outline" size={22} color={colors.star} />
           </TouchableOpacity>
           <TouchableOpacity onPress={handleLogout}>
-            <Ionicons name="log-out-outline" size={22} color={COLORS.textMuted} />
+            <Ionicons name="log-out-outline" size={22} color={colors.textMuted} />
           </TouchableOpacity>
         </View>
       </View>
@@ -187,10 +200,16 @@ export default function ProfileScreen() {
                   <View style={ps.levelBadge}>
                     <Text style={ps.levelText}>Lv {user?.level ?? 1}</Text>
                   </View>
-                  {/* Streak badge */}
-                  {(user?.current_streak ?? 0) > 0 && (
+                  {/* Sharing (Post) Streak */}
+                  {(user?.post_streak ?? 0) > 0 && (
                     <View style={ps.streakBadge}>
-                      <Text style={ps.streakText}>🔥 {user?.current_streak} gün</Text>
+                      <Text style={ps.streakText}>🔥 {user?.post_streak} gün paylaşım</Text>
+                    </View>
+                  )}
+                  {/* Battle Streak */}
+                  {(user?.battle_streak ?? 0) > 0 && (
+                    <View style={ps.battleStreakBadge}>
+                      <Text style={ps.battleStreakText}>⚔️ {user?.battle_streak} gün düello</Text>
                     </View>
                   )}
                 </View>
@@ -220,15 +239,21 @@ export default function ProfileScreen() {
 
             {/* Followers / Following */}
             <View style={ps.socialRow}>
-              <View style={ps.socialStat}>
+              <TouchableOpacity
+                style={ps.socialStat}
+                onPress={() => router.push("/friends?tab=followers")}
+              >
                 <Text style={ps.socialNum}>{user?.followers_count ?? 0}</Text>
                 <Text style={ps.socialLabel}>Takipçi</Text>
-              </View>
+              </TouchableOpacity>
               <View style={ps.socialDivider} />
-              <View style={ps.socialStat}>
+              <TouchableOpacity
+                style={ps.socialStat}
+                onPress={() => router.push("/friends?tab=following")}
+              >
                 <Text style={ps.socialNum}>{user?.following_count ?? 0}</Text>
                 <Text style={ps.socialLabel}>Takip</Text>
-              </View>
+              </TouchableOpacity>
               <View style={ps.socialDivider} />
               <View style={ps.socialStat}>
                 <Text style={ps.socialNum}>{user?.rank_points ?? 0}</Text>
@@ -238,16 +263,16 @@ export default function ProfileScreen() {
 
             {/* Stats */}
             <View style={ps.statsRow}>
-              <StatBadge label="Total Puan" value={user?.total_points ?? 0} color={COLORS.primary} />
+              <StatBadge label="Total Puan" value={user?.total_points ?? 0} color={colors.primary} />
               <StatBadge label="Post" value={posts.length} />
-              <StatBadge label="Ort. Rating" value={avgRating.toFixed(1)} color={COLORS.star} />
+              <StatBadge label="Ort. Rating" value={avgRating.toFixed(1)} color={colors.star} />
             </View>
             <View style={ps.statsRow}>
               <StatBadge label="Toplam Rating" value={totalRatings} />
             </View>
 
             <Text style={ps.sectionTitle}>Post Geçmişi</Text>
-            {loading && <ActivityIndicator color={COLORS.primary} style={{ marginTop: 40 }} />}
+            {loading && <ActivityIndicator color={colors.primary} style={{ marginTop: 40 }} />}
           </>
         }
         ListEmptyComponent={
@@ -255,32 +280,32 @@ export default function ProfileScreen() {
             <Text style={ps.empty}>Henüz post yok. İlk outfitini paylaş!</Text>
           ) : null
         }
-        refreshControl={<RefreshControl refreshing={refreshing} onRefresh={handleRefresh} tintColor={COLORS.primary} />}
+        refreshControl={<RefreshControl refreshing={refreshing} onRefresh={handleRefresh} tintColor={colors.primary} />}
       />
     </View>
   );
 }
 
-const ps = StyleSheet.create({
-  container: { flex: 1, backgroundColor: COLORS.bg },
+const getStylesPs = (colors: any) => StyleSheet.create({
+  container: { flex: 1, backgroundColor: colors.bg },
   header: {
     flexDirection: "row", alignItems: "center", justifyContent: "space-between",
     paddingTop: 52, paddingHorizontal: 20, paddingBottom: 14,
-    backgroundColor: COLORS.surface, borderBottomWidth: 1, borderBottomColor: COLORS.border,
+    backgroundColor: colors.surface, borderBottomWidth: 1, borderBottomColor: colors.border,
   },
-  title: { color: COLORS.text, fontWeight: "800", fontSize: 22 },
+  title: { color: colors.text, fontWeight: "800", fontSize: 22 },
   avatarRow: { flexDirection: "row", alignItems: "center", paddingVertical: 20 },
   avatar: {
     width: 72, height: 72, borderRadius: 36,
-    backgroundColor: COLORS.primary, justifyContent: "center", alignItems: "center", marginRight: 16,
+    backgroundColor: colors.primary, justifyContent: "center", alignItems: "center", marginRight: 16,
   },
   avatarText: { color: "#fff", fontWeight: "800", fontSize: 28 },
   userInfo: { flex: 1 },
-  username: { color: COLORS.text, fontWeight: "700", fontSize: 20 },
-  bio: { color: COLORS.textMuted, fontSize: 13, marginTop: 4 },
+  username: { color: colors.text, fontWeight: "700", fontSize: 20 },
+  bio: { color: colors.textMuted, fontSize: 13, marginTop: 4 },
   adminBadge: {
-    color: COLORS.primary, fontSize: 11, fontWeight: "700",
-    borderWidth: 1, borderColor: COLORS.primary, borderRadius: 6,
+    color: colors.primary, fontSize: 11, fontWeight: "700",
+    borderWidth: 1, borderColor: colors.primary, borderRadius: 6,
     paddingHorizontal: 6, paddingVertical: 2,
   },
   rankBadge: {
@@ -288,41 +313,47 @@ const ps = StyleSheet.create({
   },
   rankText: { fontSize: 11, fontWeight: "700" },
   levelBadge: {
-    backgroundColor: COLORS.surface, borderRadius: 6, paddingHorizontal: 6, paddingVertical: 2,
-    borderWidth: 1, borderColor: COLORS.border,
+    backgroundColor: colors.surface, borderRadius: 6, paddingHorizontal: 6, paddingVertical: 2,
+    borderWidth: 1, borderColor: colors.border,
   },
-  levelText: { color: COLORS.textMuted, fontSize: 11, fontWeight: "600" },
+  levelText: { color: colors.textMuted, fontSize: 11, fontWeight: "600" },
   streakBadge: {
     backgroundColor: "rgba(249,115,22,0.12)", borderRadius: 6,
     paddingHorizontal: 6, paddingVertical: 2,
     borderWidth: 1, borderColor: "#f97316",
   },
   streakText: { color: "#f97316", fontSize: 11, fontWeight: "700" },
+  battleStreakBadge: {
+    backgroundColor: "rgba(244,114,182,0.12)", borderRadius: 6,
+    paddingHorizontal: 6, paddingVertical: 2,
+    borderWidth: 1, borderColor: "#f472b6",
+  },
+  battleStreakText: { color: "#f472b6", fontSize: 11, fontWeight: "700" },
 
   // XP bar
   xpContainer: { marginBottom: 14 },
   xpHeader: { flexDirection: "row", justifyContent: "space-between", marginBottom: 6 },
-  xpLabel: { color: COLORS.text, fontWeight: "700", fontSize: 13 },
-  xpNext: { color: COLORS.textMuted, fontSize: 12 },
+  xpLabel: { color: colors.text, fontWeight: "700", fontSize: 13 },
+  xpNext: { color: colors.textMuted, fontSize: 12 },
   xpBar: {
-    height: 8, backgroundColor: COLORS.border, borderRadius: 4, overflow: "hidden",
+    height: 8, backgroundColor: colors.border, borderRadius: 4, overflow: "hidden",
   },
   xpFill: {
-    height: "100%", backgroundColor: COLORS.primary, borderRadius: 4,
+    height: "100%", backgroundColor: colors.primary, borderRadius: 4,
   },
 
   // Social counts
   socialRow: {
     flexDirection: "row", alignItems: "center", justifyContent: "center",
-    backgroundColor: COLORS.card, borderRadius: 14, padding: 14, marginBottom: 14,
-    borderWidth: 1, borderColor: COLORS.border,
+    backgroundColor: colors.card, borderRadius: 14, padding: 14, marginBottom: 14,
+    borderWidth: 1, borderColor: colors.border,
   },
   socialStat: { flex: 1, alignItems: "center" },
-  socialNum: { color: COLORS.text, fontWeight: "800", fontSize: 20 },
-  socialLabel: { color: COLORS.textMuted, fontSize: 11, marginTop: 2 },
-  socialDivider: { width: 1, height: 32, backgroundColor: COLORS.border },
+  socialNum: { color: colors.text, fontWeight: "800", fontSize: 20 },
+  socialLabel: { color: colors.textMuted, fontSize: 11, marginTop: 2 },
+  socialDivider: { width: 1, height: 32, backgroundColor: colors.border },
 
   statsRow: { flexDirection: "row", marginBottom: 10 },
-  sectionTitle: { color: COLORS.text, fontWeight: "700", fontSize: 16, marginTop: 8, marginBottom: 14 },
-  empty: { color: COLORS.textMuted, textAlign: "center", marginTop: 40 },
+  sectionTitle: { color: colors.text, fontWeight: "700", fontSize: 16, marginTop: 8, marginBottom: 14 },
+  empty: { color: colors.textMuted, textAlign: "center", marginTop: 40 },
 });

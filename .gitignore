@@ -376,3 +376,12 @@ external_repos/
 
 # Cloned VTON model repos + weights (large)
 external_models/
+
+# ── Local model repos + weights (large; download separately) ──────────────
+fashn-vton/
+outfit-transformer/
+external_models/
+scratch/
+# Reference papers / local logs
+*.pdf
+logs/

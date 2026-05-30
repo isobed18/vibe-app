@@ -22,6 +22,7 @@ from content_svc.core.services import (
     fetch_followed_ids,
     fetch_user_profiles,
     register_post_streak,
+    register_battle_streak,
 )
 from content_svc.services.storage import save_video, save_image
 
@@ -164,6 +165,10 @@ async def create_post(
     # emits streak notifications. Fire-and-forget — never blocks creation.
     register_post_streak(current_user_id)
 
+    # Also register battle streak if this is a battle post
+    if visibility == PostVisibility.public or league_id:
+        register_battle_streak(current_user_id)
+
     # Always auto-enter ranked queue for this vibe (league-service deduplicates)
     if visibility == PostVisibility.public:
         enter_ranked_queue(current_user_id, vibe_id, post.id)
@@ -214,14 +219,8 @@ def get_feed(
     if not following:
         if not include_own:
             q = q.filter(Post.user_id != current_user_id)
-        # Correlated subquery — selects only the post_id column and lets the DB
-        # do the exclusion, instead of pulling every rating row into Python.
-        rated_subq = (
-            db.query(Rating.post_id)
-            .filter(Rating.rater_id == current_user_id)
-            .subquery()
-        )
-        q = q.filter(Post.id.notin_(db.query(rated_subq.c.post_id)))
+        # Do not exclude already-rated posts from discovery feed so feed doesn't empty out after rating
+        pass
 
     total = q.count()
     posts = q.order_by(Post.created_at.desc()).offset((page - 1) * limit).limit(limit).all()

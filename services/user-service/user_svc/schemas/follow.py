@@ -24,6 +24,10 @@ class PublicProfileOut(BaseModel):
     rank_points: int
     followers_count: int
     following_count: int
+    post_streak: int = 0
+    longest_post_streak: int = 0
+    battle_streak: int = 0
+    longest_battle_streak: int = 0
     is_following: Optional[bool] = None   # None for own profile
     created_at: datetime
 

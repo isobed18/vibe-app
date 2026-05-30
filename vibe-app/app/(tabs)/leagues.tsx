@@ -9,6 +9,7 @@ import { Ionicons } from "@expo/vector-icons";
 import { useFocusEffect } from "expo-router";
 import { useAuth } from "../../src/context/AuthContext";
 import { useLeagueSocket } from "../../src/context/SocketContext";
+import { useSettings } from "../../src/context/SettingsContext";
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -91,6 +92,8 @@ const rb = StyleSheet.create({
 // ─── League Card ──────────────────────────────────────────────────────────────
 
 function LeagueCard({ league, onPress }: { league: League; onPress: () => void }) {
+  const { colors } = useSettings();
+  const lc = getStylesLc(colors);
   const tier = league.rank_tier_requirement as RankTier | null;
   return (
     <TouchableOpacity style={lc.card} onPress={onPress}>
@@ -108,21 +111,21 @@ function LeagueCard({ league, onPress }: { league: League; onPress: () => void }
             : `${league.league_type === "private" ? "🔒 Özel" : "🌐 Açık"} · ${league.member_count}/${league.max_members} üye`}
         </Text>
       </View>
-      <Ionicons name="chevron-forward" size={20} color={COLORS.textMuted} />
+      <Ionicons name="chevron-forward" size={20} color={colors.textMuted} />
     </TouchableOpacity>
   );
 }
 
-const lc = StyleSheet.create({
+const getStylesLc = (colors: any) => StyleSheet.create({
   card: {
     flexDirection: "row", alignItems: "center",
-    backgroundColor: COLORS.card, borderRadius: 14, padding: 16, marginBottom: 10,
-    borderWidth: 1, borderColor: COLORS.border,
+    backgroundColor: colors.card, borderRadius: 14, padding: 16, marginBottom: 10,
+    borderWidth: 1, borderColor: colors.border,
   },
   left: { flex: 1 },
-  name: { color: COLORS.text, fontWeight: "700", fontSize: 15 },
-  desc: { color: COLORS.textMuted, fontSize: 12, marginBottom: 4 },
-  meta: { color: COLORS.textMuted, fontSize: 11 },
+  name: { color: colors.text, fontWeight: "700", fontSize: 15 },
+  desc: { color: colors.textMuted, fontSize: 12, marginBottom: 4 },
+  meta: { color: colors.textMuted, fontSize: 11 },
 });
 
 // ─── Live Standings Tab (uses WebSocket) ──────────────────────────────────────
@@ -130,6 +133,8 @@ const lc = StyleSheet.create({
 function LiveStandings({
   leagueId, members, currentUserId,
 }: { leagueId: string; members: Member[]; currentUserId?: string }) {
+  const { colors } = useSettings();
+  const ls2 = getStylesLs2(colors);
   const { standings, connected, lastEvent } = useLeagueSocket(leagueId);
 
   // Prefer WS standings if available, else fall back to HTTP members
@@ -173,11 +178,11 @@ function LiveStandings({
           const isMe = m.user_id === currentUserId;
           return (
             <View style={[ls2.row, isMe && ls2.rowMe]}>
-              <Text style={[ls2.rank, isMe && { color: COLORS.primary }]}>
+              <Text style={[ls2.rank, isMe && { color: colors.primary }]}>
                 #{m.rank ?? index + 1}
               </Text>
               <View style={ls2.info}>
-                <Text style={[ls2.name, isMe && { color: COLORS.primary }]}>
+                <Text style={[ls2.name, isMe && { color: colors.primary }]}>
                   {m.username}{isMe ? " (sen)" : ""}
                 </Text>
                 <Text style={ls2.meta}>{m.wins}G · {m.losses}M</Text>
@@ -193,31 +198,34 @@ function LiveStandings({
   );
 }
 
-const ls2 = StyleSheet.create({
+const getStylesLs2 = (colors: any) => StyleSheet.create({
   wsBar: {
     flexDirection: "row", alignItems: "center", gap: 6,
     paddingHorizontal: 16, paddingVertical: 8,
-    backgroundColor: COLORS.surface, borderBottomWidth: 1, borderBottomColor: COLORS.border,
+    backgroundColor: colors.surface, borderBottomWidth: 1, borderBottomColor: colors.border,
   },
   dot: { width: 8, height: 8, borderRadius: 4 },
-  wsLabel: { color: COLORS.textMuted, fontSize: 11, fontWeight: "600" },
-  lastEvent: { color: COLORS.textMuted, fontSize: 11, flex: 1, textAlign: "right" },
+  wsLabel: { color: colors.textMuted, fontSize: 11, fontWeight: "600" },
+  lastEvent: { color: colors.textMuted, fontSize: 11, flex: 1, textAlign: "right" },
   row: {
     flexDirection: "row", alignItems: "center",
-    paddingVertical: 12, borderBottomWidth: 1, borderBottomColor: COLORS.border, gap: 8,
+    paddingVertical: 12, borderBottomWidth: 1, borderBottomColor: colors.border, gap: 8,
   },
   rowMe: { backgroundColor: "rgba(168,85,247,0.06)", borderRadius: 8, paddingHorizontal: 4 },
-  rank: { color: COLORS.textMuted, width: 32, fontSize: 14, fontWeight: "700" },
+  rank: { color: colors.textMuted, width: 32, fontSize: 14, fontWeight: "700" },
   info: { flex: 1 },
-  name: { color: COLORS.text, fontWeight: "600", fontSize: 14 },
-  meta: { color: COLORS.textMuted, fontSize: 11 },
-  pts: { color: COLORS.primary, fontWeight: "700", fontSize: 14 },
+  name: { color: colors.text, fontWeight: "600", fontSize: 14 },
+  meta: { color: colors.textMuted, fontSize: 11 },
+  pts: { color: colors.primary, fontWeight: "700", fontSize: 14 },
 });
 
 // ─── League Detail Modal ───────────────────────────────────────────────────────
 
 function LeagueDetail({ leagueId, onClose }: { leagueId: string; onClose: () => void }) {
   const { user } = useAuth();
+  const { colors } = useSettings();
+  const ld = getStylesLd(colors);
+
   const [detail, setDetail] = useState<any>(null);
   const [matchups, setMatchups] = useState<Matchup[]>([]);
   const [vibe, setVibe] = useState<any>(null);
@@ -263,7 +271,7 @@ function LeagueDetail({ leagueId, onClose }: { leagueId: string; onClose: () => 
 
   if (loading) return (
     <View style={ld.center}>
-      <ActivityIndicator color={COLORS.primary} size="large" />
+      <ActivityIndicator color={colors.primary} size="large" />
     </View>
   );
 
@@ -272,7 +280,7 @@ function LeagueDetail({ leagueId, onClose }: { leagueId: string; onClose: () => 
       {/* Header */}
       <View style={ld.header}>
         <TouchableOpacity onPress={onClose} style={{ padding: 4 }}>
-          <Ionicons name="arrow-back" size={24} color={COLORS.text} />
+          <Ionicons name="arrow-back" size={24} color={colors.text} />
         </TouchableOpacity>
         <View style={{ alignItems: "center", gap: 4 }}>
           <Text style={ld.title}>{detail?.name}</Text>
@@ -299,7 +307,7 @@ function LeagueDetail({ leagueId, onClose }: { leagueId: string; onClose: () => 
             <TextInput
               style={ld.codeInput}
               placeholder="Katılım kodunu gir"
-              placeholderTextColor={COLORS.textMuted}
+              placeholderTextColor={colors.textMuted}
               value={joinCode}
               onChangeText={setJoinCode}
               autoCapitalize="characters"
@@ -348,20 +356,17 @@ function LeagueDetail({ leagueId, onClose }: { leagueId: string; onClose: () => 
           contentContainerStyle={{ paddingHorizontal: 16 }}
           ListEmptyComponent={<Text style={ld.emptyText}>Bu vibe için henüz matchup yok.</Text>}
           renderItem={({ item: m }) => {
-            const myMember = detail?.members?.find((x: Member) =>
-              x.user_id === user?.id
-            );
             const challengerMember = detail?.members?.find((x: Member) =>
               x.username === m.challenger_username
             );
             return (
               <View style={ld.matchupCard}>
-                <Text style={[ld.matchupUser, challengerMember?.user_id === user?.id && { color: COLORS.primary }]}>
+                <Text style={[ld.matchupUser, challengerMember?.user_id === user?.id && { color: colors.primary }]}>
                   {m.challenger_username}
                 </Text>
                 <Text style={ld.vs}>VS</Text>
                 <Text style={[ld.matchupUser, m.status === "resolved" && m.winner_id &&
-                  m.winner_id !== challengerMember?.user_id && { color: COLORS.primary }]}>
+                  m.winner_id !== challengerMember?.user_id && { color: colors.primary }]}>
                   {m.opponent_username}
                 </Text>
                 {m.winner_id && (
@@ -383,58 +388,61 @@ function LeagueDetail({ leagueId, onClose }: { leagueId: string; onClose: () => 
   );
 }
 
-const ld = StyleSheet.create({
-  container: { flex: 1, backgroundColor: COLORS.bg },
-  center: { flex: 1, justifyContent: "center", alignItems: "center", backgroundColor: COLORS.bg },
+const getStylesLd = (colors: any) => StyleSheet.create({
+  container: { flex: 1, backgroundColor: colors.bg },
+  center: { flex: 1, justifyContent: "center", alignItems: "center", backgroundColor: colors.bg },
   header: {
     flexDirection: "row", alignItems: "center", justifyContent: "space-between",
     paddingTop: 52, paddingHorizontal: 16, paddingBottom: 12,
-    backgroundColor: COLORS.surface, borderBottomWidth: 1, borderBottomColor: COLORS.border,
+    backgroundColor: colors.surface, borderBottomWidth: 1, borderBottomColor: colors.border,
   },
-  title: { color: COLORS.text, fontWeight: "700", fontSize: 18 },
+  title: { color: colors.text, fontWeight: "700", fontSize: 18 },
   vibeBanner: {
     backgroundColor: "rgba(168,85,247,0.1)", margin: 16, borderRadius: 14, padding: 14,
-    borderWidth: 1, borderColor: COLORS.primary, alignItems: "center",
+    borderWidth: 1, borderColor: colors.primary, alignItems: "center",
   },
-  vibeLabel: { color: COLORS.textMuted, fontSize: 11, marginBottom: 4 },
-  vibePrompt: { color: COLORS.primary, fontWeight: "700", fontSize: 18 },
-  vibeTime: { color: COLORS.textMuted, fontSize: 12, marginTop: 4 },
+  vibeLabel: { color: colors.textMuted, fontSize: 11, marginBottom: 4 },
+  vibePrompt: { color: colors.primary, fontWeight: "700", fontSize: 18 },
+  vibeTime: { color: colors.textMuted, fontSize: 12, marginTop: 4 },
   joinBox: { paddingHorizontal: 16, marginBottom: 8 },
   codeInput: {
-    backgroundColor: COLORS.surface, borderRadius: 10, padding: 12,
-    color: COLORS.text, marginBottom: 8, borderWidth: 1, borderColor: COLORS.border,
+    backgroundColor: colors.surface, borderRadius: 10, padding: 12,
+    color: colors.text, marginBottom: 8, borderWidth: 1, borderColor: colors.border,
   },
-  joinBtn: { backgroundColor: COLORS.primary, borderRadius: 10, padding: 14, alignItems: "center" },
+  joinBtn: { backgroundColor: colors.primary, borderRadius: 10, padding: 14, alignItems: "center" },
   joinBtnText: { color: "#fff", fontWeight: "700" },
   rankInfo: {
     margin: 16, backgroundColor: "rgba(168,85,247,0.06)", borderRadius: 12,
-    padding: 12, borderWidth: 1, borderColor: COLORS.border,
+    padding: 12, borderWidth: 1, borderColor: colors.border,
   },
-  rankInfoText: { color: COLORS.textMuted, fontSize: 13, textAlign: "center", lineHeight: 18 },
+  rankInfoText: { color: colors.textMuted, fontSize: 13, textAlign: "center", lineHeight: 18 },
   tabs: { flexDirection: "row", paddingHorizontal: 16, marginBottom: 0 },
   tab: {
     flex: 1, paddingVertical: 10, alignItems: "center",
     borderBottomWidth: 2, borderBottomColor: "transparent",
   },
-  tabActive: { borderBottomColor: COLORS.primary },
-  tabText: { color: COLORS.textMuted, fontWeight: "600" },
-  tabTextActive: { color: COLORS.primary },
+  tabActive: { borderBottomColor: colors.primary },
+  tabText: { color: colors.textMuted, fontWeight: "600" },
+  tabTextActive: { color: colors.primary },
   matchupCard: {
-    backgroundColor: COLORS.card, borderRadius: 14, padding: 16,
+    backgroundColor: colors.card, borderRadius: 14, padding: 16,
     marginBottom: 10, alignItems: "center",
-    borderWidth: 1, borderColor: COLORS.border,
+    borderWidth: 1, borderColor: colors.border,
   },
-  matchupUser: { color: COLORS.text, fontWeight: "700", fontSize: 15 },
-  vs: { color: COLORS.textMuted, fontSize: 12, marginVertical: 4 },
+  matchupUser: { color: colors.text, fontWeight: "700", fontSize: 15 },
+  vs: { color: colors.textMuted, fontSize: 12, marginVertical: 4 },
   winner: { color: "#F59E0B", marginTop: 6, fontWeight: "700", fontSize: 13 },
-  pending: { color: COLORS.textMuted, marginTop: 6, fontSize: 12 },
-  emptyText: { color: COLORS.textMuted, textAlign: "center", marginTop: 40 },
+  pending: { color: colors.textMuted, marginTop: 6, fontSize: 12 },
+  emptyText: { color: colors.textMuted, textAlign: "center", marginTop: 40 },
 });
 
 // ─── Main Screen ──────────────────────────────────────────────────────────────
 
 export default function LeaguesScreen() {
   const { user } = useAuth();
+  const { colors } = useSettings();
+  const ls = getStylesLs(colors);
+
   const [leagues, setLeagues] = useState<League[]>([]);
   const [myLeagues, setMyLeagues] = useState<League[]>([]);
   const [rankLeagues, setRankLeagues] = useState<League[]>([]);
@@ -529,7 +537,7 @@ export default function LeaguesScreen() {
       <View style={ls.header}>
         <Text style={ls.title}>Ligler</Text>
         <TouchableOpacity onPress={() => setShowCreate(true)} style={ls.createBtn}>
-          <Ionicons name="add" size={22} color={COLORS.primary} />
+          <Ionicons name="add" size={22} color={colors.primary} />
         </TouchableOpacity>
       </View>
 
@@ -575,7 +583,7 @@ export default function LeaguesScreen() {
         <TextInput
           style={ls.search}
           placeholder="Lig ara..."
-          placeholderTextColor={COLORS.textMuted}
+          placeholderTextColor={colors.textMuted}
           value={search}
           onChangeText={setSearch}
           onSubmitEditing={load}
@@ -599,7 +607,7 @@ export default function LeaguesScreen() {
               : "Açık lig bulunamadı."}
           </Text>
         }
-        refreshControl={<RefreshControl refreshing={refreshing} onRefresh={refresh} tintColor={COLORS.primary} />}
+        refreshControl={<RefreshControl refreshing={refreshing} onRefresh={refresh} tintColor={colors.primary} />}
       />
 
       {/* Create League Modal */}
@@ -607,26 +615,26 @@ export default function LeaguesScreen() {
         <View style={ls.modal}>
           <View style={ls.modalHeader}>
             <TouchableOpacity onPress={() => setShowCreate(false)}>
-              <Text style={{ color: COLORS.textMuted }}>İptal</Text>
+              <Text style={{ color: colors.textMuted }}>İptal</Text>
             </TouchableOpacity>
             <Text style={ls.modalTitle}>Yeni Lig</Text>
             <TouchableOpacity onPress={createLeague} disabled={creating}>
               {creating
-                ? <ActivityIndicator color={COLORS.primary} />
-                : <Text style={{ color: COLORS.primary, fontWeight: "700" }}>Oluştur</Text>}
+                ? <ActivityIndicator color={colors.primary} />
+                : <Text style={{ color: colors.primary, fontWeight: "700" }}>Oluştur</Text>}
             </TouchableOpacity>
           </View>
           <ScrollView style={{ padding: 20 }}>
             <Text style={ls.label}>Lig Adı *</Text>
             <TextInput
               style={ls.input} value={newName} onChangeText={setNewName}
-              placeholder="ör. Streetwear Koyu" placeholderTextColor={COLORS.textMuted}
+              placeholder="ör. Streetwear Koyu" placeholderTextColor={colors.textMuted}
             />
             <Text style={ls.label}>Açıklama</Text>
             <TextInput
               style={[ls.input, { height: 80, textAlignVertical: "top" }]}
               value={newDesc} onChangeText={setNewDesc}
-              placeholder="İsteğe bağlı açıklama" placeholderTextColor={COLORS.textMuted}
+              placeholder="İsteğe bağlı açıklama" placeholderTextColor={colors.textMuted}
               multiline
             />
             <Text style={ls.label}>Tür</Text>
@@ -637,7 +645,7 @@ export default function LeaguesScreen() {
                   style={[ls.typeBtn, newType === t && ls.typeBtnActive]}
                   onPress={() => setNewType(t)}
                 >
-                  <Text style={[ls.typeBtnText, newType === t && { color: COLORS.primary }]}>
+                  <Text style={[ls.typeBtnText, newType === t && { color: colors.primary }]}>
                     {t === "public" ? "🌐 Açık" : "🔒 Özel"}
                   </Text>
                 </TouchableOpacity>
@@ -653,14 +661,14 @@ export default function LeaguesScreen() {
   );
 }
 
-const ls = StyleSheet.create({
-  container: { flex: 1, backgroundColor: COLORS.bg },
+const getStylesLs = (colors: any) => StyleSheet.create({
+  container: { flex: 1, backgroundColor: colors.bg },
   header: {
     flexDirection: "row", alignItems: "center", justifyContent: "space-between",
     paddingTop: 52, paddingHorizontal: 16, paddingBottom: 12,
-    backgroundColor: COLORS.surface, borderBottomWidth: 1, borderBottomColor: COLORS.border,
+    backgroundColor: colors.surface, borderBottomWidth: 1, borderBottomColor: colors.border,
   },
-  title: { color: COLORS.text, fontWeight: "800", fontSize: 22 },
+  title: { color: colors.text, fontWeight: "800", fontSize: 22 },
   createBtn: { padding: 4 },
   rankBanner: {
     margin: 16, marginBottom: 4, backgroundColor: "rgba(168,85,247,0.06)",
@@ -668,36 +676,36 @@ const ls = StyleSheet.create({
   },
   rankBannerEmoji: { fontSize: 28 },
   rankBannerTitle: { fontWeight: "700", fontSize: 15 },
-  rankBannerSub: { color: COLORS.textMuted, fontSize: 12, marginTop: 2 },
+  rankBannerSub: { color: colors.textMuted, fontSize: 12, marginTop: 2 },
   tabs: { flexDirection: "row", paddingHorizontal: 16, paddingTop: 8 },
   tab: {
     flex: 1, paddingVertical: 8, alignItems: "center",
     borderBottomWidth: 2, borderBottomColor: "transparent",
   },
-  tabActive: { borderBottomColor: COLORS.primary },
-  tabText: { color: COLORS.textMuted, fontWeight: "600", fontSize: 12 },
-  tabTextActive: { color: COLORS.primary },
+  tabActive: { borderBottomColor: colors.primary },
+  tabText: { color: colors.textMuted, fontWeight: "600", fontSize: 12 },
+  tabTextActive: { color: colors.primary },
   search: {
-    margin: 16, backgroundColor: COLORS.surface, borderRadius: 12,
-    padding: 12, color: COLORS.text, borderWidth: 1, borderColor: COLORS.border,
+    margin: 16, backgroundColor: colors.surface, borderRadius: 12,
+    padding: 12, color: colors.text, borderWidth: 1, borderColor: colors.border,
   },
-  empty: { color: COLORS.textMuted, textAlign: "center", marginTop: 60, fontSize: 14 },
-  modal: { flex: 1, backgroundColor: COLORS.bg },
+  empty: { color: colors.textMuted, textAlign: "center", marginTop: 60, fontSize: 14 },
+  modal: { flex: 1, backgroundColor: colors.bg },
   modalHeader: {
     flexDirection: "row", justifyContent: "space-between", alignItems: "center",
-    padding: 16, paddingTop: 20, borderBottomWidth: 1, borderBottomColor: COLORS.border,
+    padding: 16, paddingTop: 20, borderBottomWidth: 1, borderBottomColor: colors.border,
   },
-  modalTitle: { color: COLORS.text, fontWeight: "700", fontSize: 16 },
-  label: { color: COLORS.textMuted, fontSize: 12, marginBottom: 6, marginTop: 14, fontWeight: "600" },
+  modalTitle: { color: colors.text, fontWeight: "700", fontSize: 16 },
+  label: { color: colors.textMuted, fontSize: 12, marginBottom: 6, marginTop: 14, fontWeight: "600" },
   input: {
-    backgroundColor: COLORS.surface, borderRadius: 12, padding: 14,
-    color: COLORS.text, borderWidth: 1, borderColor: COLORS.border,
+    backgroundColor: colors.surface, borderRadius: 12, padding: 14,
+    color: colors.text, borderWidth: 1, borderColor: colors.border,
   },
   typeBtn: {
     flex: 1, padding: 12, borderRadius: 10,
-    borderWidth: 1, borderColor: COLORS.border, alignItems: "center",
+    borderWidth: 1, borderColor: colors.border, alignItems: "center",
   },
-  typeBtnActive: { borderColor: COLORS.primary, backgroundColor: "rgba(168,85,247,0.1)" },
-  typeBtnText: { color: COLORS.textMuted, fontWeight: "600" },
-  hint: { color: COLORS.textMuted, fontSize: 12, marginTop: 8 },
+  typeBtnActive: { borderColor: colors.primary, backgroundColor: "rgba(168,85,247,0.1)" },
+  typeBtnText: { color: colors.textMuted, fontWeight: "600" },
+  hint: { color: colors.textMuted, fontSize: 12, marginTop: 8 },
 });
