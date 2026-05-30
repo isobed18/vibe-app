@@ -840,11 +840,20 @@ async def try_on_item(
                     detail=f"ML backend try-on failed: {resp.text}",
                 )
             result = resp.json()
+    except HTTPException:
+        raise
+    except (httpx.ConnectError, httpx.ConnectTimeout) as exc:
+        # The GPU model helper (ml_backend.py on :8010) isn't reachable.
+        logger.error("Try-on helper unreachable: %s", exc)
+        raise HTTPException(
+            status_code=503,
+            detail="Sanal deneme modeli şu anda çalışmıyor. Lütfen birazdan tekrar deneyin.",
+        )
     except Exception as exc:
         logger.error("Try-on service exception: %s", exc)
         raise HTTPException(
-            status_code=500,
-            detail=f"Sanal deneme servisine bağlanılamadı: {exc}",
+            status_code=502,
+            detail=f"Sanal deneme servisinde hata: {exc}",
         )
 
     # 3. Update usage limit
