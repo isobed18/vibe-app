@@ -37,30 +37,6 @@ type WardrobeItem = {
   dominant_colors: string[];
 };
 
-type OutfitSuggestion = {
-  outfit_hash: string;
-  style: string;
-  items: { id: string; label: string; name: string; image_url: string }[];
-  template: string[];
-  style_match_score: number;
-  integrity_score: number;
-  combined_score: number;
-};
-
-// taxonomy: core items shown large in column, accessories shown small on side
-const CORE_LABELS = new Set(["top", "pants", "skirt", "dress", "shorts", "coat", "jacket"]);
-const ACCS_LABELS = new Set(["bag", "belt", "hat", "glasses", "scarf", "jewelry", "feet"]);
-
-const STYLE_EMOJI: Record<string, string> = {
-  dark_academia: "📚", streetwear: "🛹", minimalist: "⬜", old_money: "🎩",
-  coquette: "🎀", cottagecore: "🌿", bohemian: "🌸", preppy: "🎾",
-  athleisure: "💪", gorpcore: "🏔️", balletcore: "🩰", biker: "🏍️",
-};
-
-const styleLabel = (s: string) =>
-  s.replace(/_/g, " ").replace(/\b\w/g, (c) => c.toUpperCase());
-
-
 // ── Add Item Modal ────────────────────────────────────────────────────────────
 function AddItemModal({
   visible,
@@ -201,7 +177,17 @@ function AddItemModal({
   );
 }
 
-// ── Outfit Suggestion Modal ───────────────────────────────────────────────────
+// ── Outfit Recommendation Modal (Outfit Transformer — 3 modes) ────────────────
+// Mode 1: outfits  → best full outfits assembled from your own wardrobe (CP)
+// Mode 2: complete → items from your wardrobe that complete a seed item (CIR)
+// Mode 3: polyvore → items from the full Polyvore catalog that complete it (CIR/KNN)
+const LOADING_MSGS = [
+  "En uyumlu parçaları seçiyoruz…",
+  "Stil uyumu hesaplanıyor…",
+  "Binlerce kombin taranıyor…",
+  "Neredeyse hazır…",
+];
+
 function OutfitModal({
   visible,
   onClose,
@@ -214,175 +200,169 @@ function OutfitModal({
   completeItemId?: string;
 }) {
   const { colors } = useSettings();
-  const o = getStylesO(colors);
+  const m = getRecStyles(colors);
 
-  const [suggestions, setSuggestions] = useState<OutfitSuggestion[]>([]);
-  const [idx, setIdx] = useState(0);
+  const [mode, setMode] = useState<"outfits" | "complete" | "polyvore">("outfits");
+  const [outfits, setOutfits] = useState<any[]>([]);
+  const [itemsOut, setItemsOut] = useState<any[]>([]);
   const [loading, setLoading] = useState(false);
-  const [reacting, setReacting] = useState(false);
+  const [msgIdx, setMsgIdx] = useState(0);
 
-  // Load on open
+  const thumb = (url?: string | null) => (url ? normalizeMediaUrl(url) ?? url : undefined);
+  const byId = (id: string) => items.find((i) => i.id === id);
+
+  useEffect(() => {
+    if (!loading) return;
+    const t = setInterval(() => setMsgIdx((i) => (i + 1) % LOADING_MSGS.length), 1100);
+    return () => clearInterval(t);
+  }, [loading]);
+
+  const run = useCallback(async (which: "outfits" | "complete" | "polyvore") => {
+    setLoading(true);
+    setOutfits([]);
+    setItemsOut([]);
+    setMsgIdx(0);
+    try {
+      if (which === "outfits") {
+        const { data } = await wardrobeApi.recommendOutfits(8);
+        setOutfits(data.recommendations ?? []);
+      } else if (which === "complete" && completeItemId) {
+        const { data } = await wardrobeApi.completeLook(completeItemId, 8);
+        setItemsOut((data.complements ?? []).map((c: any) => ({
+          score: c.score, image_url: c.item?.image_url, label: c.item?.label, name: c.item?.name,
+        })));
+      } else if (which === "polyvore" && completeItemId) {
+        const { data } = await wardrobeApi.recommendFromPolyvore([completeItemId], "", 12);
+        setItemsOut((data.suggestions ?? []).map((sgg: any) => ({
+          score: sgg.score, image_url: sgg.image_url, label: sgg.category, name: "",
+        })));
+      }
+    } catch {
+      Alert.alert("Hata", "Öneri alınamadı (model çalışıyor mu?)");
+    } finally {
+      setLoading(false);
+    }
+  }, [completeItemId]);
+
   useEffect(() => {
     if (!visible) return;
-    setIdx(0);
-    setSuggestions([]);
-    setLoading(true);
-    if (completeItemId) {
-      // "Complete the look" still uses the existing style engine.
-      wardrobeApi.complete(completeItemId, 2)
-        .then(({ data }) => setSuggestions(data.suggestions ?? []))
-        .catch(() => Alert.alert("Hata", "Outfit önerileri alınamadı"))
-        .finally(() => setLoading(false));
-    } else {
-      // Outfit recommendations now come from the Outfit Transformer
-      // (Polyvore-trained). Map its {score, items} shape onto the card model.
-      wardrobeApi.recommendOutfits(8)
-        .then(({ data }) => {
-          const recs = (data.recommendations ?? []) as Array<{ score: number; items: any[] }>;
-          setSuggestions(recs.map((r, i) => ({
-            outfit_hash: (r.items ?? []).map((it: any) => it.id).join("-") || `ot_${i}`,
-            style: "ai",
-            combined_score: r.score ?? 0,
-            style_match_score: r.score ?? 0,
-            integrity_score: r.score ?? 0,
-            template: ["ai"],
-            items: r.items ?? [],
-          })) as OutfitSuggestion[]);
-        })
-        .catch(() => Alert.alert("Hata", "Outfit önerileri alınamadı (model çalışıyor mu?)"))
-        .finally(() => setLoading(false));
-    }
-  }, [visible, completeItemId]);
+    const initial = completeItemId ? "complete" : "outfits";
+    setMode(initial);
+    run(initial);
+  }, [visible, completeItemId, run]);
 
-  const current = suggestions[idx];
-  const hasMore = idx < suggestions.length - 1;
-
-  const react = async (reaction: "saved" | "rejected") => {
-    if (!current || reacting) return;
-    setReacting(true);
-    try {
-      await wardrobeApi.react(
-        current.outfit_hash,
-        reaction,
-        current.items.map((i) => i.id).join(","),
-        current.style,
-        current.combined_score,
-      );
-    } catch {}
-    setReacting(false);
-    if (hasMore) {
-      setIdx((p) => p + 1);
-    } else {
-      Alert.alert("Bitti!", "Tüm öneri kartları görüldü.", [{ text: "Kapat", onPress: onClose }]);
-    }
-  };
-
-  // Taxonomy layout helpers
-  const coreItems = current?.items.filter((i) => CORE_LABELS.has(i.label)) ?? [];
-  const accsItems = current?.items.filter((i) => ACCS_LABELS.has(i.label)) ?? [];
-
-  const thumbUrl = (url: string) => {
-    const full = items.find((i) => i.image_url === url);
-    return normalizeMediaUrl(full?.thumbnail_url ?? url);
+  const switchMode = (next: "outfits" | "complete" | "polyvore") => {
+    setMode(next);
+    run(next);
   };
 
   return (
     <Modal visible={visible} animationType="slide" presentationStyle="pageSheet">
-      <View style={o.container}>
-        {/* Header */}
-        <View style={o.header}>
-          <Text style={o.title}>✨ Outfit Önerisi</Text>
-          <TouchableOpacity onPress={onClose}>
-            <Ionicons name="close" size={26} color={colors.text} />
-          </TouchableOpacity>
+      <View style={m.container}>
+        <View style={m.header}>
+          <Text style={m.title}>✨ Kombin Önerisi</Text>
+          <TouchableOpacity onPress={onClose}><Ionicons name="close" size={26} color={colors.text} /></TouchableOpacity>
         </View>
 
-        {items.length < 3 ? (
-          <View style={o.notice}>
-            <Ionicons name="information-circle-outline" size={24} color={colors.textMuted} />
-            <Text style={o.noticeText}>
-              En az 3 parça ekle (üst, alt, ayakkabı) — AI kombinini önerecek.
-            </Text>
-          </View>
-        ) : loading ? (
-          <View style={o.loadingWrap}>
+        <View style={m.tabs}>
+          {completeItemId ? (
+            <>
+              <ModeTab label="Dolabımdan" active={mode === "complete"} onPress={() => switchMode("complete")} c={colors} />
+              <ModeTab label="Polyvore" active={mode === "polyvore"} onPress={() => switchMode("polyvore")} c={colors} />
+            </>
+          ) : (
+            <ModeTab label="Dolabımdan Kombin" active onPress={() => {}} c={colors} />
+          )}
+        </View>
+
+        {loading ? (
+          <View style={m.loadingWrap}>
             <ActivityIndicator color={colors.primary} size="large" />
-            <Text style={o.loadingText}>Kombinler hesaplanıyor…</Text>
-          </View>
-        ) : !current ? (
-          <View style={o.notice}>
-            <Text style={o.noticeText}>Öneri bulunamadı.</Text>
+            <Text style={m.loadingText}>{LOADING_MSGS[msgIdx]}</Text>
           </View>
         ) : (
-          <ScrollView contentContainerStyle={{ paddingBottom: 32 }}>
-            {/* Style badge + progress */}
-            <View style={o.styleRow}>
-              <View style={o.styleBadge}>
-                <Text style={o.styleEmoji}>{STYLE_EMOJI[current.style] ?? "🎨"}</Text>
-                <Text style={o.styleText}>{styleLabel(current.style)}</Text>
-              </View>
-              <Text style={o.progress}>{idx + 1} / {suggestions.length}</Text>
-            </View>
-
-            {/* Score bar */}
-            <View style={o.scoreBar}>
-              <View style={[o.scoreBarFill, { width: `${Math.round(current.combined_score * 100)}%` as any }]} />
-            </View>
-            <Text style={o.scoreLabel}>
-              Uyum {Math.round(current.combined_score * 100)}% · Style {Math.round(current.style_match_score * 100)}% · Bütünlük {Math.round(current.integrity_score * 100)}%
-            </Text>
-
-            {/* Taxonomy layout */}
-            <View style={o.taxonomyRow}>
-              {/* Core items — stacked vertically */}
-              <View style={o.coreCol}>
-                {coreItems.map((item) => (
-                  <View key={item.id} style={o.coreItem}>
-                    <Image source={{ uri: thumbUrl(item.image_url) ?? undefined }} style={o.coreThumb} />
-                    <Text style={o.itemLabel}>{item.label}</Text>
-                    <Text style={o.itemName} numberOfLines={1}>{item.name}</Text>
-                  </View>
-                ))}
-              </View>
-
-              {/* Accessories — stacked on right */}
-              {accsItems.length > 0 && (
-                <View style={o.accsCol}>
-                  {accsItems.map((item) => (
-                    <View key={item.id} style={o.accsItem}>
-                      <Image source={{ uri: thumbUrl(item.image_url) ?? undefined }} style={o.accsThumb} />
-                      <Text style={o.accsLabel}>{item.label}</Text>
+          <ScrollView contentContainerStyle={{ padding: 16, paddingBottom: 40 }}>
+            {mode === "outfits" && outfits.map((o, i) => (
+              <View key={i} style={m.outfitCard}>
+                <View style={m.scoreChip}><Text style={m.scoreChipText}>Uyum {Math.round((o.score ?? 0) * 100)}%</Text></View>
+                <View style={m.outfitRow}>
+                  {(o.items ?? []).map((it: any) => (
+                    <View key={it.id} style={m.outfitItem}>
+                      <Image source={{ uri: thumb(it.image_url) }} style={m.outfitThumb} />
+                      <Text style={m.itemLabel} numberOfLines={1}>{it.label}</Text>
                     </View>
                   ))}
                 </View>
-              )}
-            </View>
+              </View>
+            ))}
+            {mode === "outfits" && !outfits.length && <Text style={m.empty}>Kombin önerisi için en az bir üst ve alt ekle.</Text>}
 
-            {/* Save / Skip buttons */}
-            <View style={o.actionRow}>
-              <TouchableOpacity
-                style={[o.actionBtn, o.rejectBtn]}
-                onPress={() => react("rejected")}
-                disabled={reacting}
-              >
-                <Ionicons name="close-circle" size={28} color="#ef4444" />
-                <Text style={[o.actionText, { color: "#ef4444" }]}>Geç</Text>
-              </TouchableOpacity>
-
-              <TouchableOpacity
-                style={[o.actionBtn, o.saveBtn]}
-                onPress={() => react("saved")}
-                disabled={reacting}
-              >
-                <Ionicons name="heart" size={28} color={colors.primary} />
-                <Text style={[o.actionText, { color: colors.primary }]}>Kaydet</Text>
-              </TouchableOpacity>
-            </View>
+            {mode !== "outfits" && (
+              <>
+                {completeItemId && byId(completeItemId) && (
+                  <View style={m.seedRow}>
+                    <Image source={{ uri: thumb(byId(completeItemId)!.image_url) }} style={m.seedThumb} />
+                    <Text style={m.seedText}>
+                      {mode === "polyvore" ? "Bunu Polyvore katalogundan tamamlıyoruz" : "Bunu dolabından tamamlıyoruz"}
+                    </Text>
+                  </View>
+                )}
+                <View style={m.grid}>
+                  {itemsOut.map((it, i) => (
+                    <View key={i} style={m.gridCard}>
+                      <Image source={{ uri: thumb(it.image_url) }} style={m.gridThumb} />
+                      <View style={m.gridScore}><Text style={m.gridScoreText}>{(it.score ?? 0).toFixed(1)}</Text></View>
+                      {it.label ? <Text style={m.itemLabel} numberOfLines={1}>{it.label}</Text> : null}
+                    </View>
+                  ))}
+                </View>
+                {!itemsOut.length && <Text style={m.empty}>Öneri bulunamadı.</Text>}
+              </>
+            )}
           </ScrollView>
         )}
       </View>
     </Modal>
   );
+}
+
+function ModeTab({ label, active, onPress, c }: { label: string; active: boolean; onPress: () => void; c: any }) {
+  return (
+    <TouchableOpacity
+      style={[{ flex: 1, paddingVertical: 10, borderRadius: 10, alignItems: "center", borderWidth: 1, borderColor: c.border },
+        active && { backgroundColor: "rgba(168,85,247,0.12)", borderColor: c.primary }]}
+      onPress={onPress}
+    >
+      <Text style={{ color: active ? c.primary : c.textMuted, fontWeight: "700", fontSize: 13 }}>{label}</Text>
+    </TouchableOpacity>
+  );
+}
+
+function getRecStyles(colors: any) {
+  return StyleSheet.create({
+    container: { flex: 1, backgroundColor: colors.bg },
+    header: { flexDirection: "row", justifyContent: "space-between", alignItems: "center", padding: 16, paddingTop: 52 },
+    title: { color: colors.text, fontWeight: "800", fontSize: 20 },
+    tabs: { flexDirection: "row", gap: 10, paddingHorizontal: 16, marginBottom: 8 },
+    loadingWrap: { alignItems: "center", justifyContent: "center", paddingTop: 80, gap: 16 },
+    loadingText: { color: colors.textMuted, fontSize: 14, fontWeight: "600" },
+    outfitCard: { backgroundColor: colors.card, borderRadius: 16, padding: 12, marginBottom: 12, borderWidth: 1, borderColor: colors.border },
+    scoreChip: { alignSelf: "flex-start", backgroundColor: "rgba(168,85,247,0.15)", borderRadius: 999, paddingHorizontal: 10, paddingVertical: 3, marginBottom: 10 },
+    scoreChipText: { color: colors.primary, fontWeight: "800", fontSize: 12 },
+    outfitRow: { flexDirection: "row", flexWrap: "wrap", gap: 10 },
+    outfitItem: { alignItems: "center", width: 70 },
+    outfitThumb: { width: 64, height: 64, borderRadius: 10, backgroundColor: colors.surface },
+    itemLabel: { color: colors.textMuted, fontSize: 10, marginTop: 4 },
+    seedRow: { flexDirection: "row", alignItems: "center", gap: 12, marginBottom: 14 },
+    seedThumb: { width: 56, height: 56, borderRadius: 10, backgroundColor: colors.surface },
+    seedText: { color: colors.text, fontSize: 14, fontWeight: "600", flex: 1 },
+    grid: { flexDirection: "row", flexWrap: "wrap", gap: 10 },
+    gridCard: { width: "30%", aspectRatio: 0.8, backgroundColor: colors.card, borderRadius: 12, overflow: "hidden", borderWidth: 1, borderColor: colors.border },
+    gridThumb: { width: "100%", height: "78%", backgroundColor: colors.surface },
+    gridScore: { position: "absolute", top: 6, right: 6, backgroundColor: "rgba(0,0,0,0.6)", borderRadius: 8, paddingHorizontal: 6, paddingVertical: 2 },
+    gridScoreText: { color: "#fff", fontSize: 11, fontWeight: "700" },
+    empty: { color: colors.textMuted, textAlign: "center", marginTop: 40, fontSize: 14 },
+  });
 }
 
 
@@ -1161,51 +1141,4 @@ const getStylesM = (colors: any) =>
       margin: 16, backgroundColor: colors.primary, borderRadius: 10, padding: 16, alignItems: "center",
     },
     submitBtnText: { color: "#fff", fontWeight: "700", fontSize: 16 },
-  });
-
-const getStylesO = (colors: any) =>
-  StyleSheet.create({
-    container: { flex: 1, backgroundColor: colors.bg },
-    header: {
-      flexDirection: "row", alignItems: "center", justifyContent: "space-between",
-      paddingTop: 16, paddingHorizontal: 20, paddingBottom: 16,
-      borderBottomWidth: 1, borderBottomColor: colors.border,
-    },
-    title: { color: colors.text, fontWeight: "800", fontSize: 20 },
-    notice: {
-      margin: 20, backgroundColor: colors.surface, borderRadius: 14, padding: 20,
-      flexDirection: "row", alignItems: "center", gap: 12,
-      borderWidth: 1, borderColor: colors.border,
-    },
-    noticeText: { flex: 1, color: colors.textMuted, lineHeight: 20 },
-    loadingWrap: { flex: 1, alignItems: "center", justifyContent: "center", gap: 12 },
-    loadingText: { color: colors.textMuted, fontSize: 16, fontWeight: "600" },
-
-    styleRow: { flexDirection: "row", justifyContent: "space-between", alignItems: "center", paddingHorizontal: 20, marginTop: 20 },
-    styleBadge: { flexDirection: "row", alignItems: "center", backgroundColor: colors.surface, paddingHorizontal: 12, paddingVertical: 6, borderRadius: 20, borderWidth: 1, borderColor: colors.border, gap: 6 },
-    styleEmoji: { fontSize: 16 },
-    styleText: { color: colors.text, fontWeight: "600", fontSize: 14 },
-    progress: { color: colors.textMuted, fontWeight: "600", fontSize: 14 },
-
-    scoreBar: { marginHorizontal: 20, height: 6, backgroundColor: colors.surface, borderRadius: 3, overflow: "hidden", marginTop: 16 },
-    scoreBarFill: { height: "100%", backgroundColor: colors.primary },
-    scoreLabel: { marginHorizontal: 20, marginTop: 8, color: colors.textMuted, fontSize: 12, textAlign: "center" },
-
-    taxonomyRow: { flexDirection: "row", margin: 20, gap: 16 },
-    coreCol: { flex: 2, gap: 12 },
-    coreItem: { backgroundColor: colors.surface, borderRadius: 12, padding: 8, borderWidth: 1, borderColor: colors.border },
-    coreThumb: { width: "100%", aspectRatio: 0.9, borderRadius: 8, backgroundColor: colors.card, marginBottom: 8 },
-    itemLabel: { color: colors.primary, fontSize: 11, fontWeight: "800", textTransform: "uppercase" },
-    itemName: { color: colors.text, fontSize: 12, fontWeight: "600" },
-
-    accsCol: { flex: 1, gap: 12 },
-    accsItem: { backgroundColor: colors.surface, borderRadius: 10, padding: 6, borderWidth: 1, borderColor: colors.border, alignItems: "center" },
-    accsThumb: { width: "100%", aspectRatio: 1, borderRadius: 6, backgroundColor: colors.card, marginBottom: 6 },
-    accsLabel: { color: colors.textMuted, fontSize: 10, fontWeight: "700", textTransform: "uppercase", textAlign: "center" },
-
-    actionRow: { flexDirection: "row", justifyContent: "center", gap: 20, marginTop: 10 },
-    actionBtn: { flexDirection: "row", alignItems: "center", justifyContent: "center", paddingVertical: 14, paddingHorizontal: 24, borderRadius: 30, gap: 8, borderWidth: 1 },
-    rejectBtn: { borderColor: "#ef444433", backgroundColor: "#ef444411" },
-    saveBtn: { borderColor: "rgba(168,85,247,0.3)", backgroundColor: "rgba(168,85,247,0.1)" },
-    actionText: { fontWeight: "800", fontSize: 16 },
   });
