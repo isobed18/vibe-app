@@ -1,75 +1,43 @@
-# AI Handoff State
+# HANDOFF.md
 
 ## Current State
-- Active branch: `feature/wardrobe-style-ai`
-- Current focus: wardrobe AI, VLM item annotation, style-based outfit recommendation, Polyvore catalog completion, and phone-testable wardrobe UX.
-- Technical Change Tracker initialized: `tc-session.json` tracks the wardrobe AI work as `TC-20260530-001-wardrobe-ai-polyvore-baseline`.
-- Backend stack is rebuilt and healthy through Docker Compose.
-- Host ML helper is running on `http://127.0.0.1:8010`.
-- Important local model: Ollama `gemma4:e4b` is installed and works for wardrobe image annotation.
-- Important local dataset: `C:\Users\Yusuf\Desktop\projects\WardrobeAware\data\polyvore_outfits`.
-- Smoke Polyvore index: `C:\Users\Yusuf\Desktop\projects\WardrobeAware\data\polyvore_outfits\precomputed_ot_smoke`.
-- Root `outfit-transformer/` still does not exist in this repo; real checkpoints/runtime are not connected yet.
-- Do not commit or push until Yusuf explicitly asks.
+- **Branch**: `feature/wardrobe-style-ai`
+- **Active files**: OT engine, ml_backend, wardrobe router
+- **Focus**: Outfit Transformer real model integration — COMPLETED
 
-## Completed
-- Added host ML helper endpoint `POST /wardrobe/annotate`.
-- Wardrobe upload calls VLM annotation best-effort and stores `style_tags`.
-- Upload now accepts missing `label`; when the app sends no label, backend uses VLM `suggested_label`.
-- Wardrobe upload UI no longer asks category/name in the normal flow.
-- Upload UI shows an AI loading state, then shows generated name/category/style tags.
-- Wardrobe item cards show the first AI style tag.
-- Added `GET /ai/wardrobe/suggest/style?target_style=...&top_k=...`.
-- Added frontend `wardrobeApi.suggestForStyle(...)`.
-- Style suggestions fall back to VLM `style_tags` + clothing slot templates when FashionSigLIP embeddings are missing.
-- Outfit recommendation, wardrobe fill-slot, and outfit score endpoints have VLM-tag fallback behavior so the UI stays testable if OT/helper scoring fails.
-- Create Outfit UI now distinguishes `Dolaptan AI` from `Katalog AI`.
-- Polyvore catalog candidates are visibly marked as catalog suggestions.
-- Added `X-Request-ID` headers to wardrobe helper HTTP calls.
-- Built a small Polyvore smoke index with `--per-gender 50`.
-- Seeded demo wardrobe account:
-  - `wardrobe_ai_demo@example.com`
-  - password `Test1234!`
-  - gender `female`
-  - 7 Polyvore items: top, pants, feet, bag, jacket, dress, jewelry.
+## Completed (This Session)
+1. **Outfit Transformer repo cloned** (`bigohofone/outfit-transformer`) into `vibe-app/outfit-transformer/`
+2. **Checkpoints downloaded** (1.54GB total):
+   - `compatibillity_clip_best.pth` (769MB) — Compatibility Prediction
+   - `complementary_clip_best.pth` (769MB) — Complementary Item Retrieval
+3. **Dependencies installed** in `fc_clean_env` conda environment:
+   - `timm`, `open-clip-torch`, `opencv-python-headless`, `gdown`, `faiss-cpu`
+   - `transformers` downgraded to 4.48.3 (required for OT CLIP compatibility)
+4. **All 3 OT operations verified end-to-end**:
+   - `score_outfit()` → CP score working on CUDA (RTX 4070)
+   - `recommend_combinations()` → wardrobe outfit assembly working
+   - `complete_outfit()` → CIR complementary retrieval working
+5. **ML backend endpoints verified** via HTTP:
+   - `/wardrobe/ot/score`, `/wardrobe/ot/recommend`, `/wardrobe/ot/complete` all return 200
+6. **First commit**: `4abc98a` — VLM annotation + OT smoke baseline code
 
-## Verified
-- `ruff check services/ai-service/ai_svc/routers/wardrobe.py --select E,F,W --ignore E501` passed.
-- `python -m compileall -q services/ai-service/ai_svc/routers/wardrobe.py` passed.
-- `npx tsc --noEmit --pretty false` passed.
-- `docker compose up -d --build ai-service gateway` passed.
-- Full service lint passed:
-  `ruff check services/user-service/user_svc/ services/content-service/content_svc/ services/league-service/league_svc/ services/ai-service/ai_svc/ services/user-service/main.py services/content-service/main.py services/league-service/main.py services/ai-service/main.py --select E,F,W --ignore E501`.
-- CI-equivalent local tests passed:
-  `pytest tests/test_gateway_routes.py tests/test_auth_flow.py tests/test_battle_flow.py tests/test_production.py -v --tb=short`
-  Result: `76 passed`.
-- Gateway smoke with demo account passed:
-  - style endpoint returned 5 `clean_minimalist` suggestions via `vlm_tag_fallback`, first score `0.89`;
-  - `/ai/wardrobe/recommend?top_k=3` returned helper-scored outfit recommendations;
-  - `/ai/wardrobe/score` returned an OT score for top+pants+feet;
-  - wardrobe fill-slot returned a feet candidate;
-  - Polyvore fill-slot returned 3 shoe candidates.
-- `git diff --check` passed with CRLF warnings only.
+## Previous Session Work (Already Committed)
+- Wardrobe AI-first upload (VLM annotation via gemma4:e4b)
+- OT integration code in `outfit_transformer_engine.py`, `wardrobe_engine.py`, `ml_backend.py`, `wardrobe.py`
+- VLM-tag fallback for all OT endpoints
+- Create Outfit UI with score display
+- Polyvore smoke index (lightweight backend)
 
 ## Next Steps
-1. Manual phone test with `wardrobe_ai_demo@example.com / Test1234!`:
-   - open Wardrobe and confirm seeded Polyvore items appear;
-   - tap the sparkle/combine action and try Clean/Street/Classy style buttons;
-   - open Create Outfit, pick one seeded item, test `Dolaptan AI`, `Katalog AI`, and `Uyum Skoru`.
-2. Manual phone test with a real uploaded item:
-   - upload a clothing photo;
-   - confirm there is no category/name prompt;
-   - confirm loading waits for AI;
-   - confirm final AI name/category/style tags are shown.
-3. Test a realistic wardrobe set:
-   - upload 4-6 items: top, pants/shorts/skirt, feet, optional jacket/bag;
-   - try own-wardrobe recommendation, wardrobe fill-slot, Polyvore fill-slot, and style presets.
-4. If smoke flow feels correct, connect the real Outfit Transformer runtime/checkpoints and rebuild a real Polyvore index without the lightweight backend.
-5. Training/fine-tuning should wait until baseline failure cases are collected from manual testing.
+1. **Polyvore real index rebuild**: Run `polyvore_ingest.py` WITHOUT `--backend lightweight` to use real OT embeddings
+2. **Test with real photos**: Upload 4-6 real clothing items and verify AI name/category/tag quality
+3. **Docker Compose rebuild**: Ensure OT works inside Docker containers
+4. **CI tests**: Run full test suite to confirm no regressions
 
 ## Notes
-- The current Polyvore smoke index uses `backend=lightweight` and `embedding_dim=14`; it validates API/product flow, not final recommendation quality.
-- Demo account reseeding clears only that account's wardrobe.
-- Branch scope remains wardrobe AI only. Do not mix battle/auth/feed/social fixes into this PR.
-- New helper/inter-service HTTP calls must keep `X-Request-ID`.
-- For future AI sessions, read `READ_THIS_FIRST.md`, `AGENTS.md`, `HANDOFF.md`, and `tc-session.json` before continuing.
+- **Conda env**: `fc_clean_env` has all deps (torch 2.9.1+cu130, transformers 4.48.3)
+- **GPU**: RTX 4070 Laptop GPU, CUDA 13.1
+- **Port**: ml_backend runs on port 8010
+- **OT repo**: `.gitignore` already excludes `outfit-transformer/` (line 382)
+- **Checkpoint typo**: The repo spells it "compatibillity" (double L) — code handles both spellings
+- **transformers pinned**: Must stay at 4.48.3 for OT; newer versions break CLIPConfig
