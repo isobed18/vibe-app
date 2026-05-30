@@ -192,16 +192,16 @@ async def add_wardrobe_item(
         embedding = _embed_via_helper(raw)
     embed_ms = round((time.perf_counter() - t0) * 1000)
 
-    # Detect dominant colors and pick background
+    # Dominant colors (display metadata only).
     dominant_colors = _extract_dominant_colors(pil_image)
-    bg_color = _pick_background_color(pil_image)
 
-    # Save display image (item on clean bg) and thumbnail
+    # Save the image as-is. After segformer background removal it's already a
+    # clean white-background, cropped garment — no recoloring/black-bg framing.
     uploads_dir = Path("data/wardrobe_uploads") / user_id
     uploads_dir.mkdir(parents=True, exist_ok=True)
     item_id = str(uuid.uuid4())
 
-    display_img = _create_display_image(pil_image, bg_color)
+    display_img = pil_image
     image_path = uploads_dir / f"{item_id}.jpg"
     display_img.save(str(image_path), "JPEG", quality=90)
 

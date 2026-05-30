@@ -160,6 +160,7 @@ class OutfitTransformerEngine:
                 fitems = self._to_items(items[i:i + chunk])
                 emb = model.embed_item(fitems, use_precomputed_embedding=False)
                 out.append(emb.detach().cpu().numpy())
+                logger.info("[OT embed] %d/%d items embedded", min(i + chunk, len(items)), len(items))
         return np.concatenate(out, axis=0).astype("float32") if out else np.zeros((0, 128), "float32")
 
     # ── operations ────────────────────────────────────────────────────────
@@ -183,11 +184,13 @@ class OutfitTransformerEngine:
         Query = self._datatypes.FashionCompatibilityQuery
         scores: List[float] = []
         with torch.no_grad():
-            for i in range(0, len(outfits), chunk):
+            n_chunks = (len(outfits) + chunk - 1) // chunk
+            for ci, i in enumerate(range(0, len(outfits), chunk)):
                 batch = outfits[i:i + chunk]
                 queries = [Query(outfit=self._to_items(o)) for o in batch]
                 out = model.predict_score(queries, use_precomputed_embedding=False)
                 scores.extend([float(x) for x in out.detach().cpu().flatten().tolist()])
+                logger.info("[OT CP] scored chunk %d/%d (%d outfits)", ci + 1, n_chunks, len(batch))
         return scores
 
     def recommend_combinations(
@@ -205,6 +208,8 @@ class OutfitTransformerEngine:
         by_slot: Dict[str, List[dict]] = {}
         for it in items:
             by_slot.setdefault(normalize_category(it.get("category")), []).append(it)
+        logger.info("[OT mode1 recommend] wardrobe=%d items, slots=%s",
+                    len(items), {k: len(v) for k, v in by_slot.items()})
 
         candidates: List[List[dict]] = []
 
@@ -224,14 +229,19 @@ class OutfitTransformerEngine:
             add_products([by_slot["all-body"], *optional])
 
         if not candidates:
+            logger.warning("[OT mode1 recommend] no candidate outfits — need top+bottom or all-body")
             return []
+        logger.info("[OT mode1 recommend] generated %d candidate outfits", len(candidates))
 
         # Sample down if we generated too many.
         if len(candidates) > max_candidates:
             candidates = random.sample(candidates, max_candidates)
+            logger.info("[OT mode1 recommend] sampled down to %d for scoring", len(candidates))
 
         scores = self._score_batch(candidates)
         ranked = sorted(zip(candidates, scores), key=lambda x: x[1], reverse=True)[:top_k]
+        logger.info("[OT mode1 recommend] CP scoring done; top score=%.4f, returning %d",
+                    ranked[0][1] if ranked else -1, len(ranked))
         return [
             {
                 "item_ids": [str(it.get("id")) for it in combo],
@@ -284,6 +294,8 @@ class OutfitTransformerEngine:
         ComplQuery = self._datatypes.FashionComplementaryQuery
 
         emb, manifest = self._load_polyvore_index(index_dir, gender)
+        logger.info("[OT mode3 polyvore-CIR] seed=%d items, gender=%s, catalog=%d items",
+                    len(seed_items), gender, emb.shape[0])
         if emb.shape[0] == 0:
             return []
 
@@ -291,10 +303,14 @@ class OutfitTransformerEngine:
         tgt = normalize_category(target_category) if target_category else None
         idxs = list(range(len(manifest)))
         if tgt:
-            idxs = [i for i in idxs if manifest[i].get("slot") == tgt] or idxs
+            filtered = [i for i in idxs if manifest[i].get("slot") == tgt]
+            logger.info("[OT mode3 polyvore-CIR] target slot=%s → %d/%d catalog candidates",
+                        tgt, len(filtered), len(idxs))
+            idxs = filtered or idxs
 
         seed = self._to_items(seed_items)
         with torch.no_grad():
+            logger.info("[OT mode3 polyvore-CIR] building CIR target embedding...")
             q = model.embed_query(
                 [ComplQuery(outfit=seed, category=tgt or "Unknown")],
                 use_precomputed_embedding=False,
@@ -303,6 +319,8 @@ class OutfitTransformerEngine:
         cand = emb[idxs]                          # [N, D]
         sims = cand @ q                           # cosine (both L2-normalized)
         order = np.argsort(-sims)[:top_k]
+        logger.info("[OT mode3 polyvore-CIR] KNN done over %d candidates; top score=%.4f",
+                    len(idxs), float(sims[order[0]]) if len(order) else -1)
         out = []
         for o in order:
             mi = manifest[idxs[int(o)]]
@@ -330,18 +348,27 @@ class OutfitTransformerEngine:
         model = self._get_model("complementary")
         ComplQuery = self._datatypes.FashionComplementaryQuery
 
+        tgt = normalize_category(target_category) if target_category else "Unknown"
+        logger.info("[OT mode2 complete-own] seed=%d items (%s), candidates=%d, target=%s",
+                    len(seed_items), [normalize_category(s.get("category")) for s in seed_items],
+                    len(candidate_items), tgt)
         seed = self._to_items(seed_items)
         cands = self._to_items(candidate_items)
         with torch.no_grad():
+            logger.info("[OT mode2 complete-own] building CIR target embedding from seed...")
             q = model.embed_query(
-                [ComplQuery(outfit=seed, category=normalize_category(target_category) or "Unknown")],
+                [ComplQuery(outfit=seed, category=tgt)],
                 use_precomputed_embedding=False,
             )  # [1, D], normalized
+            logger.info("[OT mode2 complete-own] embedding %d candidate items...", len(cands))
             cand_emb = model.embed_item(cands, use_precomputed_embedding=False)  # [N, D]
             sims = torch.matmul(cand_emb, q.squeeze(0))  # [N]
             sims = sims.detach().cpu().tolist()
 
         ranked = sorted(zip(candidate_items, sims), key=lambda x: x[1], reverse=True)[:top_k]
+        logger.info("[OT mode2 complete-own] ranked; top=%s score=%.4f",
+                    normalize_category(ranked[0][0].get("category")) if ranked else "-",
+                    ranked[0][1] if ranked else -1)
         return [
             {
                 "item_id": str(it.get("id")),
