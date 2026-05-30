@@ -412,15 +412,13 @@ function TryOnSection({ items }: { items: WardrobeItem[] }) {
 
     const result = useCamera
       ? await ImagePicker.launchCameraAsync({
-          allowsEditing: true,
-          aspect: [3, 4],
-          quality: 0.85,
+          allowsEditing: false, // use the whole photo; FASHN-VTON resizes/pads to 768x1024 (3:4)
+          quality: 0.9,
         })
       : await ImagePicker.launchImageLibraryAsync({
           mediaTypes: "images",
-          allowsEditing: true,
-          aspect: [3, 4],
-          quality: 0.85,
+          allowsEditing: false, // use the whole photo; FASHN-VTON resizes/pads to 768x1024 (3:4)
+          quality: 0.9,
         });
 
     if (!result.canceled && result.assets[0]) {
@@ -439,15 +437,13 @@ function TryOnSection({ items }: { items: WardrobeItem[] }) {
 
     const result = useCamera
       ? await ImagePicker.launchCameraAsync({
-          allowsEditing: true,
-          aspect: [3, 4],
-          quality: 0.85,
+          allowsEditing: false, // use the whole photo; FASHN-VTON resizes/pads to 768x1024 (3:4)
+          quality: 0.9,
         })
       : await ImagePicker.launchImageLibraryAsync({
           mediaTypes: "images",
-          allowsEditing: true,
-          aspect: [3, 4],
-          quality: 0.85,
+          allowsEditing: false, // use the whole photo; FASHN-VTON resizes/pads to 768x1024 (3:4)
+          quality: 0.9,
         });
 
     if (!result.canceled && result.assets[0]) {
