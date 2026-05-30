@@ -46,11 +46,24 @@ export const achievementsApi = {
   mine: () => api.get("/users/me/achievements"),
 };
 
+// ── Daily outfit-post streak (7-fire week view) ───────────────────────
+export const streakApi = {
+  week: () => api.get("/users/me/streak"),
+};
+
 // ── Vibes ─────────────────────────────────────────────────────────────
 export const vibesApi = {
   current: () => api.get("/vibes/current"),
   list: () => api.get("/vibes"),
   get: (id: string) => api.get(`/vibes/${id}`),
+  create: (data: {
+    week_number: number;
+    prompt_text: string;
+    emoji: string;
+    description: string;
+    start_at: string;
+    end_at: string;
+  }) => api.post("/vibes", data),
 };
 
 // ── Leagues ───────────────────────────────────────────────────────────
@@ -111,9 +124,16 @@ export const wardrobeApi = {
     api.get("/ai/wardrobe/suggest", { params: { top_k_per_style }, timeout: 45000 }),
   complete: (item_id: string, top_k_per_style = 2) =>
     api.get("/ai/wardrobe/complete", { params: { item_id, top_k_per_style }, timeout: 45000 }),
+  // Outfit Transformer (Polyvore-trained) — outfits from your own wardrobe.
+  recommendOutfits: (top_k = 5) =>
+    api.get("/ai/wardrobe/recommend", { params: { top_k }, timeout: 90000 }),
+  completeLook: (item_id: string, top_k = 5) =>
+    api.get("/ai/wardrobe/recommend/complete", { params: { item_id, top_k }, timeout: 90000 }),
   react: (outfit_hash: string, reaction: "saved" | "rejected", item_ids: string, style?: string, combined_score?: number) =>
     api.post("/ai/wardrobe/react", null, { params: { outfit_hash, reaction, item_ids, style, combined_score } }),
   saved: () => api.get("/ai/wardrobe/saved"),
+  tryOn: (formData: FormData) =>
+    api.post("/ai/wardrobe/try-on", formData, { headers: { "Content-Type": "multipart/form-data" }, timeout: 120000 }),
 };
 
 // ── Likes ─────────────────────────────────────────────────────────────
@@ -129,13 +149,9 @@ export const commentsApi = {
   delete: (postId: string, commentId: string) => api.delete(`/posts/${postId}/comments/${commentId}`),
 };
 
-// AI vibe check
-export const vibeCheckApi = {
-  check: (formData: FormData) =>
-    api.post("/ai/vibe-check", formData, { headers: { "Content-Type": "multipart/form-data" } }),
-  checkVideo: (formData: FormData) =>
-    api.post("/ai/video-vibe-check", formData, { headers: { "Content-Type": "multipart/form-data" } }),
-};
+// NOTE: The post-creation VLM "vibe check" was removed by product decision.
+// Posting now shows a post overview + instant feedback + VS battle animation
+// instead of an AI evaluation. (Endpoint kept server-side but no longer called.)
 
 // ── Follows & Social Graph ────────────────────────────────────────────
 export const followsApi = {
@@ -155,6 +171,7 @@ export const battlesApi = {
   rankedStatus: (vibeId?: string) => api.get(`/battles/ranked/status${vibeId ? `?vibe_id=${vibeId}` : ''}`),
   rankedEnter: (vibeId: string, postId: string) => api.post("/battles/ranked/enter", { vibe_id: vibeId, post_id: postId }),
   get: (id: string) => api.get(`/battles/${id}`),
+  challenge: (opponentId: string, vibeId: string) => api.post("/battles/custom/challenge", { opponent_id: opponentId, vibe_id: vibeId }),
 };
 
 // ── Seasons ───────────────────────────────────────────────────────────
