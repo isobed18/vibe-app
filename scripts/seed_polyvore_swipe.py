@@ -13,6 +13,7 @@ from __future__ import annotations
 import argparse
 import csv
 import json
+import os
 import shutil
 from pathlib import Path
 
@@ -23,6 +24,10 @@ SERVE_DIR = ROOT / "services" / "ai-service" / "data" / "polyvore_swipe"
 GATEWAY = "http://localhost:8000"
 
 SLOTS = ["tops", "bottoms", "shoes", "outerwear", "all-body", "bags"]
+
+
+def default_polyvore_dir() -> Path:
+    return Path(os.getenv("POLYVORE_DIR") or ROOT / "data" / "polyvore_outfits")
 
 
 def load_categories(polyvore_dir: Path) -> dict:
@@ -57,7 +62,7 @@ def build_meta(info: dict, cat: dict) -> dict:
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--polyvore-dir", default="D:/projects/polyvore_outfits")
+    ap.add_argument("--polyvore-dir", default=str(default_polyvore_dir()))
     ap.add_argument("--per-slot", type=int, default=40, help="images per gender+slot")
     ap.add_argument("--clear", action="store_true", default=True)
     args = ap.parse_args()

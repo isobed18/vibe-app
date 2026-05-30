@@ -126,10 +126,10 @@ export default function CreateOutfitScreen() {
                 <View style={{ flexDirection: "row", gap: 8 }}>
                   <TouchableOpacity style={s.miniBtn} onPress={() => autoFill(sl)} disabled={busySlot === sl.key}>
                     {busySlot === sl.key ? <ActivityIndicator size="small" color={colors.primary} /> :
-                      <><Ionicons name="sparkles" size={12} color={colors.primary} /><Text style={s.miniBtnText}>Otomatik</Text></>}
+                      <><Ionicons name="sparkles" size={12} color={colors.primary} /><Text style={s.miniBtnText}>Dolaptan AI</Text></>}
                   </TouchableOpacity>
                   <TouchableOpacity style={s.miniBtn} onPress={() => polyFill(sl)} disabled={busySlot === sl.key}>
-                    <Ionicons name="search" size={12} color="#38bdf8" /><Text style={[s.miniBtnText, { color: "#38bdf8" }]}>Polyvore</Text>
+                    <Ionicons name="search" size={12} color="#38bdf8" /><Text style={[s.miniBtnText, { color: "#38bdf8" }]}>Katalog AI</Text>
                   </TouchableOpacity>
                 </View>
               </View>
@@ -157,10 +157,15 @@ export default function CreateOutfitScreen() {
                     </TouchableOpacity>
                   ))}
                   {polys.map((p, i) => (
-                    <View key={`p${i}`} style={[s.pickCard, { borderColor: "#38bdf8" }]}>
+                    <TouchableOpacity
+                      key={`p${i}`}
+                      style={[s.pickCard, { borderColor: "#38bdf8" }]}
+                      onPress={() => Alert.alert("Katalog önerisi", "Bu parça Polyvore kataloğundan geldi; gardırobuna eklenmediği için kombine kaydedilmez.")}
+                    >
                       <Image source={{ uri: thumb(p.image_url) }} style={s.pickImg} />
-                      <Text style={s.polyScore}>{(p.score ?? 0).toFixed(1)}</Text>
-                    </View>
+                      <Text style={s.polyBadge}>Katalog</Text>
+                      <Text style={s.polyScore}>{Math.round((p.score ?? 0) * 100)}%</Text>
+                    </TouchableOpacity>
                   ))}
                 </ScrollView>
               )}
@@ -196,8 +201,8 @@ function getStyles(colors: any) {
     slot: { marginBottom: 16, backgroundColor: colors.card, borderRadius: 14, padding: 12, borderWidth: 1, borderColor: colors.border },
     slotHead: { flexDirection: "row", justifyContent: "space-between", alignItems: "center", marginBottom: 10 },
     slotTitle: { color: colors.text, fontWeight: "700", fontSize: 15 },
-    miniBtn: { flexDirection: "row", alignItems: "center", gap: 4, paddingHorizontal: 8, paddingVertical: 4, borderRadius: 8, borderWidth: 1, borderColor: colors.border },
-    miniBtnText: { color: colors.primary, fontSize: 11, fontWeight: "700" },
+    miniBtn: { flexDirection: "row", alignItems: "center", gap: 4, paddingHorizontal: 7, paddingVertical: 5, borderRadius: 8, borderWidth: 1, borderColor: colors.border },
+    miniBtnText: { color: colors.primary, fontSize: 10, fontWeight: "800" },
     slotBox: { flexDirection: "row", alignItems: "center", minHeight: 64 },
     slotImg: { width: 56, height: 56, borderRadius: 10, backgroundColor: colors.surface },
     slotItemName: { color: colors.text, marginLeft: 12, flex: 1 },
@@ -206,7 +211,8 @@ function getStyles(colors: any) {
     slotEmptyText: { color: colors.textMuted },
     pickCard: { marginRight: 8, borderWidth: 2, borderColor: "transparent", borderRadius: 10 },
     pickImg: { width: 56, height: 56, borderRadius: 8, backgroundColor: colors.surface },
-    polyScore: { position: "absolute", bottom: 2, right: 2, backgroundColor: "rgba(0,0,0,0.6)", color: "#fff", fontSize: 9, paddingHorizontal: 3, borderRadius: 4 },
+    polyBadge: { position: "absolute", top: 2, left: 2, backgroundColor: "rgba(56,189,248,0.9)", color: "#02111f", fontSize: 8, fontWeight: "800", paddingHorizontal: 3, borderRadius: 4 },
+    polyScore: { position: "absolute", bottom: 2, right: 2, backgroundColor: "rgba(0,0,0,0.65)", color: "#fff", fontSize: 9, paddingHorizontal: 3, borderRadius: 4 },
     muted: { color: colors.textMuted, fontSize: 12, paddingVertical: 8 },
     bottom: { position: "absolute", left: 0, right: 0, bottom: 0, backgroundColor: colors.surface, borderTopWidth: 1, borderTopColor: colors.border, padding: 16, paddingBottom: 28 },
     scoreRow: { flexDirection: "row", alignItems: "center", gap: 10, marginBottom: 10 },

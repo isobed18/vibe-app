@@ -119,11 +119,13 @@ export const swipeApi = {
 export const wardrobeApi = {
   list: () => api.get("/ai/wardrobe/items"),
   addItem: (formData: FormData) =>
-    api.post("/ai/wardrobe/items", formData, { headers: { "Content-Type": "multipart/form-data" }, timeout: 60000 }),
+    api.post("/ai/wardrobe/items", formData, { headers: { "Content-Type": "multipart/form-data" }, timeout: 150000 }),
   deleteItem: (id: string) => api.delete(`/ai/wardrobe/items/${id}`),
   styles: () => api.get("/ai/wardrobe/styles"),
   suggest: (top_k_per_style = 2) =>
     api.get("/ai/wardrobe/suggest", { params: { top_k_per_style }, timeout: 45000 }),
+  suggestForStyle: (target_style: string, top_k = 5) =>
+    api.get("/ai/wardrobe/suggest/style", { params: { target_style, top_k }, timeout: 90000 }),
   complete: (item_id: string, top_k_per_style = 2) =>
     api.get("/ai/wardrobe/complete", { params: { item_id, top_k_per_style }, timeout: 45000 }),
   // Outfit Transformer (Polyvore-trained) — outfits from your own wardrobe.
