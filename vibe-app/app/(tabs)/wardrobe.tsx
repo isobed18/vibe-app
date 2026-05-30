@@ -30,6 +30,7 @@ type WardrobeItem = {
   thumbnail_url: string;
   dominant_colors: string[];
   style_tags?: string[];
+  ai_status?: string;
 };
 
 // ── Add Item Modal ────────────────────────────────────────────────────────────
@@ -640,6 +641,12 @@ export default function WardrobeScreen() {
   };
 
   useFocusEffect(useCallback(() => { fetchItems(); }, []));
+
+  useEffect(() => {
+    if (!items.some((item) => item.ai_status === "pending")) return;
+    const timer = setInterval(fetchItems, 3000);
+    return () => clearInterval(timer);
+  }, [items]);
 
   const deleteItem = (item: WardrobeItem) => {
     Alert.alert(

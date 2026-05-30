@@ -66,6 +66,8 @@ class WardrobeItemInfo:
     name: str
     embedding: np.ndarray  # (768,)
     image_url: str
+    style_tags: list[str] = None
+    dominant_colors: list[dict] = None
 
 
 @dataclass

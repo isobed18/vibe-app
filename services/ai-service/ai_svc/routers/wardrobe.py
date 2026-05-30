@@ -22,15 +22,13 @@ try:
     import numpy as np
 except ImportError:
     np = None  # type: ignore[assignment]
-from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile
-from PIL import Image, ImageOps
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile, BackgroundTasks
+from PIL import Image
 from sqlalchemy.orm import Session
 
 from ai_svc.core.auth import get_current_user_id
 from ai_svc.core.wardrobe_engine import (
     WardrobeItemInfo,
-    embedding_to_bytes,
-    bytes_to_embedding,
     get_wardrobe_engine,
 )
 from ai_svc.database import get_db
@@ -217,20 +215,17 @@ def _annotate_via_helper(raw: bytes, label: str, name: Optional[str]) -> dict | 
     return None
 
 
-def _item_style_tags(item: WardrobeItem) -> list[str]:
+def _item_style_tags(item: WardrobeItemInfo) -> list[str]:
     if not item.style_tags:
         return []
-    try:
-        return _clean_str_list(json.loads(item.style_tags), limit=8)
-    except Exception:
-        return []
+    return _clean_str_list(item.style_tags, limit=8)
 
 
 def _label_matches_slot(label: str, slot: str) -> bool:
     return (label or "").strip().lower() in FALLBACK_SLOT_ALIASES.get(slot, {slot})
 
 
-def _fallback_style_name(combo: list[WardrobeItem], target_style: Optional[str]) -> str:
+def _fallback_style_name(combo: list[WardrobeItemInfo], target_style: Optional[str]) -> str:
     if target_style:
         return target_style
     for item in combo:
@@ -240,7 +235,7 @@ def _fallback_style_name(combo: list[WardrobeItem], target_style: Optional[str])
     return "mixed"
 
 
-def _fallback_combo_scores(combo: list[WardrobeItem], target_style: Optional[str] = None) -> tuple[str, float, float, float]:
+def _fallback_combo_scores(combo: list[WardrobeItemInfo], target_style: Optional[str] = None) -> tuple[str, float, float, float]:
     labels = {str(item.label or "").lower() for item in combo}
     tag_lists = [_item_style_tags(item) for item in combo]
     tags = [tag for tag_list in tag_lists for tag in tag_list]
@@ -272,7 +267,7 @@ def _fallback_combo_scores(combo: list[WardrobeItem], target_style: Optional[str
     return style, style_match, integrity, combined
 
 
-def _serialize_fallback_outfit(combo: list[WardrobeItem], template: list[str], target_style: Optional[str]) -> dict:
+def _serialize_fallback_outfit(combo: list[WardrobeItemInfo], template: list[str], target_style: Optional[str]) -> dict:
     style, style_match, integrity, combined = _fallback_combo_scores(combo, target_style)
     return {
         "outfit_hash": _outfit_hash([item.id for item in combo]),
@@ -291,24 +286,24 @@ def _serialize_fallback_outfit(combo: list[WardrobeItem], template: list[str], t
 
 
 def _fallback_outfit_suggestions(
-    db_items: list[WardrobeItem],
+    items: list[WardrobeItemInfo],
     top_k: int,
     rejected: Optional[set[str]] = None,
     target_style: Optional[str] = None,
     fixed_item_id: Optional[str] = None,
 ) -> list[dict]:
     """Build testable outfit suggestions from labels + VLM style tags."""
-    if len(db_items) < 2:
+    if len(items) < 2:
         return []
 
     rejected = rejected or set()
     seen: set[str] = set()
     candidates: list[dict] = []
     max_candidates = max(top_k * 24, 24)
-    usable_items = [item for item in db_items if item.image_url]
+    usable_items = [item for item in items if item.image_url]
 
     for template in FALLBACK_OUTFIT_TEMPLATES:
-        slot_items: list[list[WardrobeItem]] = []
+        slot_items: list[list[WardrobeItemInfo]] = []
         for slot in template:
             matches = [item for item in usable_items if _label_matches_slot(item.label, slot)]
             if not matches:
@@ -340,8 +335,8 @@ def _fallback_outfit_suggestions(
 
 
 def _fallback_fill_slot_suggestions(
-    seed_rows: list[WardrobeItem],
-    candidate_rows: list[WardrobeItem],
+    seed_rows: list[WardrobeItemInfo],
+    candidate_rows: list[WardrobeItemInfo],
     slot: str,
     top_k: int,
 ) -> list[dict]:
@@ -365,171 +360,149 @@ def _fallback_fill_slot_suggestions(
     return out[:top_k]
 
 
-def _embedded_item_infos(db_items: list[WardrobeItem]) -> list[WardrobeItemInfo]:
-    infos: list[WardrobeItemInfo] = []
-    for item in db_items:
-        if not item.embedding_blob or not item.embedding_dim:
-            continue
-        infos.append(
-            WardrobeItemInfo(
-                id=item.id,
-                label=item.label,
-                name=item.name or item.label,
-                embedding=bytes_to_embedding(item.embedding_blob, item.embedding_dim),
-                image_url=item.image_url or "",
-            )
+def _fetch_user_wardrobe(user_id: str) -> list[WardrobeItemInfo]:
+    import httpx
+    import base64
+    import os
+    import numpy as np
+
+    user_svc_url = os.environ.get("USER_SERVICE_URL", "http://user-service:8001")
+    request_id = str(uuid.uuid4())
+    try:
+        resp = httpx.get(
+            f"{user_svc_url}/users/wardrobe/internal/items/{user_id}",
+            headers={"X-Request-ID": request_id},
+            timeout=10.0,
         )
-    return infos
+        resp.raise_for_status()
+        data = resp.json().get("items", [])
+
+        infos = []
+        for d in data:
+            if d.get("embedding_blob"):
+                emb_bytes = base64.b64decode(d["embedding_blob"])
+                emb = np.frombuffer(emb_bytes, dtype=np.float32).copy()
+            else:
+                emb = np.zeros(768, dtype=np.float32)
+            infos.append(
+                WardrobeItemInfo(
+                    id=d["id"],
+                    label=d["label"],
+                    name=d.get("name", "Item") or d["label"],
+                    embedding=emb,
+                    image_url=d.get("image_url", ""),
+                    style_tags=d.get("style_tags", []),
+                    dominant_colors=d.get("dominant_colors", []),
+                )
+            )
+        return infos
+    except Exception as exc:
+        logger.error("Failed to fetch wardrobe for %s request_id=%s: %s", user_id, request_id, exc)
+        return []
 
 
-@router.post("/items", status_code=201)
-async def add_wardrobe_item(
-    image: UploadFile = File(...),
-    label: Optional[str] = Form(None),
-    name: Optional[str] = Form(None),
-    remove_bg: bool = Form(True),
-    user_id: str = Depends(get_current_user_id),
-    db: Session = Depends(get_db),
-):
-    """Upload a clothing item photo → (remove background) → embed → store in wardrobe."""
-    submitted_label = (label or "").strip().lower()
-    if submitted_label and submitted_label not in VALID_LABELS:
-        raise HTTPException(400, f"Invalid label '{submitted_label}'. Valid: {sorted(VALID_LABELS)}")
+class ProcessItemRequest(_BaseModel):
+    item_id: str
+    image_url: str
+    remove_bg: bool
+    submitted_label: str
+    name: str
+    user_id: str
 
-    if not image.content_type or not image.content_type.startswith("image/"):
-        raise HTTPException(400, "File must be an image")
+@router.post("/internal/process")
+def process_wardrobe_item_internal(req: ProcessItemRequest, background_tasks: BackgroundTasks):
+    """Internal webhook called by user-service to trigger AI processing."""
+    background_tasks.add_task(_do_internal_process, req)
+    return {"status": "accepted"}
 
-    # Read image
-    raw = await image.read()
+def _do_internal_process(req: ProcessItemRequest):
+    """Downloads from MinIO, processes image, re-uploads, and sends webhook callback."""
+    from ai_svc.core.minio_client import download_from_s3, upload_to_s3
+    import base64
+    from PIL import Image
+    import io
 
-    # Background removal (segformer_b2_clothes) so user items match the clean,
-    # isolated-garment style the recommender expects. Best-effort.
-    if remove_bg:
-        cleaned = _segment_clothes_via_helper(raw)
-        if cleaned:
-            raw = cleaned
+    user_svc_url = os.environ.get("USER_SERVICE_URL", "http://user-service:8001")
+    callback_url = f"{user_svc_url}/users/wardrobe/items/{req.item_id}/callback"
+
+    # 1. Download image from MinIO/S3 URL
+    object_key = req.image_url.split("vibe-wardrobe/")[-1]
+    raw = download_from_s3(object_key)
+
+    if not raw:
+        logger.error(f"Failed to download image {req.image_url} from S3")
+        _send_callback(callback_url, {"status": "failed", "label": "", "name": "", "dominant_colors": [], "style_tags": [], "embedding_blob": None})
+        return
 
     try:
-        pil_image = ImageOps.exif_transpose(Image.open(io.BytesIO(raw))).convert("RGB")
-    except Exception as exc:
-        raise HTTPException(400, f"Could not decode image: {exc}")
+        # 2. Process image
+        pil_img = Image.open(io.BytesIO(raw)).convert("RGB")
+        processed_raw = raw
 
-    # Embed with FashionSigLIP — locally if torch is present, else via the GPU
-    # helper, else store without an embedding (OT recommendations use images).
-    t0 = time.perf_counter()
-    embedding = None
+        if req.remove_bg:
+            seg_raw = _segment_clothes_via_helper(raw)
+            if seg_raw:
+                seg_img = Image.open(io.BytesIO(seg_raw)).convert("RGB")
+                bg_color = _pick_background_color(seg_img)
+                final_img = _create_display_image(seg_img, bg_color)
+                buf = io.BytesIO()
+                final_img.save(buf, format="JPEG", quality=85)
+                processed_raw = buf.getvalue()
+                pil_img = final_img
+
+        # Re-upload the processed image back to MinIO (overwrite)
+        upload_to_s3(processed_raw, object_key)
+
+        # 3. Extract features
+        dom_colors = _extract_dominant_colors(pil_img)
+        embedding = _embed_via_helper(processed_raw)
+
+        emb_b64 = None
+        if embedding is not None:
+            emb_bytes = embedding.tobytes()
+            emb_b64 = base64.b64encode(emb_bytes).decode("utf-8")
+
+        # 4. VLM Annotation
+        label = req.submitted_label or "top"
+        name = req.name or "Unnamed Item"
+        style_tags = []
+
+        vlm_res = _annotate_via_helper(processed_raw, label, name)
+        if vlm_res:
+            label = vlm_res.get("suggested_label", label)
+            name = vlm_res.get("suggested_name", name)
+            style_tags = _clean_str_list(vlm_res.get("style_tags", []))
+
+        # 5. Send Callback
+        payload = {
+            "status": "completed",
+            "label": label,
+            "name": name,
+            "dominant_colors": dom_colors,
+            "style_tags": style_tags,
+            "embedding_blob": emb_b64,
+        }
+        _send_callback(callback_url, payload)
+
+    except Exception:
+        logger.exception("AI Processing failed for item %s", req.item_id)
+        _send_callback(callback_url, {"status": "failed", "label": "", "name": "", "dominant_colors": [], "style_tags": [], "embedding_blob": None})
+
+
+def _send_callback(url: str, payload: dict):
+    import httpx
+    request_id = str(uuid.uuid4())
     try:
-        engine = get_wardrobe_engine()
-        embedding = engine.embed_image(pil_image)
-    except Exception as exc:
-        logger.info("local embed unavailable (%s); proxying to helper", exc)
-        embedding = _embed_via_helper(raw)
-    embed_ms = round((time.perf_counter() - t0) * 1000)
+        resp = httpx.post(
+            url,
+            json=payload,
+            headers={"X-Request-ID": request_id},
+            timeout=10.0,
+        )
+        resp.raise_for_status()
+    except Exception as e:
+        logger.error("Webhook callback to %s failed request_id=%s: %s", url, request_id, e)
 
-    # Dominant colors (display metadata only).
-    dominant_colors = _extract_dominant_colors(pil_image)
-    annotation = _annotate_via_helper(raw, submitted_label or "top", name)
-    final_label = submitted_label or "top"
-    style_tags: list[str] = []
-    if annotation:
-        style_tags = _clean_str_list(annotation.get("style_tags"), limit=8)
-        suggested_label = str(annotation.get("suggested_label") or "").strip().lower()
-        if suggested_label in VALID_LABELS and not submitted_label:
-            final_label = suggested_label
-        suggested_name = str(annotation.get("suggested_name") or "").strip()
-        if suggested_name and not name:
-            name = suggested_name[:200]
-
-    # Save the image as-is. After segformer background removal it's already a
-    # clean white-background, cropped garment — no recoloring/black-bg framing.
-    uploads_dir = Path("data/wardrobe_uploads") / user_id
-    uploads_dir.mkdir(parents=True, exist_ok=True)
-    item_id = str(uuid.uuid4())
-
-    display_img = pil_image
-    image_path = uploads_dir / f"{item_id}.jpg"
-    display_img.save(str(image_path), "JPEG", quality=90)
-
-    thumb = display_img.copy()
-    thumb.thumbnail((256, 256), Image.Resampling.LANCZOS)
-    thumb_path = uploads_dir / f"{item_id}_thumb.jpg"
-    thumb.save(str(thumb_path), "JPEG", quality=85)
-
-    # Store in DB
-    item = WardrobeItem(
-        id=item_id,
-        user_id=user_id,
-        label=final_label,
-        name=name or f"{final_label.title()} item",
-        image_url=f"/ai/wardrobe-uploads/{user_id}/{item_id}.jpg",
-        thumbnail_url=f"/ai/wardrobe-uploads/{user_id}/{item_id}_thumb.jpg",
-        embedding_blob=embedding_to_bytes(embedding) if embedding is not None else None,
-        embedding_dim=len(embedding) if embedding is not None else None,
-        dominant_colors=json.dumps(dominant_colors),
-        style_tags=json.dumps(style_tags) if style_tags else None,
-        source="upload",
-    )
-    db.add(item)
-    db.commit()
-    db.refresh(item)
-
-    logger.info("Wardrobe item added: user=%s label=%s embed=%dms", user_id, final_label, embed_ms)
-
-    return {
-        **_serialize_item(item),
-        "ai_annotation": annotation,
-        "embed_ms": embed_ms,
-    }
-
-
-@router.get("/items")
-def list_wardrobe_items(
-    user_id: str = Depends(get_current_user_id),
-    db: Session = Depends(get_db),
-):
-    """List all wardrobe items for the current user."""
-    items = (
-        db.query(WardrobeItem)
-        .filter(WardrobeItem.user_id == user_id)
-        .order_by(WardrobeItem.created_at.desc())
-        .all()
-    )
-    by_label: dict[str, int] = {}
-    for item in items:
-        by_label[item.label] = by_label.get(item.label, 0) + 1
-
-    return {
-        "items": [_serialize_item(item) for item in items],
-        "total": len(items),
-        "by_label": by_label,
-    }
-
-
-@router.delete("/items/{item_id}", status_code=204)
-def delete_wardrobe_item(
-    item_id: str,
-    user_id: str = Depends(get_current_user_id),
-    db: Session = Depends(get_db),
-):
-    """Delete a wardrobe item."""
-    item = (
-        db.query(WardrobeItem)
-        .filter(WardrobeItem.id == item_id, WardrobeItem.user_id == user_id)
-        .first()
-    )
-    if not item:
-        raise HTTPException(404, "Item not found")
-
-    # Clean up files
-    from pathlib import Path
-    for url_attr in [item.image_url, item.thumbnail_url]:
-        if url_attr:
-            fpath = Path("data/wardrobe_uploads") / user_id / Path(url_attr).name
-            if fpath.exists():
-                fpath.unlink(missing_ok=True)
-
-    db.delete(item)
-    db.commit()
 
 
 @router.get("/suggest")
@@ -546,11 +519,9 @@ def suggest_outfits(
     """
     engine = get_wardrobe_engine()
 
-    db_items = db.query(WardrobeItem).filter(WardrobeItem.user_id == user_id).all()
-    if not db_items:
+    items = _fetch_user_wardrobe(user_id)
+    if not items:
         raise HTTPException(404, "No wardrobe items found. Add items first.")
-
-    items = _embedded_item_infos(db_items)
     item_by_id = {i.id: i for i in items}
 
     # Already rejected outfits — skip them
@@ -569,7 +540,7 @@ def suggest_outfits(
         for style in styles:
             final_results.extend(
                 _fallback_outfit_suggestions(
-                    db_items,
+                    items,
                     top_k=top_k_per_style,
                     rejected=rejected,
                     target_style=style,
@@ -579,7 +550,7 @@ def suggest_outfits(
         return {
             "suggestions": final,
             "total": len(final),
-            "wardrobe_items": len(db_items),
+            "wardrobe_items": len(items),
             "embedding_items": 0,
             "backend": "vlm_tag_fallback",
             "elapsed_ms": round((time.perf_counter() - t0) * 1000),
@@ -633,12 +604,12 @@ def suggest_outfits(
 
     final = _interleave_by_style(final_results, len(final_results))
     if not final:
-        final = _fallback_outfit_suggestions(db_items, top_k=max(top_k_per_style, 1), rejected=rejected)
+        final = _fallback_outfit_suggestions(items, top_k=max(top_k_per_style, 1), rejected=rejected)
 
     return {
         "suggestions": final,
         "total": len(final),
-        "wardrobe_items": len(db_items),
+        "wardrobe_items": len(items),
         "embedding_items": len(items),
         "elapsed_ms": round((time.perf_counter() - t0) * 1000),
     }
@@ -653,14 +624,13 @@ def complete_outfit(
     """Complete an outfit given a starting item."""
     engine = get_wardrobe_engine()
 
-    db_items = db.query(WardrobeItem).filter(WardrobeItem.user_id == user_id).all()
-    if not db_items:
+    items = _fetch_user_wardrobe(user_id)
+    if not items:
         raise HTTPException(404, "No wardrobe items found.")
 
-    if not any(i.id == item_id for i in db_items):
+    if not any(i.id == item_id for i in items):
         raise HTTPException(404, "Item not found in your wardrobe.")
 
-    items = _embedded_item_infos(db_items)
     item_by_id = {i.id: i for i in items}
 
     rejected = {
@@ -674,7 +644,7 @@ def complete_outfit(
     t0 = time.perf_counter()
     if not items or not any(i.id == item_id for i in items):
         final = _fallback_outfit_suggestions(
-            db_items,
+            items,
             top_k=max(top_k_per_style, 1),
             rejected=rejected,
             fixed_item_id=item_id,
@@ -682,7 +652,7 @@ def complete_outfit(
         return {
             "suggestions": final,
             "total": len(final),
-            "wardrobe_items": len(db_items),
+            "wardrobe_items": len(items),
             "embedding_items": len(items),
             "backend": "vlm_tag_fallback",
             "elapsed_ms": round((time.perf_counter() - t0) * 1000),
@@ -736,12 +706,12 @@ def complete_outfit(
 
     final = _interleave_by_style(final_results, len(final_results))
     if not final:
-        final = _fallback_outfit_suggestions(db_items, top_k=max(top_k_per_style, 1), rejected=rejected, fixed_item_id=item_id)
+        final = _fallback_outfit_suggestions(items, top_k=max(top_k_per_style, 1), rejected=rejected, fixed_item_id=item_id)
 
     return {
         "suggestions": final,
         "total": len(final),
-        "wardrobe_items": len(db_items),
+        "wardrobe_items": len(items),
         "embedding_items": len(items),
         "elapsed_ms": round((time.perf_counter() - t0) * 1000),
     }
@@ -761,15 +731,10 @@ def suggest_outfits_for_style(
     if target_style not in allowed_styles:
         raise HTTPException(400, f"Unknown target_style '{target_style}'. Valid: {sorted(allowed_styles)}")
 
-    db_items = (
-        db.query(WardrobeItem)
-        .filter(WardrobeItem.user_id == user_id)
-        .all()
-    )
-    if not db_items:
+    items = _fetch_user_wardrobe(user_id)
+    if not items:
         raise HTTPException(404, "No wardrobe items found. Add items first.")
 
-    items = _embedded_item_infos(db_items)
     item_by_id = {i.id: i for i in items}
 
     rejected = {
@@ -783,7 +748,7 @@ def suggest_outfits_for_style(
     t0 = time.perf_counter()
     if not items:
         final_results = _fallback_outfit_suggestions(
-            db_items,
+            items,
             top_k=top_k,
             rejected=rejected,
             target_style=target_style,
@@ -792,7 +757,7 @@ def suggest_outfits_for_style(
             "target_style": target_style,
             "suggestions": final_results,
             "total": len(final_results),
-            "wardrobe_items": len(db_items),
+            "wardrobe_items": len(items),
             "embedding_items": 0,
             "backend": "vlm_tag_fallback",
             "elapsed_ms": round((time.perf_counter() - t0) * 1000),
@@ -845,7 +810,7 @@ def suggest_outfits_for_style(
 
     if not final_results:
         final_results = _fallback_outfit_suggestions(
-            db_items,
+            items,
             top_k=top_k,
             rejected=rejected,
             target_style=target_style,
@@ -855,7 +820,7 @@ def suggest_outfits_for_style(
         "target_style": target_style,
         "suggestions": final_results,
         "total": len(final_results),
-        "wardrobe_items": len(db_items),
+        "wardrobe_items": len(items),
         "embedding_items": len(items),
         "elapsed_ms": round((time.perf_counter() - t0) * 1000),
     }
@@ -927,23 +892,18 @@ def saved_outfits(
         .all()
     )
     results = []
+    user_items_by_id = {item.id: item for item in _fetch_user_wardrobe(user_id)}
     for r in rows:
         item_ids_list = r.item_ids.split(",") if r.item_ids else []
-        items_data = (
-            db.query(WardrobeItem)
-            .filter(WardrobeItem.id.in_(item_ids_list))
-            .all()
-        )
-        items_by_id = {i.id: i for i in items_data}
         results.append({
             "outfit_hash": r.outfit_hash,
             "style": r.style,
             "combined_score": r.combined_score,
             "saved_at": r.created_at.isoformat() if r.created_at else None,
             "items": [
-                {"id": iid, "label": items_by_id[iid].label,
-                 "name": items_by_id[iid].name, "image_url": items_by_id[iid].image_url}
-                for iid in item_ids_list if iid in items_by_id
+                {"id": iid, "label": user_items_by_id[iid].label,
+                 "name": user_items_by_id[iid].name, "image_url": user_items_by_id[iid].image_url}
+                for iid in item_ids_list if iid in user_items_by_id
             ],
         })
     return {"saved": results, "total": len(results)}
@@ -1011,11 +971,29 @@ def _proxy_suggest_style(items: list, target_style: str, top_k: int) -> dict | N
         return None
 
 
-def _item_image_b64(user_id: str, item: WardrobeItem) -> Optional[str]:
-    """Read a wardrobe item's image off disk and base64-encode it."""
+def _item_image_b64(user_id: str, item) -> Optional[str]:
+    """Read a wardrobe item's image from HTTP media routes or legacy disk paths."""
     import base64
+    import httpx
     if not item.image_url:
         return None
+
+    image_url = item.image_url
+    if image_url.startswith("/"):
+        user_svc_url = os.environ.get("USER_SERVICE_URL", "http://user-service:8001")
+        image_url = f"{user_svc_url}{image_url}"
+
+    if image_url.startswith(("http://", "https://")):
+        request_id = str(uuid.uuid4())
+        try:
+            resp = httpx.get(image_url, headers={"X-Request-ID": request_id}, timeout=20.0)
+            if resp.status_code == 200:
+                return base64.b64encode(resp.content).decode("utf-8")
+            logger.warning("Could not read wardrobe image: status=%s request_id=%s url=%s", resp.status_code, request_id, image_url)
+        except Exception as exc:
+            logger.warning("Could not fetch wardrobe image: request_id=%s url=%s error=%s", request_id, image_url, exc)
+        return None
+
     name = item.image_url.split("/")[-1]
     path = Path("/app/data/wardrobe_uploads") / user_id / name
     if not path.exists():
@@ -1028,9 +1006,9 @@ def _item_image_b64(user_id: str, item: WardrobeItem) -> Optional[str]:
         return None
 
 
-def _ot_items_payload(user_id: str, db_items: list) -> list[dict]:
+def _ot_items_payload(user_id: str, items: list) -> list[dict]:
     out = []
-    for it in db_items:
+    for it in items:
         b64 = _item_image_b64(user_id, it)
         if not b64:
             continue
@@ -1070,21 +1048,21 @@ def recommend_outfits_ot(
     ranked by the Outfit Transformer's compatibility score. If `item_id` is set,
     every returned outfit is guaranteed to include that item.
     """
-    db_items = db.query(WardrobeItem).filter(WardrobeItem.user_id == user_id).all()
-    if len(db_items) < 2:
+    items = _fetch_user_wardrobe(user_id)
+    if len(items) < 2:
         raise HTTPException(400, "Öneri için dolabınızda en az 2 ürün olmalı.")
-    if item_id and not any(i.id == item_id for i in db_items):
+    if item_id and not any(i.id == item_id for i in items):
         raise HTTPException(404, "Ürün dolabınızda bulunamadı.")
     t0 = time.perf_counter()
-    payload = {"items": _ot_items_payload(user_id, db_items), "top_k": top_k}
+    payload = {"items": _ot_items_payload(user_id, items), "top_k": top_k}
     if item_id:
         payload["fixed_item_id"] = item_id
     if len(payload["items"]) < 2:
-        fallback = _fallback_outfit_suggestions(db_items, top_k=top_k, fixed_item_id=item_id)
+        fallback = _fallback_outfit_suggestions(items, top_k=top_k, fixed_item_id=item_id)
         if fallback:
             return {
                 "recommendations": fallback,
-                "wardrobe_items": len(db_items),
+                "wardrobe_items": len(items),
                 "backend": "vlm_tag_fallback",
                 "warning": "Item images could not be read; using VLM tag fallback.",
                 "elapsed_ms": round((time.perf_counter() - t0) * 1000),
@@ -1093,18 +1071,18 @@ def recommend_outfits_ot(
     try:
         data = _ot_helper_post("/wardrobe/ot/recommend", payload)
     except HTTPException as exc:
-        fallback = _fallback_outfit_suggestions(db_items, top_k=top_k, fixed_item_id=item_id)
+        fallback = _fallback_outfit_suggestions(items, top_k=top_k, fixed_item_id=item_id)
         if fallback:
             return {
                 "recommendations": fallback,
-                "wardrobe_items": len(db_items),
+                "wardrobe_items": len(items),
                 "backend": "vlm_tag_fallback",
                 "warning": str(exc.detail),
                 "elapsed_ms": round((time.perf_counter() - t0) * 1000),
             }
         raise
 
-    by_id = {i.id: i for i in db_items}
+    by_id = {i.id: i for i in items}
     results = []
     for r in data.get("results", []):
         results.append({
@@ -1115,7 +1093,7 @@ def recommend_outfits_ot(
                 for iid in r.get("item_ids", []) if iid in by_id
             ],
         })
-    return {"recommendations": results, "wardrobe_items": len(db_items),
+    return {"recommendations": results, "wardrobe_items": len(items),
             "elapsed_ms": data.get("elapsed_ms")}
 
 
@@ -1130,12 +1108,12 @@ def complete_outfit_ot(
     Given one seed item, rank the user's other wardrobe items by how well they
     complement it (Outfit Transformer complementary-item retrieval).
     """
-    db_items = db.query(WardrobeItem).filter(WardrobeItem.user_id == user_id).all()
-    by_id = {i.id: i for i in db_items}
+    items = _fetch_user_wardrobe(user_id)
+    by_id = {i.id: i for i in items}
     if item_id not in by_id:
         raise HTTPException(404, "Ürün dolabınızda bulunamadı.")
     seed = [by_id[item_id]]
-    cands = [i for i in db_items if i.id != item_id]
+    cands = [i for i in items if i.id != item_id]
     if not cands:
         raise HTTPException(400, "Tamamlamak için başka ürün yok.")
 
@@ -1161,8 +1139,14 @@ def complete_outfit_ot(
 def _fetch_user_gender(user_id: str) -> Optional[str]:
     import httpx
     from ai_svc.config import USER_SERVICE_URL
+    request_id = str(uuid.uuid4())
     try:
-        r = httpx.get(f"{USER_SERVICE_URL}/internal/users", params={"ids": user_id}, timeout=3.0)
+        r = httpx.get(
+            f"{USER_SERVICE_URL}/internal/users",
+            params={"ids": user_id},
+            headers={"X-Request-ID": request_id},
+            timeout=3.0,
+        )
         if r.status_code == 200:
             return (r.json().get(user_id) or {}).get("gender")
     except Exception:
@@ -1186,9 +1170,9 @@ def recommend_from_polyvore(
     seed_ids = [s.strip() for s in item_ids.split(",") if s.strip()]
     if not seed_ids:
         raise HTTPException(400, "En az bir ürün seçmelisin.")
-    seeds = db.query(WardrobeItem).filter(
-        WardrobeItem.user_id == user_id, WardrobeItem.id.in_(seed_ids)
-    ).all()
+    wardrobe_items = _fetch_user_wardrobe(user_id)
+    by_id = {i.id: i for i in wardrobe_items}
+    seeds = [by_id[item_id] for item_id in seed_ids if item_id in by_id]
     if not seeds:
         raise HTTPException(404, "Seçilen ürünler bulunamadı.")
 
@@ -1217,9 +1201,9 @@ class OutfitItemsBody(_BaseModel):
 
 
 def _gather_ot_items(user_id: str, item_ids: list[str], db: Session) -> list[dict]:
-    rows = db.query(WardrobeItem).filter(
-        WardrobeItem.user_id == user_id, WardrobeItem.id.in_(item_ids)
-    ).all()
+    all_items = _fetch_user_wardrobe(user_id)
+    by_id = {item.id: item for item in all_items}
+    rows = [by_id[item_id] for item_id in item_ids if item_id in by_id]
     return _ot_items_payload(user_id, rows)
 
 
@@ -1238,9 +1222,9 @@ def fill_slot(
     the full catalog (CIR/KNN). Both ranked by the Outfit Transformer.
     """
     seed_ids = [s.strip() for s in seed.split(",") if s.strip()]
-    seed_rows = db.query(WardrobeItem).filter(
-        WardrobeItem.user_id == user_id, WardrobeItem.id.in_(seed_ids)
-    ).all() if seed_ids else []
+    all_rows = _fetch_user_wardrobe(user_id)
+    by_id = {i.id: i for i in all_rows}
+    seed_rows = [by_id[item_id] for item_id in seed_ids if item_id in by_id] if seed_ids else []
     seed_payload = _ot_items_payload(user_id, seed_rows)
     if not seed_payload:
         raise HTTPException(400, "Önce kombine en az bir parça ekle.")
@@ -1254,8 +1238,6 @@ def fill_slot(
         return {"source": "polyvore", "slot": slot, "suggestions": data.get("results", [])}
 
     # wardrobe FITB: candidates = own items whose normalized slot matches.
-    all_rows = db.query(WardrobeItem).filter(WardrobeItem.user_id == user_id).all()
-    by_id = {i.id: i for i in all_rows}
     cand_rows = [i for i in all_rows if i.id not in seed_ids]
     cand_payload = _ot_items_payload(user_id, cand_rows)
     if not cand_payload:
@@ -1290,9 +1272,9 @@ def score_outfit_endpoint(
     """Compatibility score [0,1] for a user-composed outfit (Outfit Transformer CP)."""
     if len(body.item_ids) < 2:
         raise HTTPException(400, "Skor için en az 2 parça gerekli.")
-    rows = db.query(WardrobeItem).filter(
-        WardrobeItem.user_id == user_id, WardrobeItem.id.in_(body.item_ids)
-    ).all()
+    all_rows = _fetch_user_wardrobe(user_id)
+    by_id = {item.id: item for item in all_rows}
+    rows = [by_id[item_id] for item_id in body.item_ids if item_id in by_id]
     if len(rows) < 2:
         raise HTTPException(404, "Selected wardrobe items were not found.")
     payload_items = _gather_ot_items(user_id, body.item_ids, db)
@@ -1350,7 +1332,7 @@ def list_saved_outfits(
     """List the user's saved outfits with item thumbnails."""
     outfits = db.query(SavedOutfit).filter(SavedOutfit.user_id == user_id) \
         .order_by(SavedOutfit.created_at.desc()).all()
-    all_items = {i.id: i for i in db.query(WardrobeItem).filter(WardrobeItem.user_id == user_id).all()}
+    all_items = {i.id: i for i in _fetch_user_wardrobe(user_id)}
     results = []
     for o in outfits:
         ids = json.loads(o.item_ids) if o.item_ids else []

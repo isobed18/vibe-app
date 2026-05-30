@@ -2,42 +2,54 @@
 
 ## Current State
 - **Branch**: `feature/wardrobe-style-ai`
-- **Active files**: OT engine, ml_backend, wardrobe router
-- **Focus**: Outfit Transformer real model integration — COMPLETED
+- **Focus**: Wardrobe AI async MinIO + webhook upload flow is working end-to-end.
+- **Runtime**:
+  - Docker services are healthy through compose: gateway, user-service, content-service, league-service, ai-service, MinIO.
+  - Host ML helper is running on `http://localhost:8010` via `fc_clean_env`.
+  - ML helper env used:
+    - `VLM_MODEL=gemma4:e4b`
+    - `POLYVORE_DIR=C:\Users\Yusuf\Desktop\projects\WardrobeAware\data\polyvore_outfits`
+    - `POLYVORE_OT_INDEX=C:\Users\Yusuf\Desktop\projects\WardrobeAware\data\polyvore_outfits\precomputed_ot_smoke`
 
 ## Completed (This Session)
-1. **Outfit Transformer repo cloned** (`bigohofone/outfit-transformer`) into `vibe-app/outfit-transformer/`
-2. **Checkpoints downloaded** (1.54GB total):
-   - `compatibillity_clip_best.pth` (769MB) — Compatibility Prediction
-   - `complementary_clip_best.pth` (769MB) — Complementary Item Retrieval
-3. **Dependencies installed** in `fc_clean_env` conda environment:
-   - `timm`, `open-clip-torch`, `opencv-python-headless`, `gdown`, `faiss-cpu`
-   - `transformers` downgraded to 4.48.3 (required for OT CLIP compatibility)
-4. **All 3 OT operations verified end-to-end**:
-   - `score_outfit()` → CP score working on CUDA (RTX 4070)
-   - `recommend_combinations()` → wardrobe outfit assembly working
-   - `complete_outfit()` → CIR complementary retrieval working
-5. **ML backend endpoints verified** via HTTP:
-   - `/wardrobe/ot/score`, `/wardrobe/ot/recommend`, `/wardrobe/ot/complete` all return 200
-6. **First commit**: `4abc98a` — VLM annotation + OT smoke baseline code
+1. **TC resume**: Continued from `TC-SESSION-20260530-WARDROBE-AI` and verified Antigravity's async MinIO/webhook architecture.
+2. **Frontend API repair**: Fixed corrupted duplicated `vibe-app/src/services/api.ts`; wardrobe CRUD now calls `user-service` (`/users/wardrobe/items`) while recommendation endpoints remain on `ai-service`.
+3. **Webhook path fix**: Changed user-service background call from the wrong AI path to `POST /ai/wardrobe/internal/process`.
+4. **Inter-service hygiene**: Added `X-Request-ID` to new user-service -> ai-service and ai-service -> user-service calls.
+5. **Mobile media fix**: Added `GET /users/wardrobe/media/{object_key}` so phone clients receive gateway-accessible image URLs instead of Docker-only `http://minio:9000/...`.
+6. **Async UI refresh**: Wardrobe screen now polls while any item has `ai_status=pending`.
+7. **Recommendation migration repair**: AI recommendation endpoints now fetch wardrobe items from user-service instead of the old ai-service wardrobe table where needed.
+8. **VLM callback fix**: Internal processing now reads helper fields `suggested_label`, `suggested_name`, and `style_tags`.
+9. **MinIO persistence fix**: Bucket init no longer deletes the bucket on every compose up.
+10. **Smoke verified**:
+    - Uploaded test item through gateway -> stored pending in user-service -> AI processed via webhook -> item became completed.
+    - VLM returned `Solid Crewneck T-Shirt`, label `top`, tags `clean_minimalist`, `athleisure`.
+    - Added pants and feet smoke items; `/ai/wardrobe/recommend` and `/ai/wardrobe/suggest/style` returned recommendations.
+    - Media route returned `HTTP 200 image/jpeg` through gateway.
 
-## Previous Session Work (Already Committed)
-- Wardrobe AI-first upload (VLM annotation via gemma4:e4b)
-- OT integration code in `outfit_transformer_engine.py`, `wardrobe_engine.py`, `ml_backend.py`, `wardrobe.py`
-- VLM-tag fallback for all OT endpoints
-- Create Outfit UI with score display
-- Polyvore smoke index (lightweight backend)
+## Verification
+- `ruff check services/user-service/user_svc/ services/content-service/content_svc/ services/league-service/league_svc/ services/ai-service/ai_svc/ services/user-service/main.py services/content-service/main.py services/league-service/main.py services/ai-service/main.py --select E,F,W --ignore E501` -> passed.
+- `cd vibe-app && npx tsc --noEmit --pretty false` -> passed.
+- `python -m compileall -q` on touched wardrobe Python files -> passed.
+- `docker compose up -d --build` -> services healthy after fix.
+- `pytest tests/test_gateway_routes.py tests/test_auth_flow.py tests/test_battle_flow.py tests/test_production.py -v --tb=short` -> `76 passed`.
+- `git diff --check` -> passed; only CRLF warnings.
 
 ## Next Steps
-1. **Polyvore real index rebuild**: Run `polyvore_ingest.py` WITHOUT `--backend lightweight` to use real OT embeddings
-2. **Test with real photos**: Upload 4-6 real clothing items and verify AI name/category/tag quality
-3. **Docker Compose rebuild**: Ensure OT works inside Docker containers
-4. **CI tests**: Run full test suite to confirm no regressions
+1. Commit/push the working async MinIO/webhook baseline, then open/continue PR from `feature/wardrobe-style-ai`.
+2. Start the next focused phase: evaluate and improve outfit compatibility quality.
+   - Build a small labeled test set from Polyvore/real wardrobe items.
+   - Compare good vs bad outfit scores.
+   - Measure whether `Uyum Skoru`, `Kombin AI`, and `Katalog AI` rank sensible combinations above mismatched ones.
+3. Rebuild Polyvore index using real OT embeddings instead of `precomputed_ot_smoke`.
+4. Improve async upload UX copy so the modal says "AI analysis started" rather than implying metadata should return instantly.
+5. Patch try-on wardrobe garment lookup later: it still reads old ai-service wardrobe DB/local upload path when `garment_id` is used.
 
 ## Notes
-- **Conda env**: `fc_clean_env` has all deps (torch 2.9.1+cu130, transformers 4.48.3)
-- **GPU**: RTX 4070 Laptop GPU, CUDA 13.1
-- **Port**: ml_backend runs on port 8010
-- **OT repo**: `.gitignore` already excludes `outfit-transformer/` (line 382)
-- **Checkpoint typo**: The repo spells it "compatibillity" (double L) — code handles both spellings
-- **transformers pinned**: Must stay at 4.48.3 for OT; newer versions break CLIPConfig
+- Test account created by this session:
+  - `wardrobe_async_010906@example.com`
+  - password: `Test1234!`
+  - contains smoke top/pants/feet items.
+- The items in that account are synthetic smoke-test images drawn by code, not real fashion-quality samples. They only prove storage, callbacks, VLM metadata, media serving, and endpoint wiring.
+- `logs/ml_backend.log` is local runtime output and should not be committed.
+- `tc-session.json` is local-only and ignored by git; update it for LLM handoff continuity.
