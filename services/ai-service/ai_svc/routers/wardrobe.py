@@ -33,7 +33,7 @@ from ai_svc.core.wardrobe_engine import (
     get_wardrobe_engine,
 )
 from ai_svc.database import get_db
-from ai_svc.models.wardrobe import OutfitReaction, WardrobeItem
+from ai_svc.models.wardrobe import OutfitReaction, WardrobeItem, TryOnUsage
 
 logger = logging.getLogger("vibe.ai.wardrobe")
 
@@ -539,6 +539,119 @@ def _proxy_suggest_random(items: list, top_k_per_style: int, fixed_item_id: Opti
         return None
 
 
+# ── Outfit Transformer (Polyvore-trained recommender) ──────────────────────────
+def _item_image_b64(user_id: str, item: WardrobeItem) -> Optional[str]:
+    """Read a wardrobe item's image off disk and base64-encode it."""
+    import base64
+    if not item.image_url:
+        return None
+    name = item.image_url.split("/")[-1]
+    path = Path("/app/data/wardrobe_uploads") / user_id / name
+    if not path.exists():
+        path = Path("data/wardrobe_uploads") / user_id / name
+    if not path.exists():
+        return None
+    try:
+        return base64.b64encode(path.read_bytes()).decode("utf-8")
+    except Exception:
+        return None
+
+
+def _ot_items_payload(user_id: str, db_items: list) -> list[dict]:
+    out = []
+    for it in db_items:
+        b64 = _item_image_b64(user_id, it)
+        if not b64:
+            continue
+        out.append({"id": it.id, "category": it.label or "", "image_b64": b64,
+                    "description": it.name or it.label or ""})
+    return out
+
+
+def _ot_helper_post(endpoint: str, payload: dict) -> dict:
+    import httpx
+    helper = os.environ.get("WARDROBE_HELPER_URL", "http://host.docker.internal:8010")
+    try:
+        resp = httpx.post(f"{helper}{endpoint}", json=payload, timeout=120.0)
+    except Exception as exc:
+        raise HTTPException(503, f"Öneri modeli servisine ulaşılamadı: {exc}")
+    if resp.status_code != 200:
+        raise HTTPException(resp.status_code, f"Öneri modeli hatası: {resp.text[:300]}")
+    return resp.json()
+
+
+@router.get("/recommend")
+def recommend_outfits_ot(
+    top_k: int = Query(5, ge=1, le=20),
+    user_id: str = Depends(get_current_user_id),
+    db: Session = Depends(get_db),
+):
+    """
+    Recommend the best whole outfits assembled from the user's OWN wardrobe,
+    ranked by the Outfit Transformer's compatibility score.
+    """
+    db_items = db.query(WardrobeItem).filter(WardrobeItem.user_id == user_id).all()
+    if len(db_items) < 2:
+        raise HTTPException(400, "Öneri için dolabınızda en az 2 ürün olmalı.")
+    payload = {"items": _ot_items_payload(user_id, db_items), "top_k": top_k}
+    if len(payload["items"]) < 2:
+        raise HTTPException(400, "Ürün görselleri okunamadı.")
+    data = _ot_helper_post("/wardrobe/ot/recommend", payload)
+
+    by_id = {i.id: i for i in db_items}
+    results = []
+    for r in data.get("results", []):
+        results.append({
+            "score": r.get("score"),
+            "items": [
+                {"id": iid, "label": by_id[iid].label, "name": by_id[iid].name,
+                 "image_url": by_id[iid].image_url}
+                for iid in r.get("item_ids", []) if iid in by_id
+            ],
+        })
+    return {"recommendations": results, "wardrobe_items": len(db_items),
+            "elapsed_ms": data.get("elapsed_ms")}
+
+
+@router.get("/recommend/complete")
+def complete_outfit_ot(
+    item_id: str = Query(...),
+    top_k: int = Query(5, ge=1, le=20),
+    user_id: str = Depends(get_current_user_id),
+    db: Session = Depends(get_db),
+):
+    """
+    Given one seed item, rank the user's other wardrobe items by how well they
+    complement it (Outfit Transformer complementary-item retrieval).
+    """
+    db_items = db.query(WardrobeItem).filter(WardrobeItem.user_id == user_id).all()
+    by_id = {i.id: i for i in db_items}
+    if item_id not in by_id:
+        raise HTTPException(404, "Ürün dolabınızda bulunamadı.")
+    seed = [by_id[item_id]]
+    cands = [i for i in db_items if i.id != item_id]
+    if not cands:
+        raise HTTPException(400, "Tamamlamak için başka ürün yok.")
+
+    payload = {
+        "seed_items": _ot_items_payload(user_id, seed),
+        "candidate_items": _ot_items_payload(user_id, cands),
+        "target_category": "",
+        "top_k": top_k,
+    }
+    if not payload["seed_items"] or not payload["candidate_items"]:
+        raise HTTPException(400, "Ürün görselleri okunamadı.")
+    data = _ot_helper_post("/wardrobe/ot/complete", payload)
+
+    results = [
+        {"score": r.get("score"),
+         "item": {"id": r["item_id"], "label": by_id[r["item_id"]].label,
+                  "name": by_id[r["item_id"]].name, "image_url": by_id[r["item_id"]].image_url}}
+        for r in data.get("results", []) if r.get("item_id") in by_id
+    ]
+    return {"seed_item_id": item_id, "complements": results, "elapsed_ms": data.get("elapsed_ms")}
+
+
 @router.get("/styles")
 def list_styles():
     """Return available style groups for outfit suggestions."""
@@ -636,4 +749,115 @@ def seed_wardrobe_items(
 
     db.commit()
     return {"inserted": inserted, "user_id": user_id}
+
+
+@router.post("/try-on")
+async def try_on_item(
+    garment_id: Optional[str] = Form(None),
+    garment_image: Optional[UploadFile] = File(None),
+    person_image: UploadFile = File(...),
+    category: str = Form("tops"),
+    db: Session = Depends(get_db),
+    user_id: str = Depends(get_current_user_id),
+):
+    import base64
+    import httpx
+    from datetime import datetime, timezone
+
+    # 1. Enforce 3-try-on limit
+    today_str = datetime.now(timezone.utc).strftime("%Y-%m-%d")
+    usage = (
+        db.query(TryOnUsage)
+        .filter(TryOnUsage.user_id == user_id, TryOnUsage.usage_date == today_str)
+        .first()
+    )
+    if usage and usage.count >= 3:
+        raise HTTPException(
+            status_code=429,
+            detail="Günlük sanal deneme sınırına ulaştınız (Günde en fazla 3 defa). / Daily limit reached (max 3 tries per day).",
+        )
+
+    # Validate category input
+    category = category.strip().lower()
+    if category not in ["tops", "bottoms", "one-pieces"]:
+        raise HTTPException(status_code=400, detail="Geçersiz kategori. Geçerli kategoriler: tops, bottoms, one-pieces")
+
+    # Read garment bytes
+    garment_bytes = None
+    if garment_image is not None:
+        try:
+            garment_bytes = await garment_image.read()
+        except Exception as exc:
+            raise HTTPException(status_code=400, detail=f"Yüklenen kıyafet resmi okunamadı: {exc}")
+    elif garment_id is not None:
+        item = (
+            db.query(WardrobeItem)
+            .filter(WardrobeItem.id == garment_id, WardrobeItem.user_id == user_id)
+            .first()
+        )
+        if not item:
+            raise HTTPException(status_code=404, detail="Seçilen kıyafet dolabınızda bulunamadı.")
+        
+        # Read garment image bytes from local disk
+        img_name = item.image_url.split("/")[-1]
+        local_path = Path("/app/data/wardrobe_uploads") / user_id / img_name
+        if not local_path.exists():
+            raise HTTPException(status_code=404, detail="Kıyafet resmi sunucuda bulunamadı.")
+        
+        try:
+            garment_bytes = local_path.read_bytes()
+        except Exception as exc:
+            raise HTTPException(status_code=500, detail=f"Kıyafet resmi okunamadı: {exc}")
+    else:
+        raise HTTPException(status_code=400, detail="garment_id veya garment_image parametrelerinden en az biri gönderilmelidir.")
+
+    garment_b64 = base64.b64encode(garment_bytes).decode("utf-8")
+
+    # Read person image bytes
+    try:
+        person_bytes = await person_image.read()
+        person_b64 = base64.b64encode(person_bytes).decode("utf-8")
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=f"Kendi fotoğrafınız okunamadı: {exc}")
+
+    # Call ML helper
+    helper_url = os.environ.get("WARDROBE_HELPER_URL", "http://host.docker.internal:8010")
+    tryon_url = f"{helper_url}/ai/try-on"
+
+    try:
+        async with httpx.AsyncClient(timeout=120.0) as client:
+            resp = await client.post(
+                tryon_url,
+                json={
+                    "person_image_b64": person_b64,
+                    "garment_image_b64": garment_b64,
+                    "category": category,
+                },
+            )
+            if resp.status_code != 200:
+                raise HTTPException(
+                    status_code=resp.status_code,
+                    detail=f"ML backend try-on failed: {resp.text}",
+                )
+            result = resp.json()
+    except Exception as exc:
+        logger.error("Try-on service exception: %s", exc)
+        raise HTTPException(
+            status_code=500,
+            detail=f"Sanal deneme servisine bağlanılamadı: {exc}",
+        )
+
+    # 3. Update usage limit
+    if not usage:
+        usage = TryOnUsage(user_id=user_id, usage_date=today_str, count=1)
+        db.add(usage)
+    else:
+        usage.count += 1
+    db.commit()
+
+    return {
+        "image_b64": result.get("image_b64"),
+        "tries_left": 3 - usage.count,
+    }
+
 

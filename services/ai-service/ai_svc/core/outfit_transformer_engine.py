@@ -1,0 +1,258 @@
+"""
+OutfitTransformerEngine — fashion-recommendation engine backed by the
+Outfit Transformer (CLIP variant), trained on Polyvore.
+
+It wraps the model from the `outfit-transformer/` repo and exposes three
+operations the app needs:
+
+  • score_outfit(items)                 → compatibility score in [0, 1]
+  • recommend_combinations(items, ...)  → best outfits assembled from a user's
+                                          OWN wardrobe items (ranked by CP score)
+  • complete_outfit(seed, cands, ...)   → rank candidate items by how well they
+                                          complement a partial outfit (CIR)
+
+Design notes
+------------
+- Two checkpoints ship with the repo: a Compatibility (CP) checkpoint and a
+  Complementary (CIR) checkpoint. We lazily load each for its task; if only one
+  is available we reuse it for both (the demo does this with a single ckpt).
+- We pass PIL images straight to the model (use_precomputed_embedding=False),
+  exactly like outfit-transformer/src/demo/3_run.py.
+- A user's wardrobe is small, so complementary retrieval is brute-force cosine
+  over the candidate items (no FAISS needed). FAISS is only worth it for the
+  big Polyvore index, which is a later step.
+
+This module imports torch and the outfit-transformer package lazily so the rest
+of ai-service can import it without those heavy deps present. It is meant to run
+inside the GPU model helper (scripts/ml_backend.py).
+"""
+from __future__ import annotations
+
+import itertools
+import logging
+import os
+from pathlib import Path
+from typing import Dict, List, Optional, Sequence
+
+logger = logging.getLogger("ai.outfit_transformer")
+
+# Default repo location: <project_root>/outfit-transformer
+_DEFAULT_REPO = Path(__file__).resolve().parents[3] / "outfit-transformer"
+
+# Checkpoint filenames as shipped in the repo (note the repo's spelling).
+_CP_CKPT_NAMES = ["compatibility_clip_best.pth", "compatibillity_clip_best.pth"]
+_CIR_CKPT_NAMES = ["complementary_clip_best.pth", "complementary_clip_best.pt"]
+
+# Major slots used to assemble whole outfits from a wardrobe. One item per slot.
+# Categories are normalized into these buckets.
+OUTFIT_SLOTS = ["tops", "bottoms", "outerwear", "shoes", "bags", "accessories"]
+# An "all-body" item (dress/jumpsuit) replaces tops+bottoms.
+_CATEGORY_BUCKETS = {
+    "tops": "tops", "top": "tops", "shirt": "tops", "t-shirt": "tops", "tee": "tops",
+    "blouse": "tops", "sweater": "tops", "knit": "tops", "hoodie": "tops",
+    "bottoms": "bottoms", "bottom": "bottoms", "pants": "bottoms", "trousers": "bottoms",
+    "jeans": "bottoms", "skirt": "bottoms", "shorts": "bottoms",
+    "outerwear": "outerwear", "jacket": "outerwear", "coat": "outerwear", "blazer": "outerwear",
+    "shoes": "shoes", "shoe": "shoes", "sneakers": "shoes", "boots": "shoes", "heels": "shoes",
+    "bags": "bags", "bag": "bags", "handbag": "bags", "backpack": "bags",
+    "accessories": "accessories", "accessory": "accessories", "hat": "accessories",
+    "scarf": "accessories", "sunglasses": "accessories", "jewellery": "accessories",
+    "jewelry": "accessories", "belt": "accessories", "watch": "accessories",
+    "all-body": "all-body", "dress": "all-body", "jumpsuit": "all-body", "one-pieces": "all-body",
+    "one-piece": "all-body",
+}
+
+
+def normalize_category(raw: Optional[str]) -> str:
+    """Map a free-form label to an OUTFIT_SLOTS bucket (or 'accessories')."""
+    if not raw:
+        return "accessories"
+    key = str(raw).strip().lower()
+    if key in _CATEGORY_BUCKETS:
+        return _CATEGORY_BUCKETS[key]
+    for token, bucket in _CATEGORY_BUCKETS.items():
+        if token in key:
+            return bucket
+    return "accessories"
+
+
+class OutfitTransformerEngine:
+    def __init__(self, repo_dir: Optional[str] = None, device: Optional[str] = None):
+        self.repo_dir = Path(repo_dir or os.environ.get("OUTFIT_TRANSFORMER_DIR") or _DEFAULT_REPO)
+        self._device = device
+        self._models: Dict[str, object] = {}  # task -> model
+        self._datatypes = None
+        self._torch = None
+
+    # ── lazy infra ────────────────────────────────────────────────────────
+    def _ensure_imports(self):
+        if self._torch is not None:
+            return
+        import sys
+        repo = str(self.repo_dir)
+        if repo not in sys.path:
+            sys.path.insert(0, repo)
+        import torch  # noqa
+        from src.data import datatypes  # type: ignore
+        self._torch = torch
+        self._datatypes = datatypes
+        if self._device is None:
+            self._device = "cuda" if torch.cuda.is_available() else "cpu"
+
+    def _find_ckpt(self, names: Sequence[str]) -> Optional[Path]:
+        for n in names:
+            p = self.repo_dir / n
+            if p.exists():
+                return p
+        # fall back to any *.pth in the repo root
+        for p in self.repo_dir.glob("*.pth"):
+            return p
+        return None
+
+    def _get_model(self, task: str):
+        """task ∈ {'compatibility', 'complementary'}; reuses a single ckpt if only one exists."""
+        if task in self._models:
+            return self._models[task]
+        self._ensure_imports()
+        from src.models.load import load_model  # type: ignore
+
+        names = _CP_CKPT_NAMES if task == "compatibility" else _CIR_CKPT_NAMES
+        ckpt = self._find_ckpt(names)
+        if ckpt is None:
+            raise FileNotFoundError(
+                f"No Outfit Transformer checkpoint for task '{task}' under {self.repo_dir}"
+            )
+        logger.info("Loading Outfit Transformer (%s) from %s on %s", task, ckpt.name, self._device)
+        model = load_model(model_type="clip", checkpoint=str(ckpt))
+        model.eval()
+        self._models[task] = model
+        return model
+
+    def _to_items(self, items: List[dict]):
+        """Build FashionItem objects from {id, category, image(PIL), description?}."""
+        FashionItem = self._datatypes.FashionItem
+        out = []
+        for it in items:
+            out.append(FashionItem(
+                image=it["image"],
+                description=it.get("description") or it.get("category") or "",
+                category=normalize_category(it.get("category")),
+                metadata={"id": str(it.get("id"))},
+            ))
+        return out
+
+    # ── operations ────────────────────────────────────────────────────────
+    def score_outfit(self, items: List[dict]) -> float:
+        """Compatibility score in [0,1] for a set of items worn together."""
+        if len(items) < 2:
+            return 0.0
+        self._ensure_imports()
+        torch = self._torch
+        model = self._get_model("compatibility")
+        fitems = self._to_items(items)
+        Query = self._datatypes.FashionCompatibilityQuery
+        with torch.no_grad():
+            s = model.predict_score([Query(outfit=fitems)], use_precomputed_embedding=False)[0]
+        return float(s.detach().cpu())
+
+    def _score_batch(self, outfits: List[List[dict]], chunk: int = 32) -> List[float]:
+        self._ensure_imports()
+        torch = self._torch
+        model = self._get_model("compatibility")
+        Query = self._datatypes.FashionCompatibilityQuery
+        scores: List[float] = []
+        with torch.no_grad():
+            for i in range(0, len(outfits), chunk):
+                batch = outfits[i:i + chunk]
+                queries = [Query(outfit=self._to_items(o)) for o in batch]
+                out = model.predict_score(queries, use_precomputed_embedding=False)
+                scores.extend([float(x) for x in out.detach().cpu().flatten().tolist()])
+        return scores
+
+    def recommend_combinations(
+        self, items: List[dict], top_k: int = 5, max_candidates: int = 200,
+    ) -> List[dict]:
+        """
+        Assemble whole outfits from the user's OWN wardrobe and rank by CP score.
+
+        Strategy: bucket items by slot, then take the cartesian product across
+        the present slots (one item per slot), requiring at least a top+bottom
+        OR an all-body item. Cap the candidate set (sampled) to bound compute.
+        """
+        import random
+
+        by_slot: Dict[str, List[dict]] = {}
+        for it in items:
+            by_slot.setdefault(normalize_category(it.get("category")), []).append(it)
+
+        candidates: List[List[dict]] = []
+
+        def add_products(slot_lists: List[List[dict]]):
+            for combo in itertools.product(*slot_lists):
+                candidates.append(list(combo))
+                if len(candidates) >= max_candidates * 4:
+                    return
+
+        # Outfits built around top+bottom (+ optional outerwear/shoes/bag/acc)
+        if by_slot.get("tops") and by_slot.get("bottoms"):
+            optional = [by_slot[s] for s in ["outerwear", "shoes", "bags", "accessories"] if by_slot.get(s)]
+            add_products([by_slot["tops"], by_slot["bottoms"], *optional])
+        # Outfits built around an all-body item (+ optional layers/extras)
+        if by_slot.get("all-body"):
+            optional = [by_slot[s] for s in ["outerwear", "shoes", "bags", "accessories"] if by_slot.get(s)]
+            add_products([by_slot["all-body"], *optional])
+
+        if not candidates:
+            return []
+
+        # Sample down if we generated too many.
+        if len(candidates) > max_candidates:
+            candidates = random.sample(candidates, max_candidates)
+
+        scores = self._score_batch(candidates)
+        ranked = sorted(zip(candidates, scores), key=lambda x: x[1], reverse=True)[:top_k]
+        return [
+            {
+                "item_ids": [str(it.get("id")) for it in combo],
+                "categories": [normalize_category(it.get("category")) for it in combo],
+                "score": round(score, 4),
+            }
+            for combo, score in ranked
+        ]
+
+    def complete_outfit(
+        self, seed_items: List[dict], candidate_items: List[dict],
+        target_category: str = "", top_k: int = 5,
+    ) -> List[dict]:
+        """
+        Rank `candidate_items` by how well each complements the `seed_items`
+        partial outfit (Complementary Item Retrieval). Brute-force cosine since
+        a wardrobe is small.
+        """
+        if not seed_items or not candidate_items:
+            return []
+        self._ensure_imports()
+        torch = self._torch
+        model = self._get_model("complementary")
+        ComplQuery = self._datatypes.FashionComplementaryQuery
+
+        seed = self._to_items(seed_items)
+        cands = self._to_items(candidate_items)
+        with torch.no_grad():
+            q = model.embed_query(
+                [ComplQuery(outfit=seed, category=normalize_category(target_category) or "Unknown")],
+                use_precomputed_embedding=False,
+            )  # [1, D], normalized
+            cand_emb = model.embed_item(cands, use_precomputed_embedding=False)  # [N, D]
+            sims = torch.matmul(cand_emb, q.squeeze(0))  # [N]
+            sims = sims.detach().cpu().tolist()
+
+        ranked = sorted(zip(candidate_items, sims), key=lambda x: x[1], reverse=True)[:top_k]
+        return [
+            {
+                "item_id": str(it.get("id")),
+                "category": normalize_category(it.get("category")),
+                "score": round(float(score), 4),
+            }
+            for it, score in ranked
+        ]

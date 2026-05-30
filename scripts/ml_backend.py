@@ -1,0 +1,470 @@
+#!/usr/bin/env python3
+"""
+Unified ML Backend — runs on HOST with GPU/torch.
+Combines Wardrobe Helper and Video Vibe Review Server.
+
+Endpoints:
+  POST /wardrobe/embed        — embed a single image (FashionSigLIP)
+  POST /wardrobe/suggest      — score outfit combinations (StyleMatch + Integrity)
+  POST /wardrobe/suggest_random — generate random outfit combos and evaluate styles
+  POST /wardrobe/complete     — complete an outfit given a starting item
+  GET  /wardrobe/styles       — list style groups
+  POST /ai/video-vibe-check   — review video for vibe match
+  GET  /health
+
+Usage:
+    python scripts/ml_backend.py --host 0.0.0.0 --port 8010
+"""
+from __future__ import annotations
+
+import argparse
+import base64
+import io
+import logging
+import sys
+import time
+from pathlib import Path
+from typing import Optional
+
+# Path setup
+PROJECT_ROOT = Path(__file__).resolve().parents[1]
+for p in [
+    str(PROJECT_ROOT),
+    str(PROJECT_ROOT / "services/ai-service"),
+    str(PROJECT_ROOT / "fashn-vton/src"),
+    str(PROJECT_ROOT / "outfit-transformer"),
+]:
+    if p not in sys.path:
+        sys.path.insert(0, p)
+
+from fastapi import FastAPI, HTTPException, File, Form, UploadFile
+from fastapi.middleware.cors import CORSMiddleware
+from pydantic import BaseModel
+import uvicorn
+import numpy as np
+from PIL import Image, ImageOps
+
+logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
+logger = logging.getLogger("ml.backend")
+
+app = FastAPI(title="WardrobeAware ML Backend", version="1.0")
+app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_methods=["*"], allow_headers=["*"])
+
+# ── Lazy engine ──────────────────────────────────────────────────────────────
+_engine = None
+
+def get_engine():
+    global _engine
+    if _engine is None:
+        from ai_svc.core.wardrobe_engine import WardrobeEngine
+        _engine = WardrobeEngine()
+        _engine._ensure_groups_loaded()
+        logger.info("WardrobeEngine ready")
+    return _engine
+
+
+# Outfit Transformer (Polyvore-trained recommender) — lazy, GPU-heavy.
+_ot_engine = None
+
+def get_ot_engine():
+    global _ot_engine
+    if _ot_engine is None:
+        from ai_svc.core.outfit_transformer_engine import OutfitTransformerEngine
+        _ot_engine = OutfitTransformerEngine()
+        logger.info("OutfitTransformerEngine ready (device=%s)", _ot_engine._device or "lazy")
+    return _ot_engine
+
+
+def _decode_b64_image(b64: str):
+    raw = base64.b64decode(b64)
+    return ImageOps.exif_transpose(Image.open(io.BytesIO(raw))).convert("RGB")
+
+
+def _items_with_images(items: list) -> list:
+    """Turn [{id, category, image_b64, description?}] into engine item dicts with PIL images."""
+    out = []
+    for it in items:
+        out.append({
+            "id": it.id,
+            "category": it.category,
+            "description": getattr(it, "description", None),
+            "image": _decode_b64_image(it.image_b64),
+        })
+    return out
+
+# ── Schemas ──────────────────────────────────────────────────────────────────
+class EmbedRequest(BaseModel):
+    image_b64: str
+
+class EmbedResponse(BaseModel):
+    embedding: list[float]
+    elapsed_ms: float
+
+class ItemIn(BaseModel):
+    id: str
+    label: str
+    embedding: list[float]
+
+class SuggestRequest(BaseModel):
+    items: list[ItemIn]
+    target_style: str
+    top_k: int = 5
+
+class SuggestRandomRequest(BaseModel):
+    items: list[ItemIn]
+    top_k_per_style: int = 2
+
+class SuggestCompleteRequest(BaseModel):
+    items: list[ItemIn]
+    fixed_item_id: str
+    top_k_per_style: int = 2
+
+class SuggestResponse(BaseModel):
+    target_style: str
+    suggestions: list[dict]
+    elapsed_ms: float
+
+class SuggestRandomResponse(BaseModel):
+    suggestions: list[dict]
+    elapsed_ms: float
+
+# ── Outfit Transformer schemas ───────────────────────────────────────────────
+class OTItem(BaseModel):
+    id: str
+    category: str = ""
+    image_b64: str
+    description: Optional[str] = None
+
+class OTScoreRequest(BaseModel):
+    items: list[OTItem]
+
+class OTScoreResponse(BaseModel):
+    score: float
+    elapsed_ms: float
+
+class OTRecommendRequest(BaseModel):
+    items: list[OTItem]
+    top_k: int = 5
+
+class OTCompleteRequest(BaseModel):
+    seed_items: list[OTItem]
+    candidate_items: list[OTItem]
+    target_category: str = ""
+    top_k: int = 5
+
+class OTListResponse(BaseModel):
+    results: list[dict]
+    elapsed_ms: float
+
+# ── Endpoints ────────────────────────────────────────────────────────────────
+@app.get("/health")
+def health():
+    return {"status": "ok", "service": "ml-backend"}
+
+@app.get("/wardrobe/styles")
+def list_styles():
+    engine = get_engine()
+    groups = engine.get_style_groups()
+    return {"styles": groups, "count": len(groups)}
+
+@app.post("/wardrobe/embed", response_model=EmbedResponse)
+def embed_image(req: EmbedRequest):
+    t0 = time.perf_counter()
+    engine = get_engine()
+    try:
+        raw = base64.b64decode(req.image_b64)
+        pil = ImageOps.exif_transpose(Image.open(io.BytesIO(raw))).convert("RGB")
+    except Exception as exc:
+        raise HTTPException(400, f"Cannot decode image: {exc}")
+
+    try:
+        emb = engine.embed_image(pil)
+    except Exception as exc:
+        raise HTTPException(500, f"Embedding failed: {exc}")
+
+    return EmbedResponse(
+        embedding=emb.tolist(),
+        elapsed_ms=round((time.perf_counter() - t0) * 1000, 1),
+    )
+
+@app.post("/wardrobe/suggest", response_model=SuggestResponse)
+def suggest(req: SuggestRequest):
+    t0 = time.perf_counter()
+    engine = get_engine()
+    from ai_svc.core.wardrobe_engine import WardrobeItemInfo
+
+    items = [
+        WardrobeItemInfo(
+            id=item.id, label=item.label, name=item.id,
+            embedding=np.array(item.embedding, dtype=np.float32), image_url=""
+        ) for item in req.items
+    ]
+
+    suggestions = engine.suggest_outfits(items, req.target_style, top_k=req.top_k)
+    results = [
+        {
+            "item_ids": [i.id for i in s.items],
+            "template": s.template,
+            "style_match_score": s.style_match_score,
+            "integrity_score": s.integrity_score,
+            "combined_score": s.combined_score,
+        } for s in suggestions
+    ]
+
+    return SuggestResponse(
+        target_style=req.target_style,
+        suggestions=results,
+        elapsed_ms=round((time.perf_counter() - t0) * 1000, 1),
+    )
+
+@app.post("/wardrobe/suggest_random", response_model=SuggestRandomResponse)
+def suggest_random(req: SuggestRandomRequest):
+    t0 = time.perf_counter()
+    engine = get_engine()
+    from ai_svc.core.wardrobe_engine import WardrobeItemInfo
+
+    items = [
+        WardrobeItemInfo(
+            id=item.id, label=item.label, name=item.id,
+            embedding=np.array(item.embedding, dtype=np.float32), image_url=""
+        ) for item in req.items
+    ]
+
+    suggestions = engine.suggest_random_outfits(items, top_k_per_style=req.top_k_per_style)
+    results = [
+        {
+            "item_ids": [i.id for i in s.items],
+            "template": s.template,
+            "style": getattr(s, 'best_style', 'unknown'),
+            "style_match_score": s.style_match_score,
+            "integrity_score": s.integrity_score,
+            "combined_score": s.combined_score,
+        } for s in suggestions
+    ]
+
+    return SuggestRandomResponse(
+        suggestions=results,
+        elapsed_ms=round((time.perf_counter() - t0) * 1000, 1),
+    )
+
+@app.post("/wardrobe/complete", response_model=SuggestRandomResponse)
+def complete_outfit(req: SuggestCompleteRequest):
+    t0 = time.perf_counter()
+    engine = get_engine()
+    from ai_svc.core.wardrobe_engine import WardrobeItemInfo
+
+    items = [
+        WardrobeItemInfo(
+            id=item.id, label=item.label, name=item.id,
+            embedding=np.array(item.embedding, dtype=np.float32), image_url=""
+        ) for item in req.items
+    ]
+
+    suggestions = engine.suggest_random_outfits(items, top_k_per_style=req.top_k_per_style, fixed_item_id=req.fixed_item_id)
+    results = [
+        {
+            "item_ids": [i.id for i in s.items],
+            "template": s.template,
+            "style": getattr(s, 'best_style', 'unknown'),
+            "style_match_score": s.style_match_score,
+            "integrity_score": s.integrity_score,
+            "combined_score": s.combined_score,
+        } for s in suggestions
+    ]
+
+    return SuggestRandomResponse(
+        suggestions=results,
+        elapsed_ms=round((time.perf_counter() - t0) * 1000, 1),
+    )
+
+# ── Outfit Transformer endpoints (Polyvore-trained recommender) ──────────────
+@app.post("/wardrobe/ot/score", response_model=OTScoreResponse)
+def ot_score(req: OTScoreRequest):
+    t0 = time.perf_counter()
+    eng = get_ot_engine()
+    try:
+        items = _items_with_images(req.items)
+        score = eng.score_outfit(items)
+    except Exception as exc:
+        logger.exception("ot_score failed")
+        raise HTTPException(500, f"Outfit Transformer score failed: {exc}")
+    return OTScoreResponse(score=score, elapsed_ms=round((time.perf_counter() - t0) * 1000, 1))
+
+
+@app.post("/wardrobe/ot/recommend", response_model=OTListResponse)
+def ot_recommend(req: OTRecommendRequest):
+    """Best whole outfits assembled from the user's OWN wardrobe items."""
+    t0 = time.perf_counter()
+    eng = get_ot_engine()
+    try:
+        items = _items_with_images(req.items)
+        results = eng.recommend_combinations(items, top_k=req.top_k)
+    except Exception as exc:
+        logger.exception("ot_recommend failed")
+        raise HTTPException(500, f"Outfit Transformer recommend failed: {exc}")
+    return OTListResponse(results=results, elapsed_ms=round((time.perf_counter() - t0) * 1000, 1))
+
+
+@app.post("/wardrobe/ot/complete", response_model=OTListResponse)
+def ot_complete(req: OTCompleteRequest):
+    """Rank candidate items by how well they complete a partial outfit (CIR)."""
+    t0 = time.perf_counter()
+    eng = get_ot_engine()
+    try:
+        seed = _items_with_images(req.seed_items)
+        cands = _items_with_images(req.candidate_items)
+        results = eng.complete_outfit(seed, cands, target_category=req.target_category, top_k=req.top_k)
+    except Exception as exc:
+        logger.exception("ot_complete failed")
+        raise HTTPException(500, f"Outfit Transformer complete failed: {exc}")
+    return OTListResponse(results=results, elapsed_ms=round((time.perf_counter() - t0) * 1000, 1))
+
+
+@app.post("/ai/video-vibe-check")
+async def video_vibe_check(
+    video: UploadFile = File(...),
+    requested_vibe: str = Form(...),
+    include_vlm: bool = Form(True),
+    frame_count: int = Form(3),
+):
+    if not video.content_type or not video.content_type.startswith("video/"):
+        raise HTTPException(400, "File must be a video")
+    raw = await video.read()
+    if not raw:
+        raise HTTPException(400, "Video file is empty")
+        
+    from pipeline.inference.video_vibe_review import review_video_file
+    return review_video_file(
+        raw,
+        filename=video.filename or "outfit.mp4",
+        requested_vibe=requested_vibe,
+        include_vlm=include_vlm,
+        frame_count=max(1, min(frame_count, 5)),
+    )
+
+
+class TryOnRequest(BaseModel):
+    person_image_b64: str
+    garment_image_b64: str
+    category: str
+
+
+_tryon_pipeline = None
+
+
+def get_tryon_pipeline():
+    global _tryon_pipeline
+    if _tryon_pipeline is not None:
+        return _tryon_pipeline
+
+    try:
+        import os
+        from fashn_vton import TryOnPipeline
+        weights_dir = str(PROJECT_ROOT / "fashn-vton" / "weights")
+        if not os.path.exists(weights_dir):
+            os.makedirs(weights_dir, exist_ok=True)
+            logger.warning("fashn-vton weights directory does not exist or is empty at %s", weights_dir)
+            return None
+
+        # Verify safetensors exist
+        if not os.path.exists(os.path.join(weights_dir, "model.safetensors")):
+            logger.warning("model.safetensors not found in weights directory %s", weights_dir)
+            return None
+
+        _tryon_pipeline = TryOnPipeline(weights_dir=weights_dir)
+        logger.info("FASHN VTON TryOnPipeline successfully initialized!")
+        return _tryon_pipeline
+    except Exception as exc:
+        logger.warning("Could not initialize FASHN VTON pipeline: %s. Using fallback mock try-on.", exc)
+        return None
+
+
+def run_mock_tryon(person_img: Image.Image, garment_img: Image.Image, category: str) -> Image.Image:
+    person_w, person_h = person_img.size
+
+    if category == "tops":
+        gw = max(1, int(person_w * 0.5))
+        gh = max(1, int(person_h * 0.45))
+        pos_x = int((person_w - gw) / 2)
+        pos_y = int(person_h * 0.2)
+    elif category == "bottoms":
+        gw = max(1, int(person_w * 0.5))
+        gh = max(1, int(person_h * 0.45))
+        pos_x = int((person_w - gw) / 2)
+        pos_y = int(person_h * 0.5)
+    else:  # one-pieces / dress
+        gw = max(1, int(person_w * 0.55))
+        gh = max(1, int(person_h * 0.65))
+        pos_x = int((person_w - gw) / 2)
+        pos_y = int(person_h * 0.2)
+
+    g_resized = garment_img.resize((gw, gh), Image.Resampling.LANCZOS)
+    
+    # Simple blend: paste a semi-transparent version
+    result = person_img.copy()
+
+    # Create canvas for transparency paste
+    g_canvas = Image.new("RGBA", person_img.size, (0, 0, 0, 0))
+    g_canvas.paste(g_resized.convert("RGBA"), (pos_x, pos_y))
+
+    # Blend overlay
+    result = Image.alpha_composite(result.convert("RGBA"), g_canvas)
+
+    # Add text banner
+    from PIL import ImageDraw
+    draw = ImageDraw.Draw(result)
+    draw.rectangle([10, 10, 200, 32], fill=(168, 85, 247, 200))  # purple
+    draw.text((15, 13), "TRY-ON PREVIEW (MOCK)", fill=(255, 255, 255, 255))
+
+    return result.convert("RGB")
+
+
+@app.post("/ai/try-on")
+def try_on(req: TryOnRequest):
+    t0 = time.perf_counter()
+    try:
+        person_bytes = base64.b64decode(req.person_image_b64)
+        person_img = Image.open(io.BytesIO(person_bytes)).convert("RGB")
+
+        garment_bytes = base64.b64decode(req.garment_image_b64)
+        garment_img = Image.open(io.BytesIO(garment_bytes)).convert("RGB")
+    except Exception as exc:
+        raise HTTPException(400, f"Cannot decode images: {exc}")
+
+    pipeline = get_tryon_pipeline()
+    if pipeline is not None:
+        try:
+            result = pipeline(
+                person_image=person_img,
+                garment_image=garment_img,
+                category=req.category,
+            )
+            out_img = result.images[0]
+            logger.info("TryOnModel inference succeeded")
+        except Exception as exc:
+            logger.warning("TryOnModel inference failed: %s. Falling back to mock.", exc)
+            out_img = run_mock_tryon(person_img, garment_img, req.category)
+    else:
+        out_img = run_mock_tryon(person_img, garment_img, req.category)
+
+    # Encode output to base64
+    out_buf = io.BytesIO()
+    out_img.save(out_buf, "JPEG", quality=90)
+    out_b64 = base64.b64encode(out_buf.getvalue()).decode("utf-8")
+
+    return {
+        "image_b64": out_b64,
+        "elapsed_ms": round((time.perf_counter() - t0) * 1000, 1),
+    }
+
+def main() -> int:
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--host", default="0.0.0.0")
+    parser.add_argument("--port", type=int, default=8010)
+    args = parser.parse_args()
+    logger.info("ML Backend starting on %s:%d", args.host, args.port)
+    uvicorn.run(app, host=args.host, port=args.port, log_level="info")
+    return 0
+
+if __name__ == "__main__":
+    raise SystemExit(main())
