@@ -1,75 +1,100 @@
 # HANDOFF.md
 
 ## Current State
-- **Branch**: `feature/wardrobe-compat-eval`
-- **Base**: updated `main` after PR #41 squash merge (`cecda2b feat: async wardrobe AI processing with MinIO`).
-- **Focus**: Wardrobe compatibility quality evaluation. No user-facing endpoint, frontend, battle, auth, feed, or social behavior was changed.
-- **Runtime**:
-  - Docker services are healthy through compose: gateway, user-service, content-service, league-service, ai-service, MinIO.
-  - Real Outfit Transformer runs from `C:\Users\Yusuf\anaconda3\envs\fc_clean_env\python.exe`.
-  - `OUTFIT_TRANSFORMER_DIR=C:\Users\Yusuf\Desktop\vibe-app\outfit-transformer`.
-  - Polyvore data path: `C:\Users\Yusuf\Desktop\projects\WardrobeAware\data\polyvore_outfits`.
-  - Real Polyvore index exists at `precomputed_ot` with backend `outfit_transformer`, embedding dim `128`.
+- **Branch**: `feature/wardrobe-ranking-v2`
+- **Base**: rebasing onto current `origin/main`, which already includes eval PR #42 (`feat(ai-svc): add wardrobe compatibility eval tool`).
+- **Focus**: Runtime wardrobe ranking v2 for `Uyum Skoru`, `Kombin AI`, `Dolaptan AI`, and `Katalog AI`.
+- **Scope**: AI wardrobe ranking only. No battle/auth/feed/social behavior changed in this PR.
 
-## Completed (This Session)
-1. Created `feature/wardrobe-compat-eval` from fresh `main`.
-2. Added `scripts/eval_wardrobe_compat.py`, a local evaluation tool for:
-   - Polyvore real outfit vs same-slot/gender mismatched outfit compatibility.
-   - Polyvore fill-in-the-blank complementary retrieval ranking.
-   - CSV/JSON/HTML artifacts under ignored `logs/wardrobe_eval/`.
-3. Verified the script in lightweight smoke mode for parser/report generation only.
-4. Ran real Outfit Transformer baseline evaluations with `fc_clean_env`.
-5. Left existing wardrobe API/frontend behavior untouched.
+## Completed
+1. Eval tool is already on `main` via PR #42:
+   - `scripts/eval_wardrobe_compat.py`
+   - Polyvore compatibility and fill-in-the-blank metrics.
+2. Ranking v2 branch adds:
+   - `services/ai-service/ai_svc/core/wardrobe_ranking.py`
+   - `tests/test_wardrobe_ranking.py`
+3. Runtime wardrobe endpoints now include ranking v2 breakdown:
+   - `/ai/wardrobe/score`
+   - `/ai/wardrobe/recommend`
+   - `/ai/wardrobe/fill-slot`
+   - `/ai/wardrobe/recommend/polyvore`
+4. Existing clients can still read `score`; new debug fields are additive:
+   - `ot_score`
+   - `slot_score`
+   - `style_score`
+   - `gender_score`
+   - `color_score`
+   - `confidence`
+   - `ranking_version`
 
-## Evaluation Results
-- `disjoint/valid`, compatibility, `limit=300`:
-  - positive mean: `0.90532`
-  - negative mean: `0.086284`
-  - mean margin: `0.819035`
-  - pairwise accuracy: `0.976667`
-  - artifacts: `logs/wardrobe_eval/20260531-015255_compatibility_disjoint_valid_outfit_transformer/`
-- `nondisjoint/valid`, compatibility, `limit=300`:
-  - positive mean: `0.80477`
-  - negative mean: `0.117443`
-  - mean margin: `0.687327`
-  - pairwise accuracy: `0.916667`
-  - artifacts: `logs/wardrobe_eval/20260531-015529_compatibility_nondisjoint_valid_outfit_transformer/`
-- `disjoint/valid`, fill-in-the-blank, `limit=300`:
-  - top-1 accuracy: `0.626667`
-  - top-2 accuracy: `0.836667`
-  - MRR: `0.781944`
-  - gender leak rate: `0.0`
-  - artifacts: `logs/wardrobe_eval/20260531-015810_fill_blank_disjoint_valid_outfit_transformer/`
+## Ranking v2 Behavior
+- Final `score` combines:
+  - `55%` Outfit Transformer score.
+  - `20%` slot completeness.
+  - `15%` VLM style tag fit.
+  - `5%` gender consistency.
+  - `5%` color harmony.
+- `ot_score` preserves the raw model score for debugging.
+- `Kombin AI` and catalog completion return at most 3 ranked alternatives.
+- Catalog suggestions keep the existing gender-filtered flow; ranking v2 adds breakdown and confidence.
 
 ## Verification
-- `python -m compileall scripts\eval_wardrobe_compat.py` -> passed.
-- `ruff check services/user-service/user_svc/ services/content-service/content_svc/ services/league-service/league_svc/ services/ai-service/ai_svc/ services/user-service/main.py services/content-service/main.py services/league-service/main.py services/ai-service/main.py scripts/eval_wardrobe_compat.py --select E,F,W --ignore E501` -> passed.
-- Lightweight smoke:
-  - `python scripts\eval_wardrobe_compat.py --polyvore-dir C:\Users\Yusuf\Desktop\projects\WardrobeAware\data\polyvore_outfits --split disjoint --subset valid --limit 5 --backend lightweight --allow-lightweight-smoke --html-samples 2` -> passed.
-  - `python scripts\eval_wardrobe_compat.py --polyvore-dir C:\Users\Yusuf\Desktop\projects\WardrobeAware\data\polyvore_outfits --fill-blank --split disjoint --subset valid --limit 5 --backend lightweight --allow-lightweight-smoke --html-samples 2` -> passed.
-- Real OT baseline:
-  - `C:\Users\Yusuf\anaconda3\envs\fc_clean_env\python.exe scripts\eval_wardrobe_compat.py --polyvore-dir C:\Users\Yusuf\Desktop\projects\WardrobeAware\data\polyvore_outfits --split disjoint --subset valid --limit 300 --backend outfit_transformer --html-samples 20` -> passed.
-  - `C:\Users\Yusuf\anaconda3\envs\fc_clean_env\python.exe scripts\eval_wardrobe_compat.py --polyvore-dir C:\Users\Yusuf\Desktop\projects\WardrobeAware\data\polyvore_outfits --split nondisjoint --subset valid --limit 300 --backend outfit_transformer --html-samples 20` -> passed.
-  - `C:\Users\Yusuf\anaconda3\envs\fc_clean_env\python.exe scripts\eval_wardrobe_compat.py --polyvore-dir C:\Users\Yusuf\Desktop\projects\WardrobeAware\data\polyvore_outfits --fill-blank --split disjoint --subset valid --limit 300 --backend outfit_transformer --html-samples 20` -> passed.
-- Regression:
-  - `pytest tests/test_gateway_routes.py tests/test_auth_flow.py tests/test_battle_flow.py tests/test_production.py -v --tb=short` -> `76 passed`.
+- `python -m compileall services\ai-service\ai_svc\routers\wardrobe.py services\ai-service\ai_svc\core\wardrobe_ranking.py tests\test_wardrobe_ranking.py` -> passed.
+- `ruff check services\ai-service\ai_svc\routers\wardrobe.py services\ai-service\ai_svc\core\wardrobe_ranking.py tests\test_wardrobe_ranking.py --select E,F,W --ignore E501` -> passed.
+- `pytest tests\test_wardrobe_ranking.py -v --tb=short` -> `3 passed`.
+- Full service ruff command -> passed.
+- `git diff --check` -> passed, only CRLF warnings.
+- `docker compose up -d --build ai-service gateway` -> passed; services healthy.
+- `pytest tests/test_gateway_routes.py tests/test_auth_flow.py tests/test_battle_flow.py tests/test_production.py tests/test_wardrobe_ranking.py -v --tb=short` -> `79 passed`.
+- Gateway fallback smoke with synthetic top/pants/feet:
+  - `/users/wardrobe/items` upload -> 201 for all 3 items.
+  - async callbacks completed all 3 items.
+  - `/ai/wardrobe/score` -> 200 with ranking v2 breakdown.
+  - `/ai/wardrobe/recommend` -> 200 with ranking v2 breakdown.
+  - `/ai/wardrobe/fill-slot?source=wardrobe` -> 200 with ranking v2 breakdown.
+- Real host ML helper smoke:
+  - Started `scripts/ml_backend.py` from `fc_clean_env` on `localhost:8010`.
+  - Helper `/health` -> 200.
+  - Direct helper `/wardrobe/ot/score` -> 200, score `0.9900`.
+  - Direct helper `/wardrobe/ot/recommend` -> 200.
+  - Direct helper `/wardrobe/ot/complete` -> 200.
+  - Gateway `/ai/wardrobe/score` -> 200 with `backend=ranking_v2`, `ot_score=0.996`, `confidence=high`.
+  - Gateway `/ai/wardrobe/recommend` -> 200 with suggestion `backend=outfit_transformer`.
+  - Gateway `/ai/wardrobe/fill-slot?source=wardrobe` -> 200 with `backend=ranking_v2`.
+  - Gateway `/ai/wardrobe/fill-slot?source=polyvore` -> 200, returned 3 catalog shoe alternatives.
+  - Gateway `/ai/wardrobe/recommend/polyvore` -> 200, returned 3 catalog shoe alternatives.
+  - First async upload pass took longer than 20s because embedding/VLM models were warming up; after callbacks completed, endpoints worked normally.
+- GitHub Actions on PR #43 were green before `main` advanced with PR #42. Rebase is being used to clear the PR conflict.
+
+## Manual UX Issues Reported By Yusuf
+1. Wardrobe cards show segmented/cutout images; user should see the original uploaded image or a cleaner display fallback.
+2. Tapping an item and asking for outfit suggestions sometimes returns cards where some selected/required products do not visually appear.
+3. AI-generated item metadata should be visible from the item detail UI, not only hidden in backend fields.
+4. Users should be able to set/rename their own item names.
+5. `Dolaptan AI` can say item not found or no suitable piece, while `Katalog AI` may still show wardrobe-related results; behavior needs a clearer source contract.
+6. `Kombin Olustur` needs a stronger product flow: user should select pieces manually, ask AI to fill missing slots, see compatibility score, then save.
+7. Virtual try-on currently errors with "product not found in wardrobe"; defer after the recommendation/wardrobe UX pass.
 
 ## Next Steps
-1. Yusuf should open the three `failures.html` files and visually inspect hard failures/high scores:
-   - `logs/wardrobe_eval/20260531-015255_compatibility_disjoint_valid_outfit_transformer/failures.html`
-   - `logs/wardrobe_eval/20260531-015529_compatibility_nondisjoint_valid_outfit_transformer/failures.html`
-   - `logs/wardrobe_eval/20260531-015810_fill_blank_disjoint_valid_outfit_transformer/failures.html`
-2. If the report format is useful, commit and push this branch, then open a small PR for the eval tool.
-3. Next branch should improve runtime recommendation ranking in the app by combining:
-   - OT compatibility score
-   - slot completeness
-   - gender filter
-   - VLM style tag fit
-   - color harmony as a weak signal
-4. If fill-in-the-blank top-1 is not enough for product UX, prefer showing top-2/top-3 alternatives rather than pretending the first answer is always certain.
+1. Finish rebase of PR #43 onto current `origin/main`, rerun lint/tests, push with lease, and let CI turn green again.
+2. If CI is green, merge PR #43.
+3. Open a new branch for wardrobe UX/product fixes instead of adding them to #43:
+   - Suggested branch: `feature/wardrobe-composer-ux`
+4. Prioritize the next branch in this order:
+   - Original image display and item detail/editing.
+   - Fix source contract for `Dolaptan AI` vs `Katalog AI`.
+   - Redesign `Kombin Olustur` as manual selection + AI fill + score + save.
+   - Defer virtual try-on until wardrobe item identity/media handling is stable.
 
 ## Notes
-- Base Python does not have the real Outfit Transformer dependencies; real quality eval must use `fc_clean_env`.
-- Lightweight mode is only a smoke test. Its numbers should not be used as fashion-quality evidence.
-- `logs/wardrobe_eval/` is ignored by git, so generated HTML/CSV/JSON artifacts are local only.
-- `tc-session.json` is local-only and ignored by git; it was updated for LLM handoff continuity.
+- This branch does not train or fine-tune any model.
+- Raw model quality looked good in eval; ranking v2 improves product ranking and interpretability.
+- Smoke test account:
+  - `ranking_smoke_p9tc7v@example.com`
+  - `Test1234!`
+- Real OT smoke account:
+  - `ot_smoke_w3yy44@example.com`
+  - `Test1234!`
+- Host ML helper log:
+  - `logs/ml_backend_ranking_v2.log`
+- `tc-session.json` is local-only and ignored by git; update it when continuing long wardrobe-AI work across LLMs.
