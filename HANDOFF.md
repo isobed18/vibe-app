@@ -52,6 +52,7 @@
   - `/ai/wardrobe/score` -> 200 with ranking v2 breakdown.
   - `/ai/wardrobe/recommend` -> 200 with ranking v2 breakdown.
   - `/ai/wardrobe/fill-slot?source=wardrobe` -> 200 with ranking v2 breakdown.
+  - Host ML helper was not running, so smoke verified `vlm_tag_fallback` path rather than real OT path.
 - Real host ML helper smoke:
   - Started `scripts/ml_backend.py` from `fc_clean_env` on `localhost:8010`.
   - Helper `/health` -> 200.
