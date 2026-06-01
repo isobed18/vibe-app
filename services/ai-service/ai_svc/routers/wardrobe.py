@@ -31,6 +31,7 @@ from ai_svc.core.wardrobe_engine import (
     WardrobeItemInfo,
     get_wardrobe_engine,
 )
+from ai_svc.core.wardrobe_ranking import catalog_ranking_v2, label_matches_slot, merge_ranking_v2, ranking_v2_breakdown
 from ai_svc.database import get_db
 from ai_svc.models.wardrobe import OutfitReaction, WardrobeItem, TryOnUsage, SavedOutfit
 from pydantic import BaseModel as _BaseModel
@@ -59,13 +60,13 @@ FALLBACK_OUTFIT_TEMPLATES = [
 ]
 
 FALLBACK_SLOT_ALIASES = {
-    "top": {"top"},
-    "pants": {"pants"},
-    "skirt": {"skirt"},
-    "shorts": {"shorts"},
-    "dress": {"dress"},
-    "feet": {"feet"},
-    "bag": {"bag"},
+    "top": {"top", "tops", "shirt", "t-shirt", "tee", "blouse", "sweater", "hoodie"},
+    "pants": {"pants", "bottoms", "trousers", "jeans"},
+    "skirt": {"skirt", "bottoms"},
+    "shorts": {"shorts", "bottoms"},
+    "dress": {"dress", "all-body", "jumpsuit", "one-piece"},
+    "feet": {"feet", "shoes", "shoe", "sneakers", "boots", "heels"},
+    "bag": {"bag", "bags", "handbag", "backpack"},
     "jacket": {"jacket", "coat"},
     "coat": {"coat", "jacket"},
 }
@@ -222,7 +223,7 @@ def _item_style_tags(item: WardrobeItemInfo) -> list[str]:
 
 
 def _label_matches_slot(label: str, slot: str) -> bool:
-    return (label or "").strip().lower() in FALLBACK_SLOT_ALIASES.get(slot, {slot})
+    return label_matches_slot(label, slot)
 
 
 def _fallback_style_name(combo: list[WardrobeItemInfo], target_style: Optional[str]) -> str:
@@ -269,7 +270,7 @@ def _fallback_combo_scores(combo: list[WardrobeItemInfo], target_style: Optional
 
 def _serialize_fallback_outfit(combo: list[WardrobeItemInfo], template: list[str], target_style: Optional[str]) -> dict:
     style, style_match, integrity, combined = _fallback_combo_scores(combo, target_style)
-    return {
+    payload = {
         "outfit_hash": _outfit_hash([item.id for item in combo]),
         "style": style,
         "items": [
@@ -280,9 +281,15 @@ def _serialize_fallback_outfit(combo: list[WardrobeItemInfo], template: list[str
         "style_match_score": style_match,
         "integrity_score": integrity,
         "combined_score": combined,
-        "score": combined,
         "backend": "vlm_tag_fallback",
     }
+    return merge_ranking_v2(
+        payload,
+        combo,
+        ot_score=combined,
+        target_style=target_style,
+        backend="vlm_tag_fallback",
+    )
 
 
 def _fallback_outfit_suggestions(
@@ -345,17 +352,24 @@ def _fallback_fill_slot_suggestions(
     for item in candidate_rows:
         if item.id in seed_ids or not _label_matches_slot(item.label, slot):
             continue
-        _, style_match, integrity, combined = _fallback_combo_scores([*seed_rows, item])
-        out.append({
+        combo = [*seed_rows, item]
+        _, style_match, integrity, combined = _fallback_combo_scores(combo)
+        payload = {
             "id": item.id,
             "label": item.label,
             "name": item.name,
             "image_url": item.image_url,
-            "score": combined,
             "style_match_score": style_match,
             "integrity_score": integrity,
             "backend": "vlm_tag_fallback",
-        })
+        }
+        out.append(merge_ranking_v2(
+            payload,
+            combo,
+            ot_score=combined,
+            target_slot=slot,
+            backend="vlm_tag_fallback",
+        ))
     out.sort(key=lambda item: item["score"], reverse=True)
     return out[:top_k]
 
@@ -1049,16 +1063,18 @@ def recommend_outfits_ot(
     every returned outfit is guaranteed to include that item.
     """
     items = _fetch_user_wardrobe(user_id)
+    user_gender = _fetch_user_gender(user_id)
+    result_limit = min(top_k, 3)
     if len(items) < 2:
         raise HTTPException(400, "Öneri için dolabınızda en az 2 ürün olmalı.")
     if item_id and not any(i.id == item_id for i in items):
         raise HTTPException(404, "Ürün dolabınızda bulunamadı.")
     t0 = time.perf_counter()
-    payload = {"items": _ot_items_payload(user_id, items), "top_k": top_k}
+    payload = {"items": _ot_items_payload(user_id, items), "top_k": max(result_limit, 3)}
     if item_id:
         payload["fixed_item_id"] = item_id
     if len(payload["items"]) < 2:
-        fallback = _fallback_outfit_suggestions(items, top_k=top_k, fixed_item_id=item_id)
+        fallback = _fallback_outfit_suggestions(items, top_k=result_limit, fixed_item_id=item_id)
         if fallback:
             return {
                 "recommendations": fallback,
@@ -1071,7 +1087,7 @@ def recommend_outfits_ot(
     try:
         data = _ot_helper_post("/wardrobe/ot/recommend", payload)
     except HTTPException as exc:
-        fallback = _fallback_outfit_suggestions(items, top_k=top_k, fixed_item_id=item_id)
+        fallback = _fallback_outfit_suggestions(items, top_k=result_limit, fixed_item_id=item_id)
         if fallback:
             return {
                 "recommendations": fallback,
@@ -1085,16 +1101,20 @@ def recommend_outfits_ot(
     by_id = {i.id: i for i in items}
     results = []
     for r in data.get("results", []):
-        results.append({
-            "score": r.get("score"),
+        combo = [by_id[iid] for iid in r.get("item_ids", []) if iid in by_id]
+        if len(combo) < 2:
+            continue
+        results.append(merge_ranking_v2({
             "items": [
-                {"id": iid, "label": by_id[iid].label, "name": by_id[iid].name,
-                 "image_url": by_id[iid].image_url}
-                for iid in r.get("item_ids", []) if iid in by_id
+                {"id": item.id, "label": item.label, "name": item.name, "image_url": item.image_url}
+                for item in combo
             ],
-        })
+            "backend": "outfit_transformer",
+        }, combo, ot_score=r.get("score"), user_gender=user_gender))
+    results.sort(key=lambda item: item["score"], reverse=True)
+    results = results[:result_limit]
     return {"recommendations": results, "wardrobe_items": len(items),
-            "elapsed_ms": data.get("elapsed_ms")}
+            "backend": "ranking_v2", "elapsed_ms": data.get("elapsed_ms")}
 
 
 @router.get("/recommend/complete")
@@ -1186,10 +1206,19 @@ def recommend_from_polyvore(
     if not payload["seed_items"]:
         raise HTTPException(400, "Ürün görselleri okunamadı.")
     data = _ot_helper_post("/wardrobe/ot/complete-polyvore", payload)
+    suggestions = []
+    for r in data.get("results", []):
+        category = r.get("category") or target_category
+        suggestions.append({
+            **r,
+            **catalog_ranking_v2(r.get("score"), category, target_category or None),
+        })
+    suggestions.sort(key=lambda item: item["score"], reverse=True)
     return {
         "gender": gender,
         "seed_item_ids": seed_ids,
-        "suggestions": data.get("results", []),
+        "suggestions": suggestions[:min(top_k, 3)],
+        "backend": "ranking_v2",
         "elapsed_ms": data.get("elapsed_ms"),
     }
 
@@ -1221,6 +1250,7 @@ def fill_slot(
     source=wardrobe → from the user's own closet (FITB). source=polyvore → from
     the full catalog (CIR/KNN). Both ranked by the Outfit Transformer.
     """
+    result_limit = min(top_k, 3)
     seed_ids = [s.strip() for s in seed.split(",") if s.strip()]
     all_rows = _fetch_user_wardrobe(user_id)
     by_id = {i.id: i for i in all_rows}
@@ -1233,34 +1263,51 @@ def fill_slot(
         gender = _fetch_user_gender(user_id) or "female"
         data = _ot_helper_post("/wardrobe/ot/complete-polyvore", {
             "seed_items": seed_payload, "gender": gender,
-            "target_category": slot, "top_k": top_k,
+            "target_category": slot, "top_k": max(result_limit, 3),
         })
-        return {"source": "polyvore", "slot": slot, "suggestions": data.get("results", [])}
+        suggestions = []
+        for r in data.get("results", []):
+            category = r.get("category") or slot
+            suggestions.append({
+                **r,
+                **catalog_ranking_v2(r.get("score"), category, slot),
+            })
+        suggestions.sort(key=lambda item: item["score"], reverse=True)
+        return {"source": "polyvore", "slot": slot, "suggestions": suggestions[:result_limit],
+                "backend": "ranking_v2"}
 
     # wardrobe FITB: candidates = own items whose normalized slot matches.
     cand_rows = [i for i in all_rows if i.id not in seed_ids]
     cand_payload = _ot_items_payload(user_id, cand_rows)
     if not cand_payload:
-        fallback = _fallback_fill_slot_suggestions(seed_rows, cand_rows, slot, top_k)
+        fallback = _fallback_fill_slot_suggestions(seed_rows, cand_rows, slot, result_limit)
         if fallback:
             return {"source": "wardrobe", "slot": slot, "suggestions": fallback, "backend": "vlm_tag_fallback"}
         raise HTTPException(400, "Dolabında uygun parça yok.")
     try:
         data = _ot_helper_post("/wardrobe/ot/complete", {
             "seed_items": seed_payload, "candidate_items": cand_payload,
-            "target_category": slot, "top_k": top_k,
+            "target_category": slot, "top_k": max(result_limit, 3),
         })
     except HTTPException:
-        fallback = _fallback_fill_slot_suggestions(seed_rows, cand_rows, slot, top_k)
+        fallback = _fallback_fill_slot_suggestions(seed_rows, cand_rows, slot, result_limit)
         return {"source": "wardrobe", "slot": slot, "suggestions": fallback, "backend": "vlm_tag_fallback"}
     # Keep only results whose label matches the requested slot, enriched.
     out = []
     for r in data.get("results", []):
         it = by_id.get(r.get("item_id"))
         if it and _label_matches_slot(it.label, slot):
-            out.append({"id": it.id, "label": it.label, "name": it.name,
-                        "image_url": it.image_url, "score": r.get("score")})
-    return {"source": "wardrobe", "slot": slot, "suggestions": out}
+            combo = [*seed_rows, it]
+            out.append(merge_ranking_v2({
+                "id": it.id,
+                "label": it.label,
+                "name": it.name,
+                "image_url": it.image_url,
+                "backend": "outfit_transformer",
+            }, combo, ot_score=r.get("score"), target_slot=slot))
+    out.sort(key=lambda item: item["score"], reverse=True)
+    return {"source": "wardrobe", "slot": slot, "suggestions": out[:result_limit],
+            "backend": "ranking_v2"}
 
 
 @router.post("/score")
@@ -1277,25 +1324,26 @@ def score_outfit_endpoint(
     rows = [by_id[item_id] for item_id in body.item_ids if item_id in by_id]
     if len(rows) < 2:
         raise HTTPException(404, "Selected wardrobe items were not found.")
+    user_gender = _fetch_user_gender(user_id)
     payload_items = _gather_ot_items(user_id, body.item_ids, db)
     if len(payload_items) < 2:
         _, _, _, combined = _fallback_combo_scores(rows)
-        return {
-            "score": combined,
+        return merge_ranking_v2({
             "backend": "vlm_tag_fallback",
             "warning": "Item images could not be read; using VLM tag fallback.",
-        }
-        raise HTTPException(400, "Parça görselleri okunamadı.")
+        }, rows, ot_score=combined, user_gender=user_gender, backend="vlm_tag_fallback")
     try:
         data = _ot_helper_post("/wardrobe/ot/score", {"items": payload_items})
     except HTTPException as exc:
         _, _, _, combined = _fallback_combo_scores(rows)
-        return {
-            "score": combined,
+        return merge_ranking_v2({
             "backend": "vlm_tag_fallback",
             "warning": str(exc.detail),
-        }
-    return {"score": data.get("score"), "elapsed_ms": data.get("elapsed_ms")}
+        }, rows, ot_score=combined, user_gender=user_gender, backend="vlm_tag_fallback")
+    return merge_ranking_v2({
+        "elapsed_ms": data.get("elapsed_ms"),
+        "backend": "ranking_v2",
+    }, rows, ot_score=data.get("score"), user_gender=user_gender)
 
 
 @router.post("/outfits", status_code=201)
@@ -1309,9 +1357,17 @@ def save_outfit(
         raise HTTPException(400, "Kombin için en az 2 parça gerekli.")
     score = None
     try:
+        all_rows = _fetch_user_wardrobe(user_id)
+        by_id = {item.id: item for item in all_rows}
+        rows = [by_id[item_id] for item_id in body.item_ids if item_id in by_id]
         payload_items = _gather_ot_items(user_id, body.item_ids, db)
         if len(payload_items) >= 2:
-            score = _ot_helper_post("/wardrobe/ot/score", {"items": payload_items}).get("score")
+            raw_score = _ot_helper_post("/wardrobe/ot/score", {"items": payload_items}).get("score")
+            score = ranking_v2_breakdown(
+                rows,
+                ot_score=raw_score,
+                user_gender=_fetch_user_gender(user_id),
+            )["score"]
     except Exception:
         pass  # save even if scoring fails
     outfit = SavedOutfit(
