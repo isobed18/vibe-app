@@ -10,7 +10,7 @@ AI_SERVICE = PROJECT_ROOT / "services" / "ai-service"
 if str(AI_SERVICE) not in sys.path:
     sys.path.insert(0, str(AI_SERVICE))
 
-from ai_svc.core.wardrobe_ranking import catalog_ranking_v2, ranking_v2_breakdown  # noqa: E402
+from ai_svc.core.wardrobe_ranking import catalog_ranking_v2, label_matches_slot, ranking_v2_breakdown  # noqa: E402
 
 
 def item(label: str, tags: list[str] | None = None, colors: list[str] | None = None):
@@ -68,3 +68,9 @@ def test_catalog_ranking_keeps_raw_model_score_as_ot_score():
     assert result["slot_score"] == 1.0
     assert result["confidence"] == "high"
     assert result["score"] > result["ot_score"]
+
+
+def test_bottom_slot_accepts_pants_skirt_and_shorts():
+    assert label_matches_slot("pants", "pants")
+    assert label_matches_slot("skirt", "pants")
+    assert label_matches_slot("shorts", "pants")

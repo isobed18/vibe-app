@@ -120,6 +120,8 @@ export const wardrobeApi = {
   list: () => api.get("/users/wardrobe/items"),
   addItem: (formData: FormData) =>
     api.post("/users/wardrobe/items", formData, { headers: { "Content-Type": "multipart/form-data" }, timeout: 150000 }),
+  updateItem: (id: string, data: { name?: string; label?: string }) =>
+    api.patch(`/users/wardrobe/items/${id}`, data),
   deleteItem: (id: string) => api.delete(`/users/wardrobe/items/${id}`),
   styles: () => api.get("/ai/wardrobe/styles"),
   suggest: (top_k_per_style = 2) =>
@@ -128,9 +130,9 @@ export const wardrobeApi = {
     api.get("/ai/wardrobe/suggest/style", { params: { target_style, top_k }, timeout: 90000 }),
   complete: (item_id: string, top_k_per_style = 2) =>
     api.get("/ai/wardrobe/complete", { params: { item_id, top_k_per_style }, timeout: 45000 }),
-  recommendOutfits: (top_k = 5, item_id?: string) =>
+  recommendOutfits: (top_k = 5, item_id?: string, target_style?: string) =>
     api.get("/ai/wardrobe/recommend", {
-      params: { top_k, ...(item_id ? { item_id } : {}) },
+      params: { top_k, ...(item_id ? { item_id } : {}), ...(target_style ? { target_style } : {}) },
       timeout: 90000,
     }),
   completeLook: (item_id: string, top_k = 5) =>

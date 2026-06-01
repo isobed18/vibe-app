@@ -30,8 +30,14 @@ class AIResultPayload(BaseModel):
     name: str
     dominant_colors: list[str]
     style_tags: list[str]
-    embedding_blob: Optional[str]  # Base64 string for the embedding
+    embedding_blob: Optional[str] = None  # Base64 string for the embedding
     status: str
+    processed_object_key: Optional[str] = None
+
+
+class UpdateWardrobeItemPayload(BaseModel):
+    name: Optional[str] = None
+    label: Optional[str] = None
 
 def _trigger_ai_processing(item_id: str, s3_url: str, remove_bg: bool, submitted_label: str, name: str, user_id: str):
     """Background task to trigger ai-service processing."""
@@ -65,10 +71,24 @@ def _trigger_ai_processing(item_id: str, s3_url: str, remove_bg: bool, submitted
         finally:
             db.close()
 
+def _media_url_for_key(object_key: Optional[str]) -> Optional[str]:
+    if object_key:
+        return f"/users/wardrobe/media/{object_key}"
+    return None
+
+
 def _public_media_url(item: WardrobeItem) -> str:
     if item.s3_object_key:
-        return f"/users/wardrobe/media/{item.s3_object_key}"
+        return _media_url_for_key(item.s3_object_key) or item.image_url
     return item.image_url
+
+
+def _model_media_url(item: WardrobeItem) -> str:
+    return (
+        _media_url_for_key(item.processed_s3_object_key)
+        or _media_url_for_key(item.s3_object_key)
+        or item.image_url
+    )
 
 def _serialize_item(item: WardrobeItem) -> dict:
     image_url = _public_media_url(item)
@@ -78,6 +98,7 @@ def _serialize_item(item: WardrobeItem) -> dict:
         "name": item.name,
         "image_url": image_url,
         "thumbnail_url": image_url if item.s3_object_key else item.thumbnail_url,
+        "processed_image_url": _media_url_for_key(item.processed_s3_object_key),
         "dominant_colors": json.loads(item.dominant_colors) if item.dominant_colors else [],
         "style_tags": json.loads(item.style_tags) if item.style_tags else [],
         "source": item.source,
@@ -188,7 +209,9 @@ def update_ai_result(
     item.ai_status = payload.status
     if payload.status == "completed":
         item.label = payload.label
-        item.name = payload.name
+        if not item.name or item.name == "Analiz ediliyor...":
+            item.name = payload.name
+        item.processed_s3_object_key = payload.processed_object_key
         item.dominant_colors = json.dumps(payload.dominant_colors)
         item.style_tags = json.dumps(payload.style_tags)
         import base64
@@ -214,6 +237,42 @@ def list_wardrobe_items(
         by_label[item.label] = by_label.get(item.label, 0) + 1
     return {"items": [_serialize_item(i) for i in items], "by_label": by_label}
 
+
+@router.patch("/items/{item_id}")
+def update_wardrobe_item(
+    item_id: str,
+    payload: UpdateWardrobeItemPayload,
+    user_id: str = Depends(get_current_user_id),
+    db: Session = Depends(get_db),
+):
+    item = db.query(WardrobeItem).filter(WardrobeItem.id == item_id, WardrobeItem.user_id == user_id).first()
+    if not item:
+        raise HTTPException(404, "Item not found")
+
+    has_update = False
+    if payload.name is not None:
+        name = payload.name.strip()
+        if not name:
+            raise HTTPException(400, "Name cannot be empty")
+        if len(name) > 200:
+            raise HTTPException(400, "Name must be 200 characters or less")
+        item.name = name
+        has_update = True
+
+    if payload.label is not None:
+        label = payload.label.strip().lower()
+        if label not in VALID_LABELS:
+            raise HTTPException(400, f"Invalid label '{label}'. Valid: {sorted(VALID_LABELS)}")
+        item.label = label
+        has_update = True
+
+    if not has_update:
+        raise HTTPException(400, "No supported fields to update")
+
+    db.commit()
+    db.refresh(item)
+    return _serialize_item(item)
+
 @router.delete("/items/{item_id}")
 def delete_wardrobe_item(
     item_id: str,
@@ -226,9 +285,11 @@ def delete_wardrobe_item(
 
     # Optional: Delete from MinIO
     from user_svc.core.minio_client import get_s3_client, S3_BUCKET_NAME
-    if item.s3_object_key:
+    for object_key in {item.s3_object_key, item.processed_s3_object_key}:
+        if not object_key:
+            continue
         try:
-            get_s3_client().delete_object(Bucket=S3_BUCKET_NAME, Key=item.s3_object_key)
+            get_s3_client().delete_object(Bucket=S3_BUCKET_NAME, Key=object_key)
         except Exception:
             pass
 
@@ -253,7 +314,8 @@ def get_user_wardrobe_internal(
             {
                 "id": i.id,
                 "label": i.label,
-                "image_url": _public_media_url(i),
+                "image_url": _model_media_url(i),
+                "display_image_url": _public_media_url(i),
                 "name": i.name,
                 "embedding_blob": base64.b64encode(i.embedding_blob).decode('utf-8') if i.embedding_blob else None,
                 "dominant_colors": json.loads(i.dominant_colors) if i.dominant_colors else [],

@@ -61,7 +61,7 @@ FALLBACK_OUTFIT_TEMPLATES = [
 
 FALLBACK_SLOT_ALIASES = {
     "top": {"top", "tops", "shirt", "t-shirt", "tee", "blouse", "sweater", "hoodie"},
-    "pants": {"pants", "bottoms", "trousers", "jeans"},
+    "pants": {"pants", "bottoms", "trousers", "jeans", "skirt", "shorts"},
     "skirt": {"skirt", "bottoms"},
     "shorts": {"shorts", "bottoms"},
     "dress": {"dress", "all-body", "jumpsuit", "one-piece"},
@@ -429,6 +429,21 @@ def process_wardrobe_item_internal(req: ProcessItemRequest, background_tasks: Ba
     background_tasks.add_task(_do_internal_process, req)
     return {"status": "accepted"}
 
+
+def _s3_object_key_from_url(image_url: str) -> str:
+    if "vibe-wardrobe/" in image_url:
+        return image_url.split("vibe-wardrobe/", 1)[-1]
+    if "/users/wardrobe/media/" in image_url:
+        return image_url.split("/users/wardrobe/media/", 1)[-1]
+    return image_url.rsplit("/", 1)[-1]
+
+
+def _processed_object_key(object_key: str) -> str:
+    path = Path(object_key)
+    suffix = path.suffix or ".jpg"
+    return str(path.with_name(f"{path.stem}_processed{suffix}")).replace("\\", "/")
+
+
 def _do_internal_process(req: ProcessItemRequest):
     """Downloads from MinIO, processes image, re-uploads, and sends webhook callback."""
     from ai_svc.core.minio_client import download_from_s3, upload_to_s3
@@ -440,18 +455,19 @@ def _do_internal_process(req: ProcessItemRequest):
     callback_url = f"{user_svc_url}/users/wardrobe/items/{req.item_id}/callback"
 
     # 1. Download image from MinIO/S3 URL
-    object_key = req.image_url.split("vibe-wardrobe/")[-1]
+    object_key = _s3_object_key_from_url(req.image_url)
     raw = download_from_s3(object_key)
 
     if not raw:
         logger.error(f"Failed to download image {req.image_url} from S3")
-        _send_callback(callback_url, {"status": "failed", "label": "", "name": "", "dominant_colors": [], "style_tags": [], "embedding_blob": None})
+        _send_callback(callback_url, {"status": "failed", "label": "", "name": "", "dominant_colors": [], "style_tags": [], "embedding_blob": None, "processed_object_key": None})
         return
 
     try:
         # 2. Process image
         pil_img = Image.open(io.BytesIO(raw)).convert("RGB")
         processed_raw = raw
+        processed_object_key = None
 
         if req.remove_bg:
             seg_raw = _segment_clothes_via_helper(raw)
@@ -463,9 +479,13 @@ def _do_internal_process(req: ProcessItemRequest):
                 final_img.save(buf, format="JPEG", quality=85)
                 processed_raw = buf.getvalue()
                 pil_img = final_img
+                processed_object_key = _processed_object_key(object_key)
 
-        # Re-upload the processed image back to MinIO (overwrite)
-        upload_to_s3(processed_raw, object_key)
+        # Store AI-ready processed image separately so user-facing cards keep the original upload.
+        if processed_object_key:
+            uploaded = upload_to_s3(processed_raw, processed_object_key)
+            if not uploaded:
+                processed_object_key = None
 
         # 3. Extract features
         dom_colors = _extract_dominant_colors(pil_img)
@@ -495,12 +515,13 @@ def _do_internal_process(req: ProcessItemRequest):
             "dominant_colors": dom_colors,
             "style_tags": style_tags,
             "embedding_blob": emb_b64,
+            "processed_object_key": processed_object_key,
         }
         _send_callback(callback_url, payload)
 
     except Exception:
         logger.exception("AI Processing failed for item %s", req.item_id)
-        _send_callback(callback_url, {"status": "failed", "label": "", "name": "", "dominant_colors": [], "style_tags": [], "embedding_blob": None})
+        _send_callback(callback_url, {"status": "failed", "label": "", "name": "", "dominant_colors": [], "style_tags": [], "embedding_blob": None, "processed_object_key": None})
 
 
 def _send_callback(url: str, payload: dict):
@@ -1054,6 +1075,7 @@ def _ot_helper_post(endpoint: str, payload: dict) -> dict:
 def recommend_outfits_ot(
     top_k: int = Query(5, ge=1, le=20),
     item_id: Optional[str] = Query(None, description="if set, only outfits that INCLUDE this item"),
+    target_style: Optional[str] = Query(None, description="optional style tag to bias ranking"),
     user_id: str = Depends(get_current_user_id),
     db: Session = Depends(get_db),
 ):
@@ -1074,7 +1096,7 @@ def recommend_outfits_ot(
     if item_id:
         payload["fixed_item_id"] = item_id
     if len(payload["items"]) < 2:
-        fallback = _fallback_outfit_suggestions(items, top_k=result_limit, fixed_item_id=item_id)
+        fallback = _fallback_outfit_suggestions(items, top_k=result_limit, fixed_item_id=item_id, target_style=target_style)
         if fallback:
             return {
                 "recommendations": fallback,
@@ -1087,7 +1109,7 @@ def recommend_outfits_ot(
     try:
         data = _ot_helper_post("/wardrobe/ot/recommend", payload)
     except HTTPException as exc:
-        fallback = _fallback_outfit_suggestions(items, top_k=result_limit, fixed_item_id=item_id)
+        fallback = _fallback_outfit_suggestions(items, top_k=result_limit, fixed_item_id=item_id, target_style=target_style)
         if fallback:
             return {
                 "recommendations": fallback,
@@ -1102,6 +1124,8 @@ def recommend_outfits_ot(
     results = []
     for r in data.get("results", []):
         combo = [by_id[iid] for iid in r.get("item_ids", []) if iid in by_id]
+        if item_id and not any(item.id == item_id for item in combo):
+            continue
         if len(combo) < 2:
             continue
         results.append(merge_ranking_v2({
@@ -1110,9 +1134,19 @@ def recommend_outfits_ot(
                 for item in combo
             ],
             "backend": "outfit_transformer",
-        }, combo, ot_score=r.get("score"), user_gender=user_gender))
+        }, combo, ot_score=r.get("score"), target_style=target_style, user_gender=user_gender))
     results.sort(key=lambda item: item["score"], reverse=True)
     results = results[:result_limit]
+    if not results and item_id:
+        fallback = _fallback_outfit_suggestions(items, top_k=result_limit, fixed_item_id=item_id, target_style=target_style)
+        if fallback:
+            return {
+                "recommendations": fallback,
+                "wardrobe_items": len(items),
+                "backend": "vlm_tag_fallback",
+                "warning": "Bu parça ile model yeterli kombin döndürmedi; yerel fallback kullanıldı.",
+                "elapsed_ms": round((time.perf_counter() - t0) * 1000),
+            }
     return {"recommendations": results, "wardrobe_items": len(items),
             "backend": "ranking_v2", "elapsed_ms": data.get("elapsed_ms")}
 
@@ -1276,14 +1310,17 @@ def fill_slot(
         return {"source": "polyvore", "slot": slot, "suggestions": suggestions[:result_limit],
                 "backend": "ranking_v2"}
 
-    # wardrobe FITB: candidates = own items whose normalized slot matches.
-    cand_rows = [i for i in all_rows if i.id not in seed_ids]
+    # wardrobe FITB: candidates are filtered by target slot before calling the helper.
+    cand_rows = [
+        i for i in all_rows
+        if i.id not in seed_ids and _label_matches_slot(i.label, slot)
+    ]
     cand_payload = _ot_items_payload(user_id, cand_rows)
     if not cand_payload:
         fallback = _fallback_fill_slot_suggestions(seed_rows, cand_rows, slot, result_limit)
         if fallback:
             return {"source": "wardrobe", "slot": slot, "suggestions": fallback, "backend": "vlm_tag_fallback"}
-        raise HTTPException(400, "Dolabında uygun parça yok.")
+        raise HTTPException(400, "Dolabında bu slot için uygun tamamlayıcı parça yok.")
     try:
         data = _ot_helper_post("/wardrobe/ot/complete", {
             "seed_items": seed_payload, "candidate_items": cand_payload,
@@ -1306,6 +1343,10 @@ def fill_slot(
                 "backend": "outfit_transformer",
             }, combo, ot_score=r.get("score"), target_slot=slot))
     out.sort(key=lambda item: item["score"], reverse=True)
+    if not out:
+        fallback = _fallback_fill_slot_suggestions(seed_rows, cand_rows, slot, result_limit)
+        if fallback:
+            return {"source": "wardrobe", "slot": slot, "suggestions": fallback, "backend": "vlm_tag_fallback"}
     return {"source": "wardrobe", "slot": slot, "suggestions": out[:result_limit],
             "backend": "ranking_v2"}
 
