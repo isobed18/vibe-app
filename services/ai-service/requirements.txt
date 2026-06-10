@@ -8,5 +8,5 @@ python-multipart==0.0.29
 pydantic==2.13.4
 httpx==0.27.2
 pillow==12.2.0
-numpy>=1.24.0
+numpy>=2.4.6
 boto3==1.34.11
