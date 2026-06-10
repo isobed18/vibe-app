@@ -23,6 +23,7 @@ class WardrobeItem(Base):
     source = Column(String(50), default="upload")        # upload, segmented, manual
     ai_status = Column(String(20), default="completed")  # pending, completed, failed
     s3_object_key = Column(String(500), nullable=True)   # MinIO bucket key
+    processed_s3_object_key = Column(String(500), nullable=True)  # AI-ready MinIO key
     created_at = Column(DateTime, default=lambda: datetime.now(timezone.utc))
 
 

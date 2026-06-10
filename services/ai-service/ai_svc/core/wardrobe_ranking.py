@@ -9,7 +9,7 @@ from typing import Any, Optional
 
 SLOT_ALIASES = {
     "top": {"top", "tops", "shirt", "t-shirt", "tee", "blouse", "sweater", "hoodie"},
-    "pants": {"pants", "bottoms", "trousers", "jeans"},
+    "pants": {"pants", "bottoms", "trousers", "jeans", "skirt", "shorts"},
     "skirt": {"skirt", "bottoms"},
     "shorts": {"shorts", "bottoms"},
     "dress": {"dress", "all-body", "jumpsuit", "one-piece"},

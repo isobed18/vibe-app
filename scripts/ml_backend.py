@@ -89,6 +89,7 @@ def get_ot_engine():
 
 
 _clothes_seg = None
+_category_classifier = None
 
 def get_clothes_segmenter():
     global _clothes_seg
@@ -109,6 +110,42 @@ WARDROBE_LABELS = [
     "hat", "glasses", "scarf", "feet", "shorts", "jewelry",
 ]
 
+CATEGORY_PROMPTS = {
+    "top": [
+        "a product photo of a shirt, t-shirt, blouse, sweater, hoodie, or top",
+        "a fashion catalog image of an upper body clothing item",
+    ],
+    "pants": [
+        "a product photo of pants, jeans, trousers, joggers, or leggings",
+        "a fashion catalog image of long bottom clothing",
+    ],
+    "skirt": [
+        "a product photo of a skirt",
+        "a fashion catalog image of a skirt bottom",
+    ],
+    "dress": [
+        "a product photo of a dress, gown, jumpsuit, or one piece outfit",
+        "a fashion catalog image of an all body clothing item",
+    ],
+    "coat": [
+        "a product photo of a coat, trench coat, overcoat, or long outerwear",
+    ],
+    "jacket": [
+        "a product photo of a jacket, blazer, bomber jacket, or short outerwear",
+    ],
+    "belt": ["a product photo of a belt"],
+    "bag": ["a product photo of a bag, handbag, tote, backpack, purse, or crossbody bag"],
+    "hat": ["a product photo of a hat, cap, or beanie"],
+    "glasses": ["a product photo of glasses, sunglasses, or eyewear"],
+    "scarf": ["a product photo of a scarf or shawl"],
+    "feet": [
+        "a product photo of shoes, sneakers, boots, loafers, sandals, or footwear",
+        "a fashion catalog image of footwear",
+    ],
+    "shorts": ["a product photo of shorts"],
+    "jewelry": ["a product photo of jewelry, necklace, bracelet, ring, or earrings"],
+}
+
 WARDROBE_STYLE_GROUPS = [
     "streetwear",
     "gorpcore_and_techwear",
@@ -125,6 +162,72 @@ WARDROBE_STYLE_GROUPS = [
     "modest_hijabi",
     "archive_fashion",
 ]
+
+LABEL_TEXT_KEYWORDS = [
+    ("feet", ("sneaker", "sneakers", "shoe", "shoes", "boot", "boots", "loafer", "loafers", "trainer", "trainers", "sandal", "sandals", "footwear")),
+    ("jacket", ("jacket", "bomber", "blazer", "outerwear", "windbreaker", "parka")),
+    ("coat", ("coat", "overcoat", "trench")),
+    ("bag", ("bag", "backpack", "tote", "purse", "crossbody", "messenger")),
+    ("pants", ("pants", "trousers", "jeans", "chinos")),
+    ("shorts", ("shorts",)),
+    ("skirt", ("skirt",)),
+    ("dress", ("dress", "gown", "jumpsuit", "romper")),
+    ("hat", ("hat", "cap", "beanie")),
+    ("glasses", ("glasses", "sunglasses", "eyewear")),
+    ("belt", ("belt",)),
+    ("scarf", ("scarf",)),
+    ("jewelry", ("jewelry", "necklace", "bracelet", "ring", "earrings")),
+    ("top", ("shirt", "t-shirt", "tee", "sweater", "hoodie", "blouse", "polo", "crewneck", "top")),
+]
+
+
+def _l2_normalize(matrix: np.ndarray) -> np.ndarray:
+    norms = np.linalg.norm(matrix, axis=1, keepdims=True)
+    norms[norms == 0] = 1.0
+    return matrix / norms
+
+
+class FashionClipCategoryClassifier:
+    """Zero-shot garment category classifier for photo-only wardrobe uploads."""
+
+    def __init__(self):
+        try:
+            from fashion_clip.fashion_clip import FashionCLIP
+        except Exception as exc:
+            raise RuntimeError(f"fashion-clip is not installed in this Python environment: {exc}") from exc
+
+        self.model = FashionCLIP(os.getenv("FASHION_CLIP_MODEL", "fashion-clip"))
+        self.prompt_labels: list[str] = []
+        prompts: list[str] = []
+        for label, label_prompts in CATEGORY_PROMPTS.items():
+            for prompt in label_prompts:
+                self.prompt_labels.append(label)
+                prompts.append(prompt)
+        text_features = self.model.encode_text(prompts, batch_size=32)
+        self.text_features = _l2_normalize(text_features.astype(np.float32))
+        self.backend = f"fashion_clip_zero_shot:{getattr(self.model, 'model_name', 'fashion-clip')}"
+
+    def classify(self, image: Image.Image, top_k: int = 5) -> list[dict]:
+        image_features = self.model.encode_images([image], batch_size=1)
+        image_features = _l2_normalize(image_features.astype(np.float32))
+        prompt_scores = image_features[0] @ self.text_features.T
+        label_scores: dict[str, float] = {}
+        for label, score in zip(self.prompt_labels, prompt_scores):
+            label_scores[label] = max(label_scores.get(label, -1.0), float(score))
+        ranked = sorted(label_scores.items(), key=lambda item: item[1], reverse=True)
+        return [
+            {"label": label, "score": round(score, 4)}
+            for label, score in ranked[:max(1, min(top_k, len(ranked)))]
+        ]
+
+
+def get_category_classifier():
+    global _category_classifier
+    if _category_classifier is None:
+        _category_classifier = FashionClipCategoryClassifier()
+        logger.info("FashionCLIP category classifier ready")
+    return _category_classifier
+
 
 STYLE_ALIASES = {
     "old money": "high_end_classy",
@@ -219,6 +322,16 @@ def _normalize_style_tags(*values) -> list[str]:
     return tags[:4]
 
 
+def _label_from_text(*values: object) -> Optional[str]:
+    text = " ".join(str(value or "") for value in values).lower()
+    if not text.strip():
+        return None
+    for label, keywords in LABEL_TEXT_KEYWORDS:
+        if any(keyword in text for keyword in keywords):
+            return label
+    return None
+
+
 def _items_with_images(items: list) -> list:
     """Turn [{id, category, image_b64, description?}] into engine item dicts with PIL images."""
     out = []
@@ -287,6 +400,25 @@ class WardrobeAnnotateResponse(BaseModel):
     elapsed_ms: float
 
 # ── Outfit Transformer schemas ───────────────────────────────────────────────
+class WardrobeCategoryRequest(BaseModel):
+    image_b64: str
+    top_k: int = 5
+
+
+class WardrobeCategoryScore(BaseModel):
+    label: str
+    score: float
+
+
+class WardrobeCategoryResponse(BaseModel):
+    label: str
+    score: float
+    margin: float
+    top_k: list[WardrobeCategoryScore]
+    backend: str
+    elapsed_ms: float
+
+
 class OTItem(BaseModel):
     id: str
     category: str = ""
@@ -332,6 +464,38 @@ def list_styles():
     groups = engine.get_style_groups()
     return {"styles": groups, "count": len(groups)}
 
+
+@app.post("/wardrobe/classify-category", response_model=WardrobeCategoryResponse)
+def classify_wardrobe_category(req: WardrobeCategoryRequest):
+    """Classify the main garment category from the image without filename or user text."""
+    t0 = time.perf_counter()
+    try:
+        pil = _decode_b64_image(req.image_b64)
+    except Exception as exc:
+        raise HTTPException(400, f"Cannot decode image: {exc}")
+
+    try:
+        classifier = get_category_classifier()
+        top_k = max(1, min(req.top_k, len(WARDROBE_LABELS)))
+        scores = classifier.classify(pil, top_k=top_k)
+    except Exception as exc:
+        raise HTTPException(503, f"FashionCLIP category classification failed: {exc}") from exc
+
+    if not scores:
+        raise HTTPException(500, "FashionCLIP category classification returned no scores")
+
+    score = float(scores[0]["score"])
+    second = float(scores[1]["score"]) if len(scores) > 1 else score
+    return WardrobeCategoryResponse(
+        label=str(scores[0]["label"]),
+        score=score,
+        margin=round(score - second, 4),
+        top_k=[WardrobeCategoryScore(label=str(item["label"]), score=float(item["score"])) for item in scores],
+        backend=classifier.backend,
+        elapsed_ms=round((time.perf_counter() - t0) * 1000, 1),
+    )
+
+
 @app.post("/wardrobe/annotate", response_model=WardrobeAnnotateResponse)
 def annotate_wardrobe_item(req: WardrobeAnnotateRequest):
     """Use the local VLM to turn an uploaded garment image into wardrobe metadata."""
@@ -345,19 +509,27 @@ def annotate_wardrobe_item(req: WardrobeAnnotateRequest):
 
     host = os.getenv("OLLAMA_HOST", "http://localhost:11434").rstrip("/")
     model = os.getenv("VLM_MODEL", "gemma4:e4b")
+    user_label = (req.label or "").strip().lower()
+    trusted_label = user_label if user_label in WARDROBE_LABELS else ""
+    label_context = trusted_label or "unknown (no trusted user category)"
     prompt = f"""
 You are a fashion wardrobe metadata annotator for a style recommendation app.
+Focus on the single main garment/product in the image. Be conservative.
+Do not invent fit, material, cut, or product type details unless they are clearly visible.
+Avoid stock phrases like fitted knit top, cropped knit sweater, leather biker jacket, or graphic tee unless the image clearly shows that exact item.
+Do not include color in suggested_name unless the color is obvious and central; the app extracts colors separately.
+If uncertain, use a simple category/subtype name, such as "Sneakers", "Jacket", "Trousers", or "Long sleeve top".
 
 Allowed labels: {", ".join(WARDROBE_LABELS)}
 Allowed app style groups: {", ".join(WARDROBE_STYLE_GROUPS)}
-User-provided label: {req.label or "unknown"}
+User-provided label: {label_context}
 User-provided name: {req.name or "none"}
 
 Return ONLY JSON with exactly these keys:
-suggested_label: one allowed label, respecting the user label unless clearly wrong
-suggested_name: short item name, max 5 words
+suggested_label: one allowed label. If the user label is unknown, infer from the visual item and item name; do not default to top.
+suggested_name: short literal item name, max 4 words, only visible facts
 style_tags: 1-4 values from allowed app style groups only
-colors: 1-5 plain color names
+colors: 1-5 plain garment color names; ignore background, canvas, shadows, or cutout artifacts
 materials: 0-4 likely fabric/material words
 pattern: plain pattern word such as solid, striped, floral, logo, plaid, denim, leather, unknown
 season: one of spring, summer, autumn, winter, all-season, unknown
@@ -391,11 +563,14 @@ notes: under 16 words, visual facts only
         data.get("vibes"),
     )
 
-    label = str(data.get("suggested_label") or req.label or "").strip().lower()
+    label = str(data.get("suggested_label") or trusted_label or "").strip().lower()
     if label not in WARDROBE_LABELS:
-        label = (req.label or "top").strip().lower()
+        label = trusted_label
     if label not in WARDROBE_LABELS:
         label = "top"
+    text_label = _label_from_text(data.get("suggested_name"), data.get("notes"), req.name)
+    if text_label and (not trusted_label or label == "top" or trusted_label == "top"):
+        label = text_label
 
     try:
         confidence = float(data.get("confidence", 0.0))

@@ -9,6 +9,7 @@ import {
   ScrollView,
   StyleSheet,
   Text,
+  TextInput,
   TouchableOpacity,
   View,
 } from "react-native";
@@ -28,9 +29,54 @@ type WardrobeItem = {
   name: string;
   image_url: string;
   thumbnail_url: string;
+  display_image_url?: string | null;
+  model_image_url?: string | null;
+  processed_image_url?: string | null;
   dominant_colors: string[];
   style_tags?: string[];
   ai_status?: string;
+  has_embedding?: boolean;
+};
+
+const LABEL_OPTIONS = ["top", "pants", "skirt", "dress", "jacket", "coat", "feet", "bag", "shorts", "hat"] as const;
+
+const sameStringList = (a?: string[] | null, b?: string[] | null) => {
+  const left = a ?? [];
+  const right = b ?? [];
+  return left.length === right.length && left.every((value, index) => value === right[index]);
+};
+
+const sameWardrobeItem = (a: WardrobeItem, b: WardrobeItem) =>
+  a.id === b.id &&
+  a.label === b.label &&
+  a.name === b.name &&
+  a.image_url === b.image_url &&
+  a.thumbnail_url === b.thumbnail_url &&
+  a.display_image_url === b.display_image_url &&
+  a.model_image_url === b.model_image_url &&
+  a.processed_image_url === b.processed_image_url &&
+  a.ai_status === b.ai_status &&
+  a.has_embedding === b.has_embedding &&
+  sameStringList(a.dominant_colors, b.dominant_colors) &&
+  sameStringList(a.style_tags, b.style_tags);
+
+const mergeWardrobeItems = (prev: WardrobeItem[], next: WardrobeItem[]) => {
+  const prevById = new Map(prev.map((item) => [item.id, item]));
+  let changed = prev.length !== next.length;
+  const merged = next.map((item, index) => {
+    const oldItem = prevById.get(item.id);
+    if (prev[index]?.id !== item.id) changed = true;
+    if (oldItem && sameWardrobeItem(oldItem, item)) return oldItem;
+    changed = true;
+    return item;
+  });
+  return changed ? merged : prev;
+};
+
+const sameByLabel = (a: Record<string, number>, b: Record<string, number>) => {
+  const leftKeys = Object.keys(a);
+  const rightKeys = Object.keys(b);
+  return leftKeys.length === rightKeys.length && leftKeys.every((key) => a[key] === b[key]);
 };
 
 // ── Add Item Modal ────────────────────────────────────────────────────────────
@@ -205,6 +251,8 @@ function OutfitModal({
   const [activeStyle, setActiveStyle] = useState<string | null>(null);
 
   const thumb = (url?: string | null) => (url ? normalizeMediaUrl(url) ?? url : undefined);
+  const itemDisplayImage = (item?: Partial<WardrobeItem> | null) =>
+    thumb(item?.display_image_url || item?.thumbnail_url || item?.image_url);
   const byId = (id: string) => items.find((i) => i.id === id);
 
   useEffect(() => {
@@ -236,19 +284,23 @@ function OutfitModal({
     setActiveStyle(style);
     setMsgIdx(0);
     try {
-      const { data } = await wardrobeApi.suggestForStyle(style, 8);
-      setOutfits(data.suggestions ?? []);
+      const { data } = await wardrobeApi.recommendOutfits(8, completeItemId, style);
+      setOutfits(data.recommendations ?? []);
     } catch {
       Alert.alert("Hata", "Stil bazlı öneri alınamadı.");
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [completeItemId]);
 
   useEffect(() => {
     if (!visible) return;
     run();
   }, [visible, completeItemId, run]);
+
+  const visibleOutfits = completeItemId
+    ? outfits.filter((o) => (o.items ?? []).some((it: any) => it.id === completeItemId))
+    : outfits;
 
   return (
     <Modal visible={visible} animationType="slide" presentationStyle="pageSheet">
@@ -281,11 +333,11 @@ function OutfitModal({
             </View>
             {completeItemId && byId(completeItemId) && (
               <View style={m.seedRow}>
-                <Image source={{ uri: thumb(byId(completeItemId)!.image_url) }} style={m.seedThumb} />
+                <Image source={{ uri: itemDisplayImage(byId(completeItemId)) }} style={m.seedThumb} />
                 <Text style={m.seedText}>Bu parçanın olduğu en iyi kombinler</Text>
               </View>
             )}
-            {outfits.map((o, i) => {
+            {visibleOutfits.map((o, i) => {
               const score = o.score ?? o.combined_score ?? o.style_match_score ?? 0;
               return (
                 <View key={i} style={m.outfitCard}>
@@ -293,7 +345,7 @@ function OutfitModal({
                   <View style={m.outfitRow}>
                     {(o.items ?? []).map((it: any) => (
                       <View key={it.id} style={[m.outfitItem, completeItemId === it.id && m.outfitItemPinned]}>
-                        <Image source={{ uri: thumb(it.image_url) }} style={m.outfitThumb} />
+                        <Image source={{ uri: itemDisplayImage({ ...it, ...(byId(it.id) ?? {}) }) }} style={m.outfitThumb} />
                         <Text style={m.itemLabel} numberOfLines={1}>{it.label}</Text>
                       </View>
                     ))}
@@ -301,7 +353,7 @@ function OutfitModal({
                 </View>
               );
             })}
-            {!outfits.length && <Text style={m.empty}>Kombin önerisi için en az bir üst ve alt gerekli.</Text>}
+            {!visibleOutfits.length && <Text style={m.empty}>Kombin önerisi için en az bir üst ve alt gerekli.</Text>}
           </ScrollView>
         )}
       </View>
@@ -344,6 +396,168 @@ function getRecStyles(colors: any) {
 
 
 // ── Virtual Try-On Section ──────────────────────────────────────────────────
+function ItemDetailModal({
+  item,
+  visible,
+  onClose,
+  onUpdated,
+  onRecommend,
+}: {
+  item: WardrobeItem | null;
+  visible: boolean;
+  onClose: () => void;
+  onUpdated: (item: WardrobeItem) => void;
+  onRecommend: (item: WardrobeItem) => void;
+}) {
+  const { colors } = useSettings();
+  const s = getDetailStyles(colors);
+  const [name, setName] = useState("");
+  const [label, setLabel] = useState<string>("top");
+  const [saving, setSaving] = useState(false);
+
+  useEffect(() => {
+    if (!item) return;
+    setName(item.name || "");
+    setLabel(item.label || "top");
+  }, [item]);
+
+  if (!item) return null;
+
+  const imageUrl = normalizeMediaUrl(item.image_url) ?? undefined;
+  const tags = item.style_tags ?? [];
+
+  const save = async () => {
+    const trimmed = name.trim();
+    if (!trimmed) return Alert.alert("İsim gerekli", "Parçayı ayırt etmek için bir isim yaz.");
+    setSaving(true);
+    try {
+      const { data } = await wardrobeApi.updateItem(item.id, { name: trimmed, label });
+      onUpdated(data);
+      Alert.alert("Kaydedildi", "Parça bilgileri güncellendi.");
+    } catch (err: any) {
+      Alert.alert("Kaydedilemedi", err.response?.data?.detail ?? "Bir şey ters gitti.");
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <Modal visible={visible} animationType="slide" presentationStyle="pageSheet">
+      <View style={s.container}>
+        <View style={s.header}>
+          <Text style={s.title}>Parça Detayı</Text>
+          <TouchableOpacity onPress={onClose}>
+            <Ionicons name="close" size={26} color={colors.text} />
+          </TouchableOpacity>
+        </View>
+        <ScrollView contentContainerStyle={{ padding: 16, paddingBottom: 40 }}>
+          <Image source={{ uri: imageUrl }} style={s.heroImage} />
+
+          <Text style={s.label}>İsim</Text>
+          <TextInput
+            value={name}
+            onChangeText={setName}
+            placeholder="Parçaya isim ver"
+            placeholderTextColor={colors.textMuted}
+            style={s.input}
+            maxLength={200}
+          />
+
+          <Text style={s.label}>Kategori</Text>
+          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8 }}>
+            {LABEL_OPTIONS.map((option) => {
+              const active = option === label;
+              return (
+                <TouchableOpacity
+                  key={option}
+                  style={[s.chip, active && s.chipActive]}
+                  onPress={() => setLabel(option)}
+                >
+                  <Text style={[s.chipText, active && s.chipTextActive]}>{option}</Text>
+                </TouchableOpacity>
+              );
+            })}
+          </ScrollView>
+
+          <View style={s.metaGrid}>
+            <View style={s.metaBox}>
+              <Text style={s.metaLabel}>AI Durumu</Text>
+              <Text style={s.metaValue}>{item.ai_status || "unknown"}</Text>
+            </View>
+            <View style={s.metaBox}>
+              <Text style={s.metaLabel}>Embedding</Text>
+              <Text style={s.metaValue}>{item.has_embedding ? "hazır" : "bekliyor"}</Text>
+            </View>
+          </View>
+
+          {!!tags.length && (
+            <>
+              <Text style={s.label}>Stil Etiketleri</Text>
+              <View style={s.tagWrap}>
+                {tags.map((tag) => (
+                  <Text key={tag} style={s.tag}>{tag.replace(/_/g, " ")}</Text>
+                ))}
+              </View>
+            </>
+          )}
+
+          {!!item.dominant_colors?.length && (
+            <>
+              <Text style={s.label}>Renkler</Text>
+              <View style={s.colorRow}>
+                {item.dominant_colors.map((color, idx) => (
+                  <View key={`${color}-${idx}`} style={[s.colorSwatch, { backgroundColor: color }]} />
+                ))}
+              </View>
+            </>
+          )}
+
+          <View style={s.actionRow}>
+            <TouchableOpacity style={[s.actionBtn, s.secondaryBtn]} onPress={save} disabled={saving}>
+              {saving ? <ActivityIndicator color={colors.primary} /> : <Text style={s.secondaryText}>Kaydet</Text>}
+            </TouchableOpacity>
+            <TouchableOpacity style={[s.actionBtn, s.primaryBtn]} onPress={() => onRecommend(item)}>
+              <Ionicons name="sparkles" size={17} color="#fff" />
+              <Text style={s.primaryText}>Kombin öner</Text>
+            </TouchableOpacity>
+          </View>
+        </ScrollView>
+      </View>
+    </Modal>
+  );
+}
+
+
+function getDetailStyles(colors: any) {
+  return StyleSheet.create({
+    container: { flex: 1, backgroundColor: colors.bg },
+    header: { flexDirection: "row", justifyContent: "space-between", alignItems: "center", padding: 16, paddingTop: 52 },
+    title: { color: colors.text, fontWeight: "800", fontSize: 20 },
+    heroImage: { width: "100%", aspectRatio: 0.85, borderRadius: 14, backgroundColor: colors.surface, marginBottom: 18 },
+    label: { color: colors.text, fontSize: 13, fontWeight: "800", marginBottom: 8, marginTop: 12 },
+    input: { color: colors.text, backgroundColor: colors.card, borderWidth: 1, borderColor: colors.border, borderRadius: 10, paddingHorizontal: 12, paddingVertical: 11 },
+    chip: { borderWidth: 1, borderColor: colors.border, backgroundColor: colors.card, borderRadius: 999, paddingHorizontal: 12, paddingVertical: 8 },
+    chipActive: { borderColor: colors.primary, backgroundColor: "rgba(168,85,247,0.14)" },
+    chipText: { color: colors.textMuted, fontSize: 12, fontWeight: "800" },
+    chipTextActive: { color: colors.primary },
+    metaGrid: { flexDirection: "row", gap: 10, marginTop: 16 },
+    metaBox: { flex: 1, backgroundColor: colors.card, borderRadius: 10, borderWidth: 1, borderColor: colors.border, padding: 10 },
+    metaLabel: { color: colors.textMuted, fontSize: 11, fontWeight: "700" },
+    metaValue: { color: colors.text, fontSize: 13, fontWeight: "800", marginTop: 4 },
+    tagWrap: { flexDirection: "row", flexWrap: "wrap", gap: 8 },
+    tag: { color: "#22c55e", backgroundColor: "rgba(34,197,94,0.12)", borderRadius: 999, paddingHorizontal: 10, paddingVertical: 6, fontSize: 12, fontWeight: "800" },
+    colorRow: { flexDirection: "row", flexWrap: "wrap", gap: 8 },
+    colorSwatch: { width: 28, height: 28, borderRadius: 14, borderWidth: 1, borderColor: colors.border },
+    actionRow: { flexDirection: "row", gap: 12, marginTop: 24 },
+    actionBtn: { flex: 1, minHeight: 46, borderRadius: 12, alignItems: "center", justifyContent: "center", flexDirection: "row", gap: 6 },
+    secondaryBtn: { borderWidth: 1, borderColor: colors.primary, backgroundColor: "rgba(168,85,247,0.10)" },
+    primaryBtn: { backgroundColor: colors.primary },
+    secondaryText: { color: colors.primary, fontWeight: "800" },
+    primaryText: { color: "#fff", fontWeight: "800" },
+  });
+}
+
+
 function TryOnSection({ items }: { items: WardrobeItem[] }) {
   const { colors, t } = useSettings();
   const s = getStylesS(colors);
@@ -626,27 +840,33 @@ export default function WardrobeScreen() {
   const [outfitVisible, setOutfitVisible] = useState(false);
   const [completeItemId, setCompleteItemId] = useState<string | undefined>();
   const [activeLabel, setActiveLabel] = useState<string | null>(null);
+  const [detailItem, setDetailItem] = useState<WardrobeItem | null>(null);
 
-  const fetchItems = async () => {
+  const fetchItems = async (showSpinner = true) => {
     try {
-      setLoading(true);
+      if (showSpinner) setLoading(true);
       const { data } = await wardrobeApi.list();
-      setItems(data.items);
-      setByLabel(data.by_label);
+      setItems((prev) => mergeWardrobeItems(prev, data.items ?? []));
+      setByLabel((prev) => {
+        const nextByLabel = data.by_label ?? {};
+        return sameByLabel(prev, nextByLabel) ? prev : nextByLabel;
+      });
     } catch (err: any) {
       console.error("Wardrobe fetch error:", err);
     } finally {
-      setLoading(false);
+      if (showSpinner) setLoading(false);
     }
   };
 
   useFocusEffect(useCallback(() => { fetchItems(); }, []));
 
+  const hasPendingItems = items.some((item) => item.ai_status === "pending");
+
   useEffect(() => {
-    if (!items.some((item) => item.ai_status === "pending")) return;
-    const timer = setInterval(fetchItems, 3000);
+    if (!hasPendingItems) return;
+    const timer = setInterval(() => fetchItems(false), 3000);
     return () => clearInterval(timer);
-  }, [items]);
+  }, [hasPendingItems]);
 
   const deleteItem = (item: WardrobeItem) => {
     Alert.alert(
@@ -660,7 +880,7 @@ export default function WardrobeScreen() {
           onPress: async () => {
             try {
               await wardrobeApi.deleteItem(item.id);
-              fetchItems();
+              fetchItems(false);
             } catch {
               Alert.alert("Error", "Could not remove item");
             }
@@ -675,6 +895,18 @@ export default function WardrobeScreen() {
     : items;
 
   const labels = Object.keys(byLabel).sort();
+
+  const updateDetailItem = (updated: WardrobeItem) => {
+    setDetailItem(updated);
+    setItems((prev) => prev.map((item) => (item.id === updated.id ? updated : item)));
+    fetchItems(false);
+  };
+
+  const recommendFromDetail = (item: WardrobeItem) => {
+    setDetailItem(null);
+    setCompleteItemId(item.id);
+    setOutfitVisible(true);
+  };
 
   return (
     <View style={s.container}>
@@ -770,11 +1002,12 @@ export default function WardrobeScreen() {
               contentContainerStyle={{ padding: 16, gap: 8 }}
               columnWrapperStyle={{ gap: 8 }}
               renderItem={({ item }) => {
-                const thumbUrl = normalizeMediaUrl(item.thumbnail_url);
+                const thumbUrl = normalizeMediaUrl(item.display_image_url || item.thumbnail_url || item.image_url);
+                const pending = item.ai_status === "pending";
                 return (
                   <TouchableOpacity
                     style={s.itemCard}
-                    onPress={() => { setCompleteItemId(item.id); setOutfitVisible(true); }}
+                    onPress={() => setDetailItem(item)}
                     onLongPress={() => deleteItem(item)}
                     activeOpacity={0.85}
                   >
@@ -785,6 +1018,17 @@ export default function WardrobeScreen() {
                     <View style={s.itemInfo}>
                       <Text style={s.itemLabel}>{item.label}</Text>
                       <Text style={s.itemName} numberOfLines={1}>{item.name}</Text>
+                      {pending && (
+                        <View style={s.aiPendingBox}>
+                          <View style={s.aiPendingRow}>
+                            <ActivityIndicator size="small" color={colors.primary} />
+                            <Text style={s.aiPendingText}>AI analiz ediyor</Text>
+                          </View>
+                          <View style={s.aiProgressTrack}>
+                            <View style={s.aiProgressFill} />
+                          </View>
+                        </View>
+                      )}
                       {!!item.style_tags?.length && (
                         <View style={s.tagRow}>
                           <Text style={s.aiTagText} numberOfLines={1}>
@@ -816,7 +1060,14 @@ export default function WardrobeScreen() {
       <AddItemModal
         visible={addVisible}
         onClose={() => setAddVisible(false)}
-        onAdded={fetchItems}
+        onAdded={() => fetchItems(false)}
+      />
+      <ItemDetailModal
+        item={detailItem}
+        visible={!!detailItem}
+        onClose={() => setDetailItem(null)}
+        onUpdated={updateDetailItem}
+        onRecommend={recommendFromDetail}
       />
       <OutfitModal
         visible={outfitVisible}
@@ -894,6 +1145,11 @@ const getStylesS = (colors: any) =>
     itemInfo: { padding: 6 },
     itemLabel: { color: colors.primary, fontSize: 10, fontWeight: "700", textTransform: "uppercase" },
     itemName: { color: colors.text, fontSize: 11, fontWeight: "600", marginTop: 2 },
+    aiPendingBox: { marginTop: 5, gap: 4 },
+    aiPendingRow: { flexDirection: "row", alignItems: "center", gap: 5 },
+    aiPendingText: { color: colors.textMuted, fontSize: 9, fontWeight: "800" },
+    aiProgressTrack: { height: 4, borderRadius: 999, overflow: "hidden", backgroundColor: colors.card },
+    aiProgressFill: { width: "62%", height: "100%", borderRadius: 999, backgroundColor: colors.primary },
     tagRow: { marginTop: 4, backgroundColor: "rgba(34,197,94,0.12)", borderRadius: 6, paddingHorizontal: 4, paddingVertical: 2 },
     aiTagText: { color: "#22c55e", fontSize: 9, fontWeight: "800" },
     colorDots: { flexDirection: "row", gap: 3, marginTop: 4 },

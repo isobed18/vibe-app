@@ -47,6 +47,9 @@ VALID_LABELS = {
     "hat", "glasses", "scarf", "feet", "shorts", "jewelry",
 }
 
+CATEGORY_CLASSIFIER_MIN_SCORE = float(os.getenv("WARDROBE_CATEGORY_MIN_SCORE", "0.22"))
+CATEGORY_CLASSIFIER_MIN_MARGIN = float(os.getenv("WARDROBE_CATEGORY_MIN_MARGIN", "0.01"))
+
 FALLBACK_OUTFIT_TEMPLATES = [
     ["top", "pants", "feet"],
     ["top", "shorts", "feet"],
@@ -61,7 +64,7 @@ FALLBACK_OUTFIT_TEMPLATES = [
 
 FALLBACK_SLOT_ALIASES = {
     "top": {"top", "tops", "shirt", "t-shirt", "tee", "blouse", "sweater", "hoodie"},
-    "pants": {"pants", "bottoms", "trousers", "jeans"},
+    "pants": {"pants", "bottoms", "trousers", "jeans", "skirt", "shorts"},
     "skirt": {"skirt", "bottoms"},
     "shorts": {"shorts", "bottoms"},
     "dress": {"dress", "all-body", "jumpsuit", "one-piece"},
@@ -93,14 +96,42 @@ def _pick_background_color(pil_image: Image.Image) -> tuple[int, int, int]:
 
 
 def _extract_dominant_colors(pil_image: Image.Image, n: int = 3) -> list[str]:
-    """Extract top-N dominant colors as hex strings."""
-    small = pil_image.copy()
-    small = small.quantize(colors=n, method=Image.Quantize.MEDIANCUT).convert("RGB")
-    pixels = np.array(small).reshape(-1, 3)
-    # Get unique colors sorted by frequency
-    unique, counts = np.unique(pixels, axis=0, return_counts=True)
+    """Extract top-N garment colors while ignoring the cutout canvas."""
+    if np is None:
+        return []
+
+    small = pil_image.convert("RGB")
+    small.thumbnail((160, 160), Image.Resampling.LANCZOS)
+    arr = np.array(small)
+    if arr.size == 0:
+        return []
+
+    flat = arr.reshape(-1, 3).astype(np.int16)
+    h, w, _ = arr.shape
+    corner_patch = max(2, min(h, w) // 10)
+    corners = np.concatenate(
+        [
+            arr[:corner_patch, :corner_patch].reshape(-1, 3),
+            arr[:corner_patch, -corner_patch:].reshape(-1, 3),
+            arr[-corner_patch:, :corner_patch].reshape(-1, 3),
+            arr[-corner_patch:, -corner_patch:].reshape(-1, 3),
+        ],
+        axis=0,
+    ).astype(np.int16)
+    bg = np.median(corners, axis=0)
+    distance_from_bg = np.linalg.norm(flat - bg, axis=1)
+    bg_mask = distance_from_bg < 30
+    if bg_mask.mean() > 0.18 and (~bg_mask).sum() >= 80:
+        flat = flat[~bg_mask]
+
+    if len(flat) == 0:
+        return []
+
+    bucket_size = 24
+    buckets = ((flat // bucket_size) * bucket_size + bucket_size // 2).clip(0, 255).astype(np.uint8)
+    unique, counts = np.unique(buckets, axis=0, return_counts=True)
     sorted_idx = np.argsort(-counts)[:n]
-    return [f"#{r:02x}{g:02x}{b:02x}" for r, g, b in unique[sorted_idx]]
+    return [f"#{int(r):02x}{int(g):02x}{int(b):02x}" for r, g, b in unique[sorted_idx]]
 
 
 def _create_display_image(
@@ -173,6 +204,50 @@ def _embed_via_helper(raw: bytes):
     return None
 
 
+def _classify_category_via_helper(raw: bytes) -> dict | None:
+    """Classify the uploaded garment category via FashionCLIP. Best-effort only."""
+    import base64
+    import httpx
+
+    helper = os.environ.get("WARDROBE_HELPER_URL", "http://host.docker.internal:8010")
+    request_id = str(uuid.uuid4())
+    try:
+        resp = httpx.post(
+            f"{helper}/wardrobe/classify-category",
+            json={"image_b64": base64.b64encode(raw).decode("utf-8"), "top_k": 5},
+            headers={"X-Request-ID": request_id},
+            timeout=60.0,
+        )
+        if resp.status_code == 200:
+            return resp.json()
+        logger.warning("wardrobe category classify non-200: status=%s request_id=%s", resp.status_code, request_id)
+    except Exception as exc:
+        logger.warning("wardrobe category classify failed: request_id=%s error=%s", request_id, exc)
+    return None
+
+
+def _trusted_category_from_classifier(result: dict | None) -> Optional[str]:
+    if not result:
+        return None
+    label = str(result.get("label") or "").strip().lower()
+    if label not in VALID_LABELS:
+        return None
+    try:
+        score = float(result.get("score") or 0.0)
+        margin = float(result.get("margin") or 0.0)
+    except Exception:
+        return None
+    if score >= CATEGORY_CLASSIFIER_MIN_SCORE and margin >= CATEGORY_CLASSIFIER_MIN_MARGIN:
+        return label
+    logger.info(
+        "wardrobe category classifier low confidence: label=%s score=%.4f margin=%.4f",
+        label,
+        score,
+        margin,
+    )
+    return None
+
+
 def _clean_str_list(value, limit: int = 8) -> list[str]:
     if value is None:
         return []
@@ -226,6 +301,22 @@ def _label_matches_slot(label: str, slot: str) -> bool:
     return label_matches_slot(label, slot)
 
 
+def _display_image_url(item: WardrobeItemInfo) -> str:
+    return item.display_image_url or item.image_url
+
+
+def _wardrobe_item_payload(item: WardrobeItemInfo, *, image_url: Optional[str] = None) -> dict:
+    display_url = _display_image_url(item)
+    return {
+        "id": item.id,
+        "label": item.label,
+        "name": item.name,
+        "image_url": image_url or display_url,
+        "display_image_url": display_url,
+        "model_image_url": item.image_url,
+    }
+
+
 def _fallback_style_name(combo: list[WardrobeItemInfo], target_style: Optional[str]) -> str:
     if target_style:
         return target_style
@@ -274,7 +365,7 @@ def _serialize_fallback_outfit(combo: list[WardrobeItemInfo], template: list[str
         "outfit_hash": _outfit_hash([item.id for item in combo]),
         "style": style,
         "items": [
-            {"id": item.id, "label": item.label, "name": item.name, "image_url": item.image_url}
+            _wardrobe_item_payload(item)
             for item in combo
         ],
         "template": template,
@@ -358,7 +449,9 @@ def _fallback_fill_slot_suggestions(
             "id": item.id,
             "label": item.label,
             "name": item.name,
-            "image_url": item.image_url,
+            "image_url": _display_image_url(item),
+            "display_image_url": _display_image_url(item),
+            "model_image_url": item.image_url,
             "style_match_score": style_match,
             "integrity_score": integrity,
             "backend": "vlm_tag_fallback",
@@ -405,6 +498,7 @@ def _fetch_user_wardrobe(user_id: str) -> list[WardrobeItemInfo]:
                     name=d.get("name", "Item") or d["label"],
                     embedding=emb,
                     image_url=d.get("image_url", ""),
+                    display_image_url=d.get("display_image_url") or d.get("thumbnail_url") or d.get("image_url", ""),
                     style_tags=d.get("style_tags", []),
                     dominant_colors=d.get("dominant_colors", []),
                 )
@@ -429,6 +523,21 @@ def process_wardrobe_item_internal(req: ProcessItemRequest, background_tasks: Ba
     background_tasks.add_task(_do_internal_process, req)
     return {"status": "accepted"}
 
+
+def _s3_object_key_from_url(image_url: str) -> str:
+    if "vibe-wardrobe/" in image_url:
+        return image_url.split("vibe-wardrobe/", 1)[-1]
+    if "/users/wardrobe/media/" in image_url:
+        return image_url.split("/users/wardrobe/media/", 1)[-1]
+    return image_url.rsplit("/", 1)[-1]
+
+
+def _processed_object_key(object_key: str) -> str:
+    path = Path(object_key)
+    suffix = path.suffix or ".jpg"
+    return str(path.with_name(f"{path.stem}_processed{suffix}")).replace("\\", "/")
+
+
 def _do_internal_process(req: ProcessItemRequest):
     """Downloads from MinIO, processes image, re-uploads, and sends webhook callback."""
     from ai_svc.core.minio_client import download_from_s3, upload_to_s3
@@ -440,35 +549,42 @@ def _do_internal_process(req: ProcessItemRequest):
     callback_url = f"{user_svc_url}/users/wardrobe/items/{req.item_id}/callback"
 
     # 1. Download image from MinIO/S3 URL
-    object_key = req.image_url.split("vibe-wardrobe/")[-1]
+    object_key = _s3_object_key_from_url(req.image_url)
     raw = download_from_s3(object_key)
 
     if not raw:
         logger.error(f"Failed to download image {req.image_url} from S3")
-        _send_callback(callback_url, {"status": "failed", "label": "", "name": "", "dominant_colors": [], "style_tags": [], "embedding_blob": None})
+        _send_callback(callback_url, {"status": "failed", "label": "", "name": "", "dominant_colors": [], "style_tags": [], "embedding_blob": None, "processed_object_key": None})
         return
 
     try:
         # 2. Process image
         pil_img = Image.open(io.BytesIO(raw)).convert("RGB")
         processed_raw = raw
+        color_img = pil_img
+        processed_object_key = None
 
         if req.remove_bg:
             seg_raw = _segment_clothes_via_helper(raw)
             if seg_raw:
                 seg_img = Image.open(io.BytesIO(seg_raw)).convert("RGB")
+                color_img = seg_img
                 bg_color = _pick_background_color(seg_img)
                 final_img = _create_display_image(seg_img, bg_color)
                 buf = io.BytesIO()
                 final_img.save(buf, format="JPEG", quality=85)
                 processed_raw = buf.getvalue()
                 pil_img = final_img
+                processed_object_key = _processed_object_key(object_key)
 
-        # Re-upload the processed image back to MinIO (overwrite)
-        upload_to_s3(processed_raw, object_key)
+        # Store AI-ready processed image separately so user-facing cards keep the original upload.
+        if processed_object_key:
+            uploaded = upload_to_s3(processed_raw, processed_object_key)
+            if not uploaded:
+                processed_object_key = None
 
         # 3. Extract features
-        dom_colors = _extract_dominant_colors(pil_img)
+        dom_colors = _extract_dominant_colors(color_img)
         embedding = _embed_via_helper(processed_raw)
 
         emb_b64 = None
@@ -476,16 +592,34 @@ def _do_internal_process(req: ProcessItemRequest):
             emb_bytes = embedding.tobytes()
             emb_b64 = base64.b64encode(emb_bytes).decode("utf-8")
 
-        # 4. VLM Annotation
-        label = req.submitted_label or "top"
+        # 4. Metadata annotation
+        # FashionCLIP decides the category from the photo; the VLM adds naming,
+        # style tags, and color/material notes. This avoids trusting filenames or
+        # defaulting photo-only uploads to "top".
+        submitted_label = (req.submitted_label or "").strip().lower()
+        classifier_result = None if submitted_label else _classify_category_via_helper(raw)
+        classifier_label = _trusted_category_from_classifier(classifier_result)
+
+        label = submitted_label or classifier_label or "top"
         name = req.name or "Unnamed Item"
         style_tags = []
 
-        vlm_res = _annotate_via_helper(processed_raw, label, name)
+        label_hint = submitted_label or classifier_label or "unknown"
+        vlm_res = _annotate_via_helper(raw, label_hint, name)
         if vlm_res:
             label = vlm_res.get("suggested_label", label)
             name = vlm_res.get("suggested_name", name)
             style_tags = _clean_str_list(vlm_res.get("style_tags", []))
+
+        if classifier_label and not submitted_label:
+            if label != classifier_label:
+                logger.info(
+                    "wardrobe category classifier override: item_id=%s vlm_label=%s classifier_label=%s",
+                    req.item_id,
+                    label,
+                    classifier_label,
+                )
+            label = classifier_label
 
         # 5. Send Callback
         payload = {
@@ -495,12 +629,13 @@ def _do_internal_process(req: ProcessItemRequest):
             "dominant_colors": dom_colors,
             "style_tags": style_tags,
             "embedding_blob": emb_b64,
+            "processed_object_key": processed_object_key,
         }
         _send_callback(callback_url, payload)
 
     except Exception:
         logger.exception("AI Processing failed for item %s", req.item_id)
-        _send_callback(callback_url, {"status": "failed", "label": "", "name": "", "dominant_colors": [], "style_tags": [], "embedding_blob": None})
+        _send_callback(callback_url, {"status": "failed", "label": "", "name": "", "dominant_colors": [], "style_tags": [], "embedding_blob": None, "processed_object_key": None})
 
 
 def _send_callback(url: str, payload: dict):
@@ -588,7 +723,7 @@ def suggest_outfits(
                 "outfit_hash": outfit_hash,
                 "style": getattr(sug, 'best_style', 'unknown'),
                 "items": [
-                    {"id": i.id, "label": i.label, "name": i.name, "image_url": i.image_url}
+                    _wardrobe_item_payload(i)
                     for i in sug.items
                 ],
                 "template": sug.template,
@@ -602,8 +737,7 @@ def suggest_outfits(
             if outfit_hash in rejected:
                 continue
             enriched = [
-                {"id": iid, "label": item_by_id[iid].label, "name": item_by_id[iid].name,
-                 "image_url": item_by_id[iid].image_url}
+                _wardrobe_item_payload(item_by_id[iid])
                 for iid in sug["item_ids"] if iid in item_by_id
             ]
             final_results.append({
@@ -690,7 +824,7 @@ def complete_outfit(
                 "outfit_hash": outfit_hash,
                 "style": getattr(sug, 'best_style', 'unknown'),
                 "items": [
-                    {"id": i.id, "label": i.label, "name": i.name, "image_url": i.image_url}
+                    _wardrobe_item_payload(i)
                     for i in sug.items
                 ],
                 "template": sug.template,
@@ -704,8 +838,7 @@ def complete_outfit(
             if outfit_hash in rejected:
                 continue
             enriched = [
-                {"id": iid, "label": item_by_id[iid].label, "name": item_by_id[iid].name,
-                 "image_url": item_by_id[iid].image_url}
+                _wardrobe_item_payload(item_by_id[iid])
                 for iid in sug["item_ids"] if iid in item_by_id
             ]
             final_results.append({
@@ -790,7 +923,7 @@ def suggest_outfits_for_style(
                 "outfit_hash": outfit_hash,
                 "style": target_style,
                 "items": [
-                    {"id": i.id, "label": i.label, "name": i.name, "image_url": i.image_url}
+                    _wardrobe_item_payload(i)
                     for i in sug.items
                 ],
                 "template": sug.template,
@@ -804,12 +937,7 @@ def suggest_outfits_for_style(
             if outfit_hash in rejected:
                 continue
             enriched = [
-                {
-                    "id": iid,
-                    "label": item_by_id[iid].label,
-                    "name": item_by_id[iid].name,
-                    "image_url": item_by_id[iid].image_url,
-                }
+                _wardrobe_item_payload(item_by_id[iid])
                 for iid in sug["item_ids"] if iid in item_by_id
             ]
             final_results.append({
@@ -915,8 +1043,7 @@ def saved_outfits(
             "combined_score": r.combined_score,
             "saved_at": r.created_at.isoformat() if r.created_at else None,
             "items": [
-                {"id": iid, "label": user_items_by_id[iid].label,
-                 "name": user_items_by_id[iid].name, "image_url": user_items_by_id[iid].image_url}
+                _wardrobe_item_payload(user_items_by_id[iid])
                 for iid in item_ids_list if iid in user_items_by_id
             ],
         })
@@ -1054,6 +1181,7 @@ def _ot_helper_post(endpoint: str, payload: dict) -> dict:
 def recommend_outfits_ot(
     top_k: int = Query(5, ge=1, le=20),
     item_id: Optional[str] = Query(None, description="if set, only outfits that INCLUDE this item"),
+    target_style: Optional[str] = Query(None, description="optional style tag to bias ranking"),
     user_id: str = Depends(get_current_user_id),
     db: Session = Depends(get_db),
 ):
@@ -1074,7 +1202,7 @@ def recommend_outfits_ot(
     if item_id:
         payload["fixed_item_id"] = item_id
     if len(payload["items"]) < 2:
-        fallback = _fallback_outfit_suggestions(items, top_k=result_limit, fixed_item_id=item_id)
+        fallback = _fallback_outfit_suggestions(items, top_k=result_limit, fixed_item_id=item_id, target_style=target_style)
         if fallback:
             return {
                 "recommendations": fallback,
@@ -1087,7 +1215,7 @@ def recommend_outfits_ot(
     try:
         data = _ot_helper_post("/wardrobe/ot/recommend", payload)
     except HTTPException as exc:
-        fallback = _fallback_outfit_suggestions(items, top_k=result_limit, fixed_item_id=item_id)
+        fallback = _fallback_outfit_suggestions(items, top_k=result_limit, fixed_item_id=item_id, target_style=target_style)
         if fallback:
             return {
                 "recommendations": fallback,
@@ -1102,17 +1230,29 @@ def recommend_outfits_ot(
     results = []
     for r in data.get("results", []):
         combo = [by_id[iid] for iid in r.get("item_ids", []) if iid in by_id]
+        if item_id and not any(item.id == item_id for item in combo):
+            continue
         if len(combo) < 2:
             continue
         results.append(merge_ranking_v2({
             "items": [
-                {"id": item.id, "label": item.label, "name": item.name, "image_url": item.image_url}
+                _wardrobe_item_payload(item)
                 for item in combo
             ],
             "backend": "outfit_transformer",
-        }, combo, ot_score=r.get("score"), user_gender=user_gender))
+        }, combo, ot_score=r.get("score"), target_style=target_style, user_gender=user_gender))
     results.sort(key=lambda item: item["score"], reverse=True)
     results = results[:result_limit]
+    if not results and item_id:
+        fallback = _fallback_outfit_suggestions(items, top_k=result_limit, fixed_item_id=item_id, target_style=target_style)
+        if fallback:
+            return {
+                "recommendations": fallback,
+                "wardrobe_items": len(items),
+                "backend": "vlm_tag_fallback",
+                "warning": "Bu parça ile model yeterli kombin döndürmedi; yerel fallback kullanıldı.",
+                "elapsed_ms": round((time.perf_counter() - t0) * 1000),
+            }
     return {"recommendations": results, "wardrobe_items": len(items),
             "backend": "ranking_v2", "elapsed_ms": data.get("elapsed_ms")}
 
@@ -1149,8 +1289,7 @@ def complete_outfit_ot(
 
     results = [
         {"score": r.get("score"),
-         "item": {"id": r["item_id"], "label": by_id[r["item_id"]].label,
-                  "name": by_id[r["item_id"]].name, "image_url": by_id[r["item_id"]].image_url}}
+         "item": _wardrobe_item_payload(by_id[r["item_id"]])}
         for r in data.get("results", []) if r.get("item_id") in by_id
     ]
     return {"seed_item_id": item_id, "complements": results, "elapsed_ms": data.get("elapsed_ms")}
@@ -1276,14 +1415,17 @@ def fill_slot(
         return {"source": "polyvore", "slot": slot, "suggestions": suggestions[:result_limit],
                 "backend": "ranking_v2"}
 
-    # wardrobe FITB: candidates = own items whose normalized slot matches.
-    cand_rows = [i for i in all_rows if i.id not in seed_ids]
+    # wardrobe FITB: candidates are filtered by target slot before calling the helper.
+    cand_rows = [
+        i for i in all_rows
+        if i.id not in seed_ids and _label_matches_slot(i.label, slot)
+    ]
     cand_payload = _ot_items_payload(user_id, cand_rows)
     if not cand_payload:
         fallback = _fallback_fill_slot_suggestions(seed_rows, cand_rows, slot, result_limit)
         if fallback:
             return {"source": "wardrobe", "slot": slot, "suggestions": fallback, "backend": "vlm_tag_fallback"}
-        raise HTTPException(400, "Dolabında uygun parça yok.")
+        raise HTTPException(400, "Dolabında bu slot için uygun tamamlayıcı parça yok.")
     try:
         data = _ot_helper_post("/wardrobe/ot/complete", {
             "seed_items": seed_payload, "candidate_items": cand_payload,
@@ -1302,10 +1444,16 @@ def fill_slot(
                 "id": it.id,
                 "label": it.label,
                 "name": it.name,
-                "image_url": it.image_url,
+                "image_url": _display_image_url(it),
+                "display_image_url": _display_image_url(it),
+                "model_image_url": it.image_url,
                 "backend": "outfit_transformer",
             }, combo, ot_score=r.get("score"), target_slot=slot))
     out.sort(key=lambda item: item["score"], reverse=True)
+    if not out:
+        fallback = _fallback_fill_slot_suggestions(seed_rows, cand_rows, slot, result_limit)
+        if fallback:
+            return {"source": "wardrobe", "slot": slot, "suggestions": fallback, "backend": "vlm_tag_fallback"}
     return {"source": "wardrobe", "slot": slot, "suggestions": out[:result_limit],
             "backend": "ranking_v2"}
 
@@ -1396,8 +1544,7 @@ def list_saved_outfits(
             "id": o.id, "name": o.name, "score": o.score,
             "created_at": o.created_at.isoformat() if o.created_at else None,
             "items": [
-                {"id": iid, "label": all_items[iid].label, "name": all_items[iid].name,
-                 "image_url": all_items[iid].image_url}
+                _wardrobe_item_payload(all_items[iid])
                 for iid in ids if iid in all_items
             ],
         })

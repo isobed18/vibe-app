@@ -64,6 +64,7 @@ def _apply_migrations():
         ("users", "gender", "VARCHAR(10)"),
         ("wardrobe_items", "ai_status", "VARCHAR(20) DEFAULT 'completed'"),
         ("wardrobe_items", "s3_object_key", "VARCHAR(500)"),
+        ("wardrobe_items", "processed_s3_object_key", "VARCHAR(500)"),
     ]
     with engine.connect() as conn:
         for table, column, col_type in _MIGRATIONS:
