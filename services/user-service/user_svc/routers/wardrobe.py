@@ -160,6 +160,8 @@ async def add_wardrobe_item(
     db.commit()
     db.refresh(item)
 
+    name_hint = (name or "").strip()
+
     # Trigger AI in background
     background_tasks.add_task(
         _trigger_ai_processing,
@@ -167,7 +169,7 @@ async def add_wardrobe_item(
         s3_url=s3_url,
         remove_bg=remove_bg,
         submitted_label=submitted_label,
-        name=name or "",
+        name=name_hint,
         user_id=user_id,
     )
 

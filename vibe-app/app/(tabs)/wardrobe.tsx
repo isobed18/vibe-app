@@ -29,6 +29,8 @@ type WardrobeItem = {
   name: string;
   image_url: string;
   thumbnail_url: string;
+  display_image_url?: string | null;
+  model_image_url?: string | null;
   processed_image_url?: string | null;
   dominant_colors: string[];
   style_tags?: string[];
@@ -37,6 +39,45 @@ type WardrobeItem = {
 };
 
 const LABEL_OPTIONS = ["top", "pants", "skirt", "dress", "jacket", "coat", "feet", "bag", "shorts", "hat"] as const;
+
+const sameStringList = (a?: string[] | null, b?: string[] | null) => {
+  const left = a ?? [];
+  const right = b ?? [];
+  return left.length === right.length && left.every((value, index) => value === right[index]);
+};
+
+const sameWardrobeItem = (a: WardrobeItem, b: WardrobeItem) =>
+  a.id === b.id &&
+  a.label === b.label &&
+  a.name === b.name &&
+  a.image_url === b.image_url &&
+  a.thumbnail_url === b.thumbnail_url &&
+  a.display_image_url === b.display_image_url &&
+  a.model_image_url === b.model_image_url &&
+  a.processed_image_url === b.processed_image_url &&
+  a.ai_status === b.ai_status &&
+  a.has_embedding === b.has_embedding &&
+  sameStringList(a.dominant_colors, b.dominant_colors) &&
+  sameStringList(a.style_tags, b.style_tags);
+
+const mergeWardrobeItems = (prev: WardrobeItem[], next: WardrobeItem[]) => {
+  const prevById = new Map(prev.map((item) => [item.id, item]));
+  let changed = prev.length !== next.length;
+  const merged = next.map((item, index) => {
+    const oldItem = prevById.get(item.id);
+    if (prev[index]?.id !== item.id) changed = true;
+    if (oldItem && sameWardrobeItem(oldItem, item)) return oldItem;
+    changed = true;
+    return item;
+  });
+  return changed ? merged : prev;
+};
+
+const sameByLabel = (a: Record<string, number>, b: Record<string, number>) => {
+  const leftKeys = Object.keys(a);
+  const rightKeys = Object.keys(b);
+  return leftKeys.length === rightKeys.length && leftKeys.every((key) => a[key] === b[key]);
+};
 
 // ── Add Item Modal ────────────────────────────────────────────────────────────
 function AddItemModal({
@@ -210,6 +251,8 @@ function OutfitModal({
   const [activeStyle, setActiveStyle] = useState<string | null>(null);
 
   const thumb = (url?: string | null) => (url ? normalizeMediaUrl(url) ?? url : undefined);
+  const itemDisplayImage = (item?: Partial<WardrobeItem> | null) =>
+    thumb(item?.display_image_url || item?.thumbnail_url || item?.image_url);
   const byId = (id: string) => items.find((i) => i.id === id);
 
   useEffect(() => {
@@ -290,7 +333,7 @@ function OutfitModal({
             </View>
             {completeItemId && byId(completeItemId) && (
               <View style={m.seedRow}>
-                <Image source={{ uri: thumb(byId(completeItemId)!.image_url) }} style={m.seedThumb} />
+                <Image source={{ uri: itemDisplayImage(byId(completeItemId)) }} style={m.seedThumb} />
                 <Text style={m.seedText}>Bu parçanın olduğu en iyi kombinler</Text>
               </View>
             )}
@@ -302,7 +345,7 @@ function OutfitModal({
                   <View style={m.outfitRow}>
                     {(o.items ?? []).map((it: any) => (
                       <View key={it.id} style={[m.outfitItem, completeItemId === it.id && m.outfitItemPinned]}>
-                        <Image source={{ uri: thumb(it.image_url) }} style={m.outfitThumb} />
+                        <Image source={{ uri: itemDisplayImage({ ...it, ...(byId(it.id) ?? {}) }) }} style={m.outfitThumb} />
                         <Text style={m.itemLabel} numberOfLines={1}>{it.label}</Text>
                       </View>
                     ))}
@@ -799,26 +842,31 @@ export default function WardrobeScreen() {
   const [activeLabel, setActiveLabel] = useState<string | null>(null);
   const [detailItem, setDetailItem] = useState<WardrobeItem | null>(null);
 
-  const fetchItems = async () => {
+  const fetchItems = async (showSpinner = true) => {
     try {
-      setLoading(true);
+      if (showSpinner) setLoading(true);
       const { data } = await wardrobeApi.list();
-      setItems(data.items);
-      setByLabel(data.by_label);
+      setItems((prev) => mergeWardrobeItems(prev, data.items ?? []));
+      setByLabel((prev) => {
+        const nextByLabel = data.by_label ?? {};
+        return sameByLabel(prev, nextByLabel) ? prev : nextByLabel;
+      });
     } catch (err: any) {
       console.error("Wardrobe fetch error:", err);
     } finally {
-      setLoading(false);
+      if (showSpinner) setLoading(false);
     }
   };
 
   useFocusEffect(useCallback(() => { fetchItems(); }, []));
 
+  const hasPendingItems = items.some((item) => item.ai_status === "pending");
+
   useEffect(() => {
-    if (!items.some((item) => item.ai_status === "pending")) return;
-    const timer = setInterval(fetchItems, 3000);
+    if (!hasPendingItems) return;
+    const timer = setInterval(() => fetchItems(false), 3000);
     return () => clearInterval(timer);
-  }, [items]);
+  }, [hasPendingItems]);
 
   const deleteItem = (item: WardrobeItem) => {
     Alert.alert(
@@ -832,7 +880,7 @@ export default function WardrobeScreen() {
           onPress: async () => {
             try {
               await wardrobeApi.deleteItem(item.id);
-              fetchItems();
+              fetchItems(false);
             } catch {
               Alert.alert("Error", "Could not remove item");
             }
@@ -851,7 +899,7 @@ export default function WardrobeScreen() {
   const updateDetailItem = (updated: WardrobeItem) => {
     setDetailItem(updated);
     setItems((prev) => prev.map((item) => (item.id === updated.id ? updated : item)));
-    fetchItems();
+    fetchItems(false);
   };
 
   const recommendFromDetail = (item: WardrobeItem) => {
@@ -954,7 +1002,8 @@ export default function WardrobeScreen() {
               contentContainerStyle={{ padding: 16, gap: 8 }}
               columnWrapperStyle={{ gap: 8 }}
               renderItem={({ item }) => {
-                const thumbUrl = normalizeMediaUrl(item.thumbnail_url);
+                const thumbUrl = normalizeMediaUrl(item.display_image_url || item.thumbnail_url || item.image_url);
+                const pending = item.ai_status === "pending";
                 return (
                   <TouchableOpacity
                     style={s.itemCard}
@@ -969,6 +1018,17 @@ export default function WardrobeScreen() {
                     <View style={s.itemInfo}>
                       <Text style={s.itemLabel}>{item.label}</Text>
                       <Text style={s.itemName} numberOfLines={1}>{item.name}</Text>
+                      {pending && (
+                        <View style={s.aiPendingBox}>
+                          <View style={s.aiPendingRow}>
+                            <ActivityIndicator size="small" color={colors.primary} />
+                            <Text style={s.aiPendingText}>AI analiz ediyor</Text>
+                          </View>
+                          <View style={s.aiProgressTrack}>
+                            <View style={s.aiProgressFill} />
+                          </View>
+                        </View>
+                      )}
                       {!!item.style_tags?.length && (
                         <View style={s.tagRow}>
                           <Text style={s.aiTagText} numberOfLines={1}>
@@ -1000,7 +1060,7 @@ export default function WardrobeScreen() {
       <AddItemModal
         visible={addVisible}
         onClose={() => setAddVisible(false)}
-        onAdded={fetchItems}
+        onAdded={() => fetchItems(false)}
       />
       <ItemDetailModal
         item={detailItem}
@@ -1085,6 +1145,11 @@ const getStylesS = (colors: any) =>
     itemInfo: { padding: 6 },
     itemLabel: { color: colors.primary, fontSize: 10, fontWeight: "700", textTransform: "uppercase" },
     itemName: { color: colors.text, fontSize: 11, fontWeight: "600", marginTop: 2 },
+    aiPendingBox: { marginTop: 5, gap: 4 },
+    aiPendingRow: { flexDirection: "row", alignItems: "center", gap: 5 },
+    aiPendingText: { color: colors.textMuted, fontSize: 9, fontWeight: "800" },
+    aiProgressTrack: { height: 4, borderRadius: 999, overflow: "hidden", backgroundColor: colors.card },
+    aiProgressFill: { width: "62%", height: "100%", borderRadius: 999, backgroundColor: colors.primary },
     tagRow: { marginTop: 4, backgroundColor: "rgba(34,197,94,0.12)", borderRadius: 6, paddingHorizontal: 4, paddingVertical: 2 },
     aiTagText: { color: "#22c55e", fontSize: 9, fontWeight: "800" },
     colorDots: { flexDirection: "row", gap: 3, marginTop: 4 },

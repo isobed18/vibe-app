@@ -15,6 +15,8 @@ type Item = {
   name: string;
   image_url: string;
   thumbnail_url?: string;
+  display_image_url?: string | null;
+  model_image_url?: string | null;
   source?: "wardrobe" | "catalog";
   score?: number;
   ot_score?: number;
@@ -55,6 +57,8 @@ export default function CreateOutfitScreen() {
   const [polySuggest, setPolySuggest] = useState<Record<string, any[]>>({});
 
   const thumb = (u?: string | null) => (u ? normalizeMediaUrl(u) ?? u : undefined);
+  const itemImage = (item?: Partial<Item> | null) =>
+    thumb(item?.display_image_url || item?.thumbnail_url || item?.image_url);
 
   useEffect(() => {
     wardrobeApi.list().then(({ data }) => setItems((data.items ?? []).map((item: Item) => ({ ...item, source: "wardrobe" })))).catch(() => {});
@@ -113,7 +117,10 @@ export default function CreateOutfitScreen() {
       }));
       setPolySuggest((p) => ({ ...p, [sl.key]: suggestions }));
       setOpenSlot(sl.key);
-    } catch { Alert.alert("Hata", "Polyvore önerisi alınamadı."); }
+    } catch (err: any) {
+      const detail = err.response?.data?.detail;
+      Alert.alert("Katalog AI hazır değil", typeof detail === "string" ? detail : "Polyvore önerisi alınamadı.");
+    }
     setBusySlot(null);
   };
 
@@ -158,7 +165,7 @@ export default function CreateOutfitScreen() {
             <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8 }}>
               {chosen.map((it) => (
                 <View key={`${it.source ?? "wardrobe"}-${it.id}`} style={s.summaryChip}>
-                  <Image source={{ uri: thumb(it.thumbnail_url || it.image_url) }} style={s.summaryImg} />
+                  <Image source={{ uri: itemImage(it) }} style={s.summaryImg} />
                   <Text style={s.summaryText} numberOfLines={1}>{it.name || it.label}</Text>
                   {it.source === "catalog" && <Text style={s.catalogMini}>Katalog</Text>}
                 </View>
@@ -194,7 +201,7 @@ export default function CreateOutfitScreen() {
               <TouchableOpacity style={s.slotBox} onPress={() => setOpenSlot(openSlot === sl.key ? null : sl.key)}>
                 {sel ? (
                   <>
-                    <Image source={{ uri: thumb(sel.thumbnail_url || sel.image_url) }} style={s.slotImg} />
+                    <Image source={{ uri: itemImage(sel) }} style={s.slotImg} />
                     <Text style={s.slotItemName} numberOfLines={1}>{sel.name || sel.label}</Text>
                     {sel.source === "catalog" && <Text style={s.catalogPill}>Katalog</Text>}
                     <TouchableOpacity onPress={() => pick(sl.key, null)} style={s.removeBtn}><Ionicons name="close" size={16} color={colors.textMuted} /></TouchableOpacity>
@@ -210,13 +217,13 @@ export default function CreateOutfitScreen() {
                   {opts.length === 0 && aiItems.length === 0 && polys.length === 0 && <Text style={s.muted}>Bu kategoride parça yok.</Text>}
                   {opts.map((it) => (
                     <TouchableOpacity key={it.id} style={s.pickCard} onPress={() => pick(sl.key, it)}>
-                      <Image source={{ uri: thumb(it.thumbnail_url || it.image_url) }} style={s.pickImg} />
+                      <Image source={{ uri: itemImage(it) }} style={s.pickImg} />
                       <Text style={s.wardrobeBadge}>Dolap</Text>
                     </TouchableOpacity>
                   ))}
                   {aiItems.map((it) => (
                     <TouchableOpacity key={`ai-${it.id}`} style={[s.pickCard, { borderColor: colors.primary }]} onPress={() => pick(sl.key, it)}>
-                      <Image source={{ uri: thumb(it.thumbnail_url || it.image_url) }} style={s.pickImg} />
+                      <Image source={{ uri: itemImage(it) }} style={s.pickImg} />
                       <Text style={s.aiBadge}>AI</Text>
                       <Text style={s.polyScore}>{Math.round((it.score ?? 0) * 100)}%</Text>
                     </TouchableOpacity>
