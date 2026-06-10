@@ -5,7 +5,8 @@
 - **Base**: current `main` after PR #43.
 - **Focus**: Wardrobe UX/product fixes are implemented locally. Photo-only wardrobe metadata uses FashionCLIP zero-shot category classification before Gemma VLM annotation. `gemma4:12b` is installed locally, but all local runtime processes were stopped after verification so Yusuf can restart cleanly for manual testing.
 - **Scope**: Wardrobe frontend, user-service wardrobe metadata, and ai-service wardrobe source behavior only. Virtual try-on is still deferred.
-- **GitHub audit on 2026-06-10**: `origin/main` is still `e647436`; this branch has two local commits and no remote PR yet. Old remote wardrobe branches were pruned after merge/cleanup.
+- **PR**: Opened as https://github.com/isobed18/vibe-app/pull/57.
+- **GitHub audit on 2026-06-11**: branch pushed to `origin/feature/wardrobe-composer-ux` and PR #57 opened against `main`. Old remote wardrobe branches were pruned after merge/cleanup.
 
 ## Completed In This Branch
 1. Original vs processed image split:
