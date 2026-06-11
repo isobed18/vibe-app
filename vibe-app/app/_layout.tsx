@@ -2,10 +2,10 @@ import { Stack } from "expo-router";
 import { AuthProvider, useAuth } from "../src/context/AuthContext";
 import { NotificationsProvider } from "../src/context/NotificationsContext";
 import { SettingsProvider, useSettings } from "../src/context/SettingsContext";
+import { ToastProvider } from "../src/context/ToastContext";
 import { useEffect } from "react";
 import { useRouter, useSegments } from "expo-router";
 import { View, ActivityIndicator, Text, TouchableOpacity } from "react-native";
-import { COLORS } from "../src/constants/config";
 import { GestureHandlerRootView } from "react-native-gesture-handler";
 import { usePushNotifications } from "../src/hooks/usePushNotifications";
 import { authApi } from "../src/services/api";
@@ -76,11 +76,13 @@ export default function RootLayout() {
   return (
     <GestureHandlerRootView style={{ flex: 1 }}>
       <SettingsProvider>
-        <AuthProvider>
-          <NotificationsProvider>
-            <RootGuard />
-          </NotificationsProvider>
-        </AuthProvider>
+        <ToastProvider>
+          <AuthProvider>
+            <NotificationsProvider>
+              <RootGuard />
+            </NotificationsProvider>
+          </AuthProvider>
+        </ToastProvider>
       </SettingsProvider>
     </GestureHandlerRootView>
   );

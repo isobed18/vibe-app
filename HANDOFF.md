@@ -1,12 +1,46 @@
 # HANDOFF.md
 
 ## Current State
-- **Branch**: `main`
-- **Base**: current `origin/main` at `0c1d3c3`.
-- **Focus**: Dependabot cleanup completed; ready for the next application-development branch.
-- **Scope**: requirements-only dependency maintenance for ai-service and content-service. No application behavior changes.
-- **PR**: Dependabot cleanup is fully merged via #44, #45, #46, #47, #58, and #59.
-- **GitHub audit on 2026-06-11**: PR #57 is merged. Dependabot PRs #44-#47 were squash-merged directly. PR #58 merged the remaining dependency bumps from current main. Old Dependabot PRs #48-#56 were closed as superseded. PR #59 then applied the newer target versions that appeared in closed Dependabot metadata. `gh pr list --state open` returns no open PRs.
+- **Branch**: `feature/ui-foundation-refresh`
+- **Base**: current `origin/main` at `afd40db`.
+- **Focus**: frontend UI foundation refresh after feed UX PR.
+- **Scope**: light-first/dark-ready theme tokens, shared toast feedback, small shared RN UI primitives, and auth/upload/settings feedback cleanup.
+- **Related PR**: feed discovery/rating UX work was pushed separately as PR #61 from `feature/feed-discovery-ux`. This branch is separate and does not include feed PR changes.
+- **Current status**: implementation completed locally; ready to commit, push, and open PR after final status check.
+
+## Completed In Current Session
+1. Feed discovery/rating UX branch completed and opened as PR #61:
+   - refresh reshuffles feed via `shuffle_seed`;
+   - discover feed has follow CTA/status;
+   - vertical feed media sizing and right-side rating picker were improved;
+   - regression passed with `77 passed`.
+2. New branch `feature/ui-foundation-refresh` created from latest `main`.
+3. Added light/dark color tokens in `vibe-app/src/constants/config.ts`.
+4. Updated `SettingsContext` to default to light theme and serve palettes from one place.
+5. Added global `ToastProvider` and `useToast`.
+6. Added shared RN UI primitives under `vibe-app/src/components/ui/`:
+   - `Button`
+   - `Card`
+   - `SegmentedControl`
+7. Replaced simple auth/upload `Alert.alert` feedback with toast messages.
+8. Updated auth layout, index, tabs layout, settings screen, and touched upload styles to use active theme colors.
+
+## Verification For Current Session
+- `npx tsc --noEmit` in `vibe-app/` -> passed.
+- `ruff check services/user-service/user_svc/ services/content-service/content_svc/ services/league-service/league_svc/ services/ai-service/ai_svc/ services/user-service/main.py services/content-service/main.py services/league-service/main.py services/ai-service/main.py --select E,F,W --ignore E501` -> passed.
+
+## Next Steps
+- Commit/push `feature/ui-foundation-refresh`.
+- Open PR for UI foundation refresh.
+- Manual Expo smoke:
+  - open login/register and confirm light theme + toast behavior;
+  - try upload without selecting video and confirm toast;
+  - open settings and toggle dark/light to confirm colors switch.
+
+## Notes For Current Session
+- Lottie was not added in this branch. Expo/RN should use `lottie-react-native`; `airbnb/lottie-web` is web-focused and should be a later visual-polish branch.
+- Many older screens still have legacy hardcoded purple rgba values. This branch adds the foundation and migrates touched surfaces only; full app-wide theme migration should be a follow-up branch.
+- Shared components are intentionally small and React Native-native; they follow shadcn-style consistency without importing web shadcn.
 
 ## Dependabot Cleanup 2026-06-11
 - Merged clean Dependabot PRs:

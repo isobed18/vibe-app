@@ -2,8 +2,6 @@ import React, { useEffect, useState } from "react";
 import * as Haptics from "expo-haptics";
 import {
   ActivityIndicator,
-  Alert,
-  Image,
   ScrollView,
   StyleSheet,
   Switch,
@@ -18,6 +16,7 @@ import { useRouter } from "expo-router";
 import { leaguesApi, postsApi, vibesApi, battlesApi } from "../../src/services/api";
 import VSMatchAnimation from "../../src/components/VSMatchAnimation";
 import { useSettings } from "../../src/context/SettingsContext";
+import { useToast } from "../../src/context/ToastContext";
 
 type Vibe = { id: string; prompt_text: string; emoji: string | null; hours_remaining: number | null };
 type League = { id: string; name: string };
@@ -57,6 +56,7 @@ function SelectedMedia({
 export default function UploadScreen() {
   const router = useRouter();
   const { colors } = useSettings();
+  const { showToast } = useToast();
   const s = getStyles(colors);
 
   const [vibe, setVibe] = useState<Vibe | null>(null);
@@ -84,7 +84,10 @@ export default function UploadScreen() {
 
   const pickVideo = async () => {
     const perm = await ImagePicker.requestMediaLibraryPermissionsAsync();
-    if (!perm.granted) return Alert.alert("Permission denied");
+    if (!perm.granted) {
+      showToast({ title: "Permission denied", message: "Gallery access is needed to pick a video.", variant: "error" });
+      return;
+    }
 
     const result = await ImagePicker.launchImageLibraryAsync({
       mediaTypes: "videos",
@@ -100,7 +103,10 @@ export default function UploadScreen() {
 
   const recordVideo = async () => {
     const perm = await ImagePicker.requestCameraPermissionsAsync();
-    if (!perm.granted) return Alert.alert("Camera permission denied");
+    if (!perm.granted) {
+      showToast({ title: "Camera permission denied", message: "Camera access is needed to record a video.", variant: "error" });
+      return;
+    }
 
     const result = await ImagePicker.launchCameraAsync({
       mediaTypes: "videos",
@@ -138,8 +144,14 @@ export default function UploadScreen() {
   };
 
   const submit = async () => {
-    if (!videoUri) return Alert.alert("Pick or record a video first");
-    if (!vibe) return Alert.alert("No active vibe this week");
+    if (!videoUri) {
+      showToast({ message: "Pick or record a video first.", variant: "info" });
+      return;
+    }
+    if (!vibe) {
+      showToast({ message: "No active vibe this week.", variant: "info" });
+      return;
+    }
 
     try {
       setUploading(true);
@@ -182,7 +194,11 @@ export default function UploadScreen() {
         setDone(true);
       }
     } catch (err: any) {
-      Alert.alert("Upload failed", err.response?.data?.detail ?? "Something went wrong");
+      showToast({
+        title: "Upload failed",
+        message: err.response?.data?.detail ?? "Something went wrong",
+        variant: "error",
+      });
     } finally {
       setUploading(false);
     }
@@ -421,7 +437,7 @@ const getStyles = (colors: any) => StyleSheet.create({
     margin: 16,
     borderRadius: 14,
     padding: 16,
-    backgroundColor: "rgba(168,85,247,0.1)",
+    backgroundColor: `${colors.primary}1A`,
     borderWidth: 1,
     borderColor: colors.primary,
     alignItems: "center",
@@ -478,7 +494,7 @@ const getStyles = (colors: any) => StyleSheet.create({
     borderWidth: 1,
     borderColor: colors.border,
   },
-  leagueChipActive: { borderColor: colors.primary, backgroundColor: "rgba(168,85,247,0.1)" },
+  leagueChipActive: { borderColor: colors.primary, backgroundColor: `${colors.primary}1A` },
   leagueChipText: { color: colors.textMuted, fontWeight: "600" },
   row: { flexDirection: "row", justifyContent: "space-between", alignItems: "center" },
   btn: {
@@ -533,9 +549,9 @@ const getStyles = (colors: any) => StyleSheet.create({
     flexDirection: "row",
     gap: 12,
     width: "100%",
-    backgroundColor: "rgba(168,85,247,0.06)",
+    backgroundColor: `${colors.primary}0F`,
     borderWidth: 1,
-    borderColor: "rgba(168,85,247,0.2)",
+    borderColor: `${colors.primary}33`,
     borderRadius: 14,
     padding: 16,
     marginBottom: 16,

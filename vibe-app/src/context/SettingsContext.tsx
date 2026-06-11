@@ -1,6 +1,6 @@
 import React, { createContext, useContext, useEffect, useState } from "react";
 import * as SecureStore from "expo-secure-store";
-import { COLORS } from "../constants/config";
+import { DARK_COLORS, LIGHT_COLORS, type AppColors } from "../constants/config";
 
 type SettingsContextType = {
   language: "TR" | "EN";
@@ -14,7 +14,7 @@ type SettingsContextType = {
   setNotificationsEnabled: (val: boolean) => Promise<void>;
   setAllowBattleRequests: (val: "everyone" | "friends" | "none") => Promise<void>;
   t: (key: string) => string;
-  colors: typeof COLORS;
+  colors: AppColors;
 };
 
 const translations: Record<"TR" | "EN", Record<string, string>> = {
@@ -102,7 +102,7 @@ const SettingsContext = createContext<SettingsContextType | undefined>(undefined
 
 export function SettingsProvider({ children }: { children: React.ReactNode }) {
   const [language, setLangState] = useState<"TR" | "EN">("TR");
-  const [theme, setThemeState] = useState<"dark" | "light">("dark");
+  const [theme, setThemeState] = useState<"dark" | "light">("light");
   const [isPrivate, setIsPrivateState] = useState(false);
   const [notificationsEnabled, setNotificationsState] = useState(true);
   const [allowBattleRequests, setAllowBattleRequestsState] = useState<"everyone" | "friends" | "none">("everyone");
@@ -161,15 +161,7 @@ export function SettingsProvider({ children }: { children: React.ReactNode }) {
     return translations[language][key] || key;
   };
 
-  const colors = theme === "dark" ? COLORS : {
-    ...COLORS,
-    bg: "#f3f4f6",
-    surface: "#ffffff",
-    card: "#f9fafb",
-    border: "#e5e7eb",
-    text: "#111827",
-    textMuted: "#6b7280",
-  };
+  const colors = theme === "dark" ? DARK_COLORS : LIGHT_COLORS;
 
   return (
     <SettingsContext.Provider

@@ -1,7 +1,6 @@
 import { Redirect } from "expo-router";
 import { useAuth } from "../src/context/AuthContext";
 import { View, ActivityIndicator, Text } from "react-native";
-import { COLORS } from "../src/constants/config";
 import { useSettings } from "../src/context/SettingsContext";
 
 export default function Index() {

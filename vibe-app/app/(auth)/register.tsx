@@ -1,16 +1,24 @@
 import React, { useState } from "react";
 import {
-  View, Text, TextInput, TouchableOpacity, StyleSheet,
-  KeyboardAvoidingView, Platform, Alert, ActivityIndicator, ScrollView,
+  KeyboardAvoidingView,
+  Platform,
+  ScrollView,
+  StyleSheet,
+  Text,
+  TextInput,
+  TouchableOpacity,
+  View,
 } from "react-native";
 import { Link } from "expo-router";
 import { useAuth } from "../../src/context/AuthContext";
-import { COLORS } from "../../src/constants/config";
 import { useSettings } from "../../src/context/SettingsContext";
+import { useToast } from "../../src/context/ToastContext";
+import { Button } from "../../src/components/ui/Button";
 
 export default function RegisterScreen() {
   const { register } = useAuth();
   const { colors } = useSettings();
+  const { showToast } = useToast();
   const s = getStyles(colors);
 
   const [username, setUsername] = useState("");
@@ -20,13 +28,27 @@ export default function RegisterScreen() {
   const [loading, setLoading] = useState(false);
 
   const handleRegister = async () => {
-    if (!username || !email || !password) return Alert.alert("Fill in all fields");
-    if (!gender) return Alert.alert("Cinsiyet seç", "Sana uygun öneriler için cinsiyetini seç.");
+    if (!username || !email || !password) {
+      showToast({ message: "Fill in all fields", variant: "info" });
+      return;
+    }
+    if (!gender) {
+      showToast({
+        title: "Cinsiyet sec",
+        message: "Sana uygun oneriler icin cinsiyetini sec.",
+        variant: "info",
+      });
+      return;
+    }
     try {
       setLoading(true);
       await register(username.trim(), email.trim().toLowerCase(), password, gender);
     } catch (err: any) {
-      Alert.alert("Registration failed", err.response?.data?.detail ?? "Something went wrong");
+      showToast({
+        title: "Registration failed",
+        message: err.response?.data?.detail ?? "Something went wrong",
+        variant: "error",
+      });
     } finally {
       setLoading(false);
     }
@@ -35,7 +57,7 @@ export default function RegisterScreen() {
   return (
     <KeyboardAvoidingView style={s.container} behavior={Platform.OS === "ios" ? "padding" : undefined}>
       <ScrollView contentContainerStyle={s.inner} keyboardShouldPersistTaps="handled">
-        <Text style={s.logo}>vibe ✨</Text>
+        <Text style={s.logo}>vibe</Text>
         <Text style={s.tagline}>Join the competition</Text>
 
         <TextInput
@@ -66,24 +88,24 @@ export default function RegisterScreen() {
 
         <Text style={s.genderLabel}>Cinsiyet</Text>
         <View style={s.genderRow}>
-          {([["female", "Kadın", "♀"], ["male", "Erkek", "♂"]] as const).map(([val, label, sym]) => (
+          {([["female", "Kadin"], ["male", "Erkek"]] as const).map(([val, label]) => (
             <TouchableOpacity
               key={val}
               style={[s.genderBtn, gender === val && s.genderBtnActive]}
               onPress={() => setGender(val)}
             >
-              <Text style={[s.genderText, gender === val && s.genderTextActive]}>{sym} {label}</Text>
+              <Text style={[s.genderText, gender === val && s.genderTextActive]}>{label}</Text>
             </TouchableOpacity>
           ))}
         </View>
 
-        <TouchableOpacity style={s.btn} onPress={handleRegister} disabled={loading}>
-          {loading ? <ActivityIndicator color="#fff" /> : <Text style={s.btnText}>Create account</Text>}
-        </TouchableOpacity>
+        <Button title="Create account" onPress={handleRegister} loading={loading} style={{ marginTop: 4 }} />
 
         <Link href="/(auth)/login" asChild>
           <TouchableOpacity style={s.link}>
-            <Text style={s.linkText}>Already have an account? <Text style={{ color: colors.primary }}>Log in</Text></Text>
+            <Text style={s.linkText}>
+              Already have an account? <Text style={{ color: colors.primary }}>Log in</Text>
+            </Text>
           </TouchableOpacity>
         </Link>
       </ScrollView>
@@ -107,22 +129,19 @@ const getStyles = (colors: any) =>
       borderWidth: 1,
       borderColor: colors.border,
     },
-    btn: {
-      backgroundColor: colors.primary,
-      borderRadius: 12,
-      padding: 16,
-      alignItems: "center",
-      marginTop: 4,
-    },
-    btnText: { color: "#fff", fontWeight: "700", fontSize: 16 },
     genderLabel: { color: colors.textMuted, fontSize: 13, marginBottom: 8, marginLeft: 2 },
     genderRow: { flexDirection: "row", gap: 12, marginBottom: 14 },
     genderBtn: {
-      flex: 1, backgroundColor: colors.surface, borderRadius: 12, padding: 14,
-      alignItems: "center", borderWidth: 1, borderColor: colors.border,
+      flex: 1,
+      backgroundColor: colors.surface,
+      borderRadius: 12,
+      padding: 14,
+      alignItems: "center",
+      borderWidth: 1,
+      borderColor: colors.border,
     },
-    genderBtnActive: { borderColor: colors.primary, backgroundColor: "rgba(168,85,247,0.10)" },
-    genderText: { color: colors.textMuted, fontWeight: "600", fontSize: 15 },
+    genderBtnActive: { borderColor: colors.primary, backgroundColor: `${colors.primary}1A` },
+    genderText: { color: colors.textMuted, fontWeight: "700", fontSize: 15 },
     genderTextActive: { color: colors.primary },
     link: { marginTop: 20, alignItems: "center" },
     linkText: { color: colors.textMuted, fontSize: 14 },

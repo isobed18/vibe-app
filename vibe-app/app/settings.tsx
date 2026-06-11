@@ -9,7 +9,6 @@ import {
 } from "react-native";
 import { useRouter } from "expo-router";
 import { Ionicons } from "@expo/vector-icons";
-import { COLORS } from "../src/constants/config";
 import { useSettings } from "../src/context/SettingsContext";
 import { useAuth } from "../src/context/AuthContext";
 import { authApi } from "../src/services/api";
@@ -41,26 +40,17 @@ export default function SettingsScreen() {
     setNotificationsEnabled,
     setAllowBattleRequests,
     t,
+    colors,
   } = useSettings();
 
-  const currentThemeColors = theme === "dark" ? COLORS : {
-    ...COLORS,
-    bg: "#f3f4f6",
-    surface: "#ffffff",
-    card: "#f9fafb",
-    border: "#e5e7eb",
-    text: "#111827",
-    textMuted: "#6b7280",
-  };
-
-  const localStyles = getStyles(currentThemeColors);
+  const localStyles = getStyles(colors);
 
   return (
     <View style={localStyles.container}>
       {/* Header */}
       <View style={localStyles.header}>
         <TouchableOpacity onPress={() => router.back()} hitSlop={12}>
-          <Ionicons name="chevron-back" size={26} color={currentThemeColors.text} />
+          <Ionicons name="chevron-back" size={26} color={colors.text} />
         </TouchableOpacity>
         <Text style={localStyles.headerTitle}>{t("settings")}</Text>
         <View style={{ width: 26 }} />
@@ -81,7 +71,7 @@ export default function SettingsScreen() {
             >
               <Text style={localStyles.optionText}>Türkçe (TR)</Text>
               {language === "TR" && (
-                <Ionicons name="checkmark" size={20} color={COLORS.primary} />
+                <Ionicons name="checkmark" size={20} color={colors.primary} />
               )}
             </TouchableOpacity>
             <TouchableOpacity
@@ -93,7 +83,7 @@ export default function SettingsScreen() {
             >
               <Text style={localStyles.optionText}>English (EN)</Text>
               {language === "EN" && (
-                <Ionicons name="checkmark" size={20} color={COLORS.primary} />
+                <Ionicons name="checkmark" size={20} color={colors.primary} />
               )}
             </TouchableOpacity>
           </View>
@@ -110,7 +100,7 @@ export default function SettingsScreen() {
               <Switch
                 value={theme === "dark"}
                 onValueChange={(val) => setTheme(val ? "dark" : "light")}
-                trackColor={{ false: COLORS.border, true: COLORS.primary }}
+                trackColor={{ false: colors.border, true: colors.primary }}
                 thumbColor="#fff"
               />
             </View>
@@ -121,7 +111,7 @@ export default function SettingsScreen() {
               <Switch
                 value={theme === "light"}
                 onValueChange={(val) => setTheme(val ? "light" : "dark")}
-                trackColor={{ false: COLORS.border, true: COLORS.primary }}
+                trackColor={{ false: colors.border, true: colors.primary }}
                 thumbColor="#fff"
               />
             </View>
@@ -140,7 +130,7 @@ export default function SettingsScreen() {
               <Switch
                 value={isPrivate}
                 onValueChange={setIsPrivate}
-                trackColor={{ false: COLORS.border, true: COLORS.primary }}
+                trackColor={{ false: colors.border, true: colors.primary }}
                 thumbColor="#fff"
               />
             </View>
@@ -159,7 +149,7 @@ export default function SettingsScreen() {
               <Switch
                 value={notificationsEnabled}
                 onValueChange={setNotificationsEnabled}
-                trackColor={{ false: COLORS.border, true: COLORS.primary }}
+                trackColor={{ false: colors.border, true: colors.primary }}
                 thumbColor="#fff"
               />
             </View>
@@ -181,7 +171,7 @@ export default function SettingsScreen() {
             >
               <Text style={localStyles.optionText}>{t("everyone")}</Text>
               {allowBattleRequests === "everyone" && (
-                <Ionicons name="checkmark" size={20} color={COLORS.primary} />
+                <Ionicons name="checkmark" size={20} color={colors.primary} />
               )}
             </TouchableOpacity>
             <TouchableOpacity
@@ -194,7 +184,7 @@ export default function SettingsScreen() {
             >
               <Text style={localStyles.optionText}>{t("friends")}</Text>
               {allowBattleRequests === "friends" && (
-                <Ionicons name="checkmark" size={20} color={COLORS.primary} />
+                <Ionicons name="checkmark" size={20} color={colors.primary} />
               )}
             </TouchableOpacity>
             <TouchableOpacity
@@ -206,7 +196,7 @@ export default function SettingsScreen() {
             >
               <Text style={localStyles.optionText}>{t("none")}</Text>
               {allowBattleRequests === "none" && (
-                <Ionicons name="checkmark" size={20} color={COLORS.primary} />
+                <Ionicons name="checkmark" size={20} color={colors.primary} />
               )}
             </TouchableOpacity>
           </View>
@@ -230,7 +220,7 @@ export default function SettingsScreen() {
               >
                 <Text style={localStyles.optionText}>{label}</Text>
                 {user?.gender === val && (
-                  <Ionicons name="checkmark" size={20} color={COLORS.primary} />
+                  <Ionicons name="checkmark" size={20} color={colors.primary} />
                 )}
               </TouchableOpacity>
             ))}
@@ -271,7 +261,7 @@ const getStyles = (colors: any) =>
       marginBottom: 20,
     },
     sectionTitle: {
-      color: COLORS.primary,
+      color: colors.primary,
       fontSize: 13,
       fontWeight: "700",
       textTransform: "uppercase",
@@ -311,7 +301,7 @@ const getStyles = (colors: any) =>
       borderBottomColor: colors.border,
     },
     activeOption: {
-      backgroundColor: "rgba(168,85,247,0.05)",
+      backgroundColor: `${colors.primary}12`,
     },
     optionText: {
       color: colors.text,

@@ -1,16 +1,18 @@
 import React, { useState } from "react";
 import {
   View, Text, TextInput, TouchableOpacity, StyleSheet,
-  KeyboardAvoidingView, Platform, Alert, ActivityIndicator,
+  KeyboardAvoidingView, Platform,
 } from "react-native";
 import { Link } from "expo-router";
 import { useAuth } from "../../src/context/AuthContext";
-import { COLORS } from "../../src/constants/config";
 import { useSettings } from "../../src/context/SettingsContext";
+import { useToast } from "../../src/context/ToastContext";
+import { Button } from "../../src/components/ui/Button";
 
 export default function LoginScreen() {
   const { login } = useAuth();
   const { colors } = useSettings();
+  const { showToast } = useToast();
   const s = getStyles(colors);
   
   const [email, setEmail] = useState("");
@@ -18,12 +20,19 @@ export default function LoginScreen() {
   const [loading, setLoading] = useState(false);
 
   const handleLogin = async () => {
-    if (!email || !password) return Alert.alert("Fill in all fields");
+    if (!email || !password) {
+      showToast({ message: "Fill in all fields", variant: "info" });
+      return;
+    }
     try {
       setLoading(true);
       await login(email.trim().toLowerCase(), password);
     } catch (err: any) {
-      Alert.alert("Login failed", err.response?.data?.detail ?? "Something went wrong");
+      showToast({
+        title: "Login failed",
+        message: err.response?.data?.detail ?? "Something went wrong",
+        variant: "error",
+      });
     } finally {
       setLoading(false);
     }
@@ -53,9 +62,7 @@ export default function LoginScreen() {
           onChangeText={setPassword}
         />
 
-        <TouchableOpacity style={s.btn} onPress={handleLogin} disabled={loading}>
-          {loading ? <ActivityIndicator color="#fff" /> : <Text style={s.btnText}>Log in</Text>}
-        </TouchableOpacity>
+        <Button title="Log in" onPress={handleLogin} loading={loading} style={{ marginTop: 4 }} />
 
         <Link href="/(auth)/register" asChild>
           <TouchableOpacity style={s.link}>
@@ -83,14 +90,6 @@ const getStyles = (colors: any) =>
       borderWidth: 1,
       borderColor: colors.border,
     },
-    btn: {
-      backgroundColor: colors.primary,
-      borderRadius: 12,
-      padding: 16,
-      alignItems: "center",
-      marginTop: 4,
-    },
-    btnText: { color: "#fff", fontWeight: "700", fontSize: 16 },
     link: { marginTop: 20, alignItems: "center" },
     linkText: { color: colors.textMuted, fontSize: 14 },
   });
