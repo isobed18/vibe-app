@@ -5,7 +5,7 @@
 - **Base**: current `main` after PR #58 was merged.
 - **Focus**: applying final catch-up dependency versions shown by Dependabot PR metadata after #58.
 - **Scope**: requirements-only dependency maintenance for ai-service and content-service. No application behavior changes.
-- **PR**: pending for `fix/dependabot-catch-up-bumps`.
+- **PR**: Opened as https://github.com/isobed18/vibe-app/pull/59.
 - **GitHub audit on 2026-06-11**: PR #57 is merged. Dependabot PRs #44-#47 were squash-merged directly. PR #58 merged the remaining dependency bumps from current main. The old Dependabot PRs #48-#56 were closed as superseded by #58, but some closed PR titles had advanced target versions, so this catch-up branch applies those last versions.
 
 ## Dependabot Cleanup 2026-06-11
