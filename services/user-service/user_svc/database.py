@@ -62,6 +62,8 @@ def _apply_migrations():
         ("users", "weekly_battle_wins", "INTEGER DEFAULT 0"),
         ("users", "last_ranked_at", "TIMESTAMP"),
         ("users", "gender", "VARCHAR(10)"),
+        ("users", "promo_active", "INTEGER DEFAULT 0"),
+        ("users", "rank_shield", "INTEGER DEFAULT 0"),
         ("wardrobe_items", "ai_status", "VARCHAR(20) DEFAULT 'completed'"),
         ("wardrobe_items", "s3_object_key", "VARCHAR(500)"),
         ("wardrobe_items", "processed_s3_object_key", "VARCHAR(500)"),

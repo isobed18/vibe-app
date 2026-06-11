@@ -13,6 +13,8 @@ class RankTier(str, enum.Enum):
     gold = "gold"
     platinum = "platinum"
     diamond = "diamond"
+    master = "master"
+    grandmaster = "grandmaster"
 
 
 class User(Base):
@@ -40,6 +42,11 @@ class User(Base):
     rank_tier = Column(Enum(RankTier), default=RankTier.iron, nullable=False)
     # Indexed: leaderboard sorts by rank_points/xp descending.
     rank_points = Column(Integer, default=0, nullable=False, index=True)
+    # MMR mechanics: promo_active means the user is in a promotion match
+    # (next ranked win promotes them, a loss sets them back). rank_shield is
+    # the number of post-promotion games protected from demotion.
+    promo_active = Column(Boolean, default=False, nullable=False)
+    rank_shield = Column(Integer, default=0, nullable=False)
 
     # Social graph counts (denormalized for fast reads)
     followers_count = Column(Integer, default=0, nullable=False)

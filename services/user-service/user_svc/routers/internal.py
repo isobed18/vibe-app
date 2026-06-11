@@ -20,7 +20,7 @@ import uuid
 
 from user_svc.database import get_db
 from user_svc.core.xp import award_xp
-from user_svc.core.rank import award_rank_points
+from user_svc.core.rank import SHIELD_GAMES, award_rank_points
 from user_svc.core.push import send_push_to_user
 from user_svc.core.achievements import evaluate_achievements
 from user_svc.core.post_streak import register_post
@@ -161,8 +161,40 @@ def internal_award(
         user.last_ranked_at = datetime.now(timezone.utc)
 
     old_tier = user.rank_tier.value if hasattr(user.rank_tier, "value") else user.rank_tier
+    rank_events: dict = {}
     if body.rp != 0:
-        award_rank_points(db, user_id, body.rp)
+        _, rank_events = award_rank_points(db, user_id, body.rp)
+
+    # MMR moment notifications (promo armed / promoted / failed / demoted).
+    _TIER_TR = {"iron": "Demir", "bronze": "Bronz", "silver": "Gümüş", "gold": "Altın",
+                "platinum": "Platin", "diamond": "Elmas", "master": "Usta", "grandmaster": "Büyükusta"}
+    if "promo_started" in rank_events:
+        t = _TIER_TR.get(rank_events["promo_started"], rank_events["promo_started"])
+        create_notification(
+            db, user_id, type="rank_promo",
+            title=f"Rank atlama maçı! ⚔️ {t}",
+            body=f"Bir sonraki düelloyu kazan, {t} ligine yüksel. Rakibin üst ligden gelecek!",
+        )
+    if "promoted" in rank_events:
+        t = _TIER_TR.get(rank_events["promoted"], rank_events["promoted"])
+        create_notification(
+            db, user_id, type="rank_up",
+            title=f"{t} ligine yükseldin! 🛡️",
+            body=f"Tebrikler! {SHIELD_GAMES} maç boyunca düşme koruması aktif.",
+        )
+    if "promo_failed" in rank_events:
+        create_notification(
+            db, user_id, type="rank_promo_failed",
+            title="Rank atlama maçı kaybedildi 😤",
+            body="Puan topla, tekrar dene — bir dahaki sefere!",
+        )
+    if "demoted" in rank_events:
+        t = _TIER_TR.get(rank_events["demoted"], rank_events["demoted"])
+        create_notification(
+            db, user_id, type="rank_down",
+            title=f"{t} ligine düştün 📉",
+            body="Geri dönüş zamanı — birkaç galibiyetle toparlarsın.",
+        )
 
     # Unlock any achievements newly satisfied by the updated counters/level.
     newly_unlocked = evaluate_achievements(db, user)
@@ -180,6 +212,9 @@ def internal_award(
         "new_rank_points": user.rank_points,
         "new_rank_tier": tier,
         "tier_changed": tier_changed,
+        "promo_active": bool(user.promo_active),
+        "rank_shield": user.rank_shield or 0,
+        "rank_events": rank_events,
         "reason": body.reason,
         "achievements_unlocked": newly_unlocked,
     }
