@@ -43,6 +43,7 @@ vibe.db
 !vibe-app/package.json
 !vibe-app/tsconfig.json
 !vibe-app/app.json
+!vibe-app/assets/lottie/*.json
 !tastematch/package.json
 !tastematch/tsconfig.json
 

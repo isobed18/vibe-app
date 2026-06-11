@@ -1,43 +1,53 @@
 # HANDOFF.md
 
 ## Current State
-- **Branch**: `feature/app-theme-polish`
-- **Base**: current `origin/main` at `0c297b7` (`refactor: remove legacy files and directories`, PR #63).
-- **Focus**: app-wide theme polish after PR #61 feed UX, PR #62 UI foundation, and PR #63 cleanup were merged.
-- **Scope**: remove legacy purple/pink hardcoded colors, make tinted surfaces use active theme colors, and start moving simple feedback toward the shared toast system.
-- **Working tree**: uncommitted frontend polish changes only.
-- **PR**: not opened yet. Push/PR after final verification.
+- **Branch**: `feature/app-motion-polish`
+- **Base**: current `origin/main` after PR #64 theme polish was squash-merged.
+- **Focus**: finish rebasing and merging app motion polish.
+- **Scope**: Expo-compatible Lottie runtime, local motion assets, and a shared motion component with minimal screen usage.
+- **Related PRs**:
+  - #64 `feature/app-theme-polish` was merged first.
+  - #65 `feature/app-motion-polish` is being rebased onto updated main, then merged.
+- **Working tree**: expected rebase conflicts resolved in `HANDOFF.md` and `achievements.tsx`.
 
 ## App Theme Polish 2026-06-11
 - Added `colorWithAlpha(color, alpha)` helper to `vibe-app/src/constants/config.ts`.
-- Replaced remaining old purple/pink hardcodes (`rgba(168,85,247,...)`, `#f472b6`, etc.) across:
-  - feed
-  - leagues
-  - profile
-  - wardrobe
-  - create-outfit
-  - achievements
-  - leaderboard
-  - notifications
-  - post detail
-  - WeekStreakBar
+- Replaced remaining old purple/pink hardcodes (`rgba(168,85,247,...)`, `#f472b6`, etc.) across feed, leagues, profile, wardrobe, create-outfit, achievements, leaderboard, notifications, post detail, and WeekStreakBar.
 - Friends screen now uses toast for unfollow failure while preserving the existing challenge modal flow.
-- Confirmed `lottie-react-native` is not installed; Lottie/motion polish should be a separate branch because Expo/RN should not use `airbnb/lottie-web` directly.
+- PR #64 was squash-merged before #65.
 
 ## App Theme Polish Verification
 - `npx tsc --noEmit` in `vibe-app/` -> passed.
 - `ruff check services/user-service/user_svc/ services/content-service/content_svc/ services/league-service/league_svc/ services/ai-service/ai_svc/ services/user-service/main.py services/content-service/main.py services/league-service/main.py services/ai-service/main.py --select E,F,W --ignore E501` -> passed.
+- GitHub Actions on PR #64 -> passed.
+
+## App Motion Polish 2026-06-11
+- Installed Expo-compatible `lottie-react-native` (`~7.3.4`) in `vibe-app/package.json`.
+- Added `.gitignore` exception for tracked UI motion JSON assets under `vibe-app/assets/lottie/*.json`.
+- Added two small local Lottie assets:
+  - `sparkle-burst.json`
+  - `soft-pulse.json`
+- Added shared `MotionAccent` component under `vibe-app/src/components/ui/MotionAccent.tsx`.
+- Wired motion into:
+  - upload success screen (`sparkle`, non-looping, around the success check icon);
+  - achievements summary (`pulse`, looping, subtle background accent).
+
+## App Motion Polish Verification
+- Lottie JSON parse smoke with Node -> both assets valid JSON.
+- `npx tsc --noEmit` in `vibe-app/` -> passed.
+- `ruff check services/user-service/user_svc/ services/content-service/content_svc/ services/league-service/league_svc/ services/ai-service/ai_svc/ services/user-service/main.py services/content-service/main.py services/league-service/main.py services/ai-service/main.py --select E,F,W --ignore E501` -> passed.
 
 ## Next Steps
-- Push `feature/app-theme-polish` and open PR.
-- Manual Expo smoke:
-  - open feed/profile/wardrobe/leagues and verify active colors look consistent in light and dark;
-  - open notifications/achievements/leaderboard if data exists;
-  - verify no old purple surfaces remain visually.
-- Follow-up branches:
-  - `feature/app-motion-polish` for `lottie-react-native` and small motion assets.
-  - `feature/wardrobe-card-polish` for wardrobe item presentation and original-image-first product cards.
-  - Optional later: broader toast migration for wardrobe/create-outfit/leagues alerts that are not confirmation dialogs.
+- Finish rebase of `feature/app-motion-polish`.
+- Force-push the rebased #65 branch.
+- Wait for CI, then squash-merge #65.
+- Manual Expo smoke after merge:
+  - check theme polish from #64 in light/dark;
+  - upload a post and confirm success sparkle renders without layout jump;
+  - open Achievements and confirm subtle pulse renders behind the summary count;
+  - verify Expo Go does not complain about the new native module. If Expo Go requires rebuild/dev-client for Lottie, test through the compatible dev path.
+- Follow-up branch after merges:
+  - `feature/wardrobe-card-polish` for wardrobe card/product presentation and original-image-first visual treatment.
 
 ## Feed Discovery UX 2026-06-11
 - Created branch `feature/feed-discovery-ux` from current `main`.
