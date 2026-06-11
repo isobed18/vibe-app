@@ -66,6 +66,12 @@ def main():
     parser.add_argument("--polyvore-dir", default=str(default_polyvore_dir()))
     parser.add_argument("--out", default=None, help="output dir (default: <polyvore>/precomputed_ot)")
     parser.add_argument("--per-gender", type=int, default=2000, help="max items per gender (0 = all)")
+    parser.add_argument(
+        "--per-slot", type=int, default=0,
+        help="balanced cap per gender+slot (0 = no slot balancing). When set, items are "
+             "collected per taxonomy slot so one dominant class (e.g. shoes) cannot "
+             "crowd out the others.",
+    )
     parser.add_argument("--batch", type=int, default=64)
     parser.add_argument(
         "--backend",
@@ -89,7 +95,9 @@ def main():
     print(f"categories: {len(cats)} | items in metadata: {len(meta)}")
 
     per_gender = args.per_gender if args.per_gender else 10**9
+    per_slot = args.per_slot if args.per_slot else 10**9
     rows_by_gender = {"male": [], "female": []}
+    slot_counts: dict[tuple, int] = {}
     for item_id, info in meta.items():
         cid = str(info.get("category_id") or info.get("semantic_category") or "")
         cat = cats.get(cid)
@@ -97,21 +105,25 @@ def main():
             continue
         gender = cat["gender"]
         if len(rows_by_gender[gender]) >= per_gender:
-            if all(len(rows) >= per_gender for rows in rows_by_gender.values()):
-                break
+            continue
+        slot = normalize_category(cat["main"] or cat["sub"])
+        if slot_counts.get((gender, slot), 0) >= per_slot:
             continue
         img = images_dir / f"{item_id}.jpg"
         if not img.exists():
             continue
+        slot_counts[(gender, slot)] = slot_counts.get((gender, slot), 0) + 1
         rows_by_gender[gender].append({
             "item_id": str(item_id),
             "gender": gender,
             "category": cat["main"],
-            "slot": normalize_category(cat["main"] or cat["sub"]),
+            "slot": slot,
             "image": str(img),
             "description": cat["sub"],
         })
     print(f"resolved male={len(rows_by_gender['male'])} female={len(rows_by_gender['female'])}")
+    for (gender, slot), count in sorted(slot_counts.items()):
+        print(f"  {gender}/{slot}: {count}")
 
     eng = OutfitTransformerEngine()
 
