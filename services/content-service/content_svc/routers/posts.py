@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import logging
+from collections import defaultdict, deque
+from hashlib import sha256
 from typing import Dict, List, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query, UploadFile, File, Form
@@ -20,6 +22,7 @@ from content_svc.core.services import (
     attach_post_to_matchup,
     enter_ranked_queue,
     fetch_followed_ids,
+    fetch_follow_statuses,
     fetch_user_profiles,
     register_post_streak,
     register_battle_streak,
@@ -35,6 +38,7 @@ def _build_post_outs(
     db: Session,
     current_user_id: str,
     profiles: Optional[Dict[str, Dict]] = None,
+    follow_statuses: Optional[Dict[str, bool]] = None,
 ) -> List[PostOut]:
     """
     Build PostOut objects for a list of posts using BATCH queries.
@@ -50,6 +54,7 @@ def _build_post_outs(
         return []
 
     profiles = profiles or {}
+    follow_statuses = follow_statuses or {}
     post_ids = [p.id for p in posts]
 
     # 1) Like counts per post (single grouped query)
@@ -106,6 +111,7 @@ def _build_post_outs(
             like_count=like_counts.get(post.id, 0),
             user_liked=post.id in liked_ids,
             comment_count=comment_counts.get(post.id, 0),
+            is_following=None if post.user_id == current_user_id else follow_statuses.get(post.user_id, False),
         ))
     return out
 
@@ -118,6 +124,95 @@ def _build_post_out(
 ) -> PostOut:
     """Single-post convenience wrapper around the batch builder."""
     return _build_post_outs([post], db, current_user_id, profiles)[0]
+
+
+def _discovery_score(
+    post: Post,
+    like_counts: Dict[str, int],
+    current_user_id: str,
+    now: datetime,
+    shuffle_seed: str | None,
+) -> float:
+    created_at = post.created_at
+    if created_at.tzinfo is None:
+        created_at = created_at.replace(tzinfo=timezone.utc)
+
+    age_hours = max(0.0, (now - created_at).total_seconds() / 3600)
+    recency_score = 1 / (1 + (age_hours / 72))
+    rating_score = (post.avg_rating / 5) if post.rating_count else 0.5
+    engagement_score = min((float(post.rating_count or 0) + like_counts.get(post.id, 0)) / 12, 1)
+    seed = shuffle_seed or "stable"
+    jitter_seed = sha256(f"{current_user_id}:{seed}:{post.id}".encode("utf-8")).hexdigest()[:8]
+    jitter_score = int(jitter_seed, 16) / 0xFFFFFFFF
+
+    if shuffle_seed:
+        return (
+            recency_score * 0.30
+            + rating_score * 0.20
+            + engagement_score * 0.10
+            + jitter_score * 0.40
+        )
+
+    return (
+        recency_score * 0.45
+        + rating_score * 0.25
+        + engagement_score * 0.20
+        + jitter_score * 0.10
+    )
+
+
+def _rank_discovery_posts(
+    posts: List[Post],
+    db: Session,
+    current_user_id: str,
+    limit: int,
+    shuffle_seed: str | None = None,
+) -> List[Post]:
+    """
+    Keep discovery simple but less repetitive than pure newest-first:
+    score recent/liked/rated posts, then round-robin authors so one uploader
+    cannot fill the first screen by themselves.
+    """
+    if not posts:
+        return []
+
+    post_ids = [p.id for p in posts]
+    like_counts: Dict[str, int] = dict(
+        db.query(Like.post_id, func.count(Like.id))
+        .filter(Like.post_id.in_(post_ids))
+        .group_by(Like.post_id)
+        .all()
+    )
+
+    now = datetime.now(timezone.utc)
+    scored = sorted(
+        posts,
+        key=lambda p: _discovery_score(p, like_counts, current_user_id, now, shuffle_seed),
+        reverse=True,
+    )
+
+    buckets = defaultdict(deque)
+    author_order: list[str] = []
+    for post in scored:
+        if post.user_id not in buckets:
+            author_order.append(post.user_id)
+        buckets[post.user_id].append(post)
+
+    ranked: list[Post] = []
+    last_author: str | None = None
+    while len(ranked) < limit and any(buckets.values()):
+        chosen_author = None
+        has_alternative = sum(1 for bucket in buckets.values() if bucket) > 1
+        for author_id in author_order:
+            if buckets[author_id] and (author_id != last_author or not has_alternative):
+                chosen_author = author_id
+                break
+        if chosen_author is None:
+            break
+        ranked.append(buckets[chosen_author].popleft())
+        last_author = chosen_author
+
+    return ranked
 
 
 @router.post("", response_model=PostOut, status_code=201)
@@ -194,6 +289,7 @@ def get_feed(
     league_id: Optional[str] = Query(None),
     following: bool = Query(False),
     include_own: bool = Query(False),
+    shuffle_seed: Optional[str] = Query(None),
     current_user_id: str = Depends(get_current_user_id),
     db: Session = Depends(get_db),
 ):
@@ -223,17 +319,35 @@ def get_feed(
         pass
 
     total = q.count()
-    posts = q.order_by(Post.created_at.desc()).offset((page - 1) * limit).limit(limit).all()
+    is_public_discovery = not following and not league_id
+    if is_public_discovery:
+        candidate_window = min(max(limit * 5, limit), 100)
+        candidates = (
+            q.order_by(Post.created_at.desc())
+            .offset((page - 1) * candidate_window)
+            .limit(candidate_window)
+            .all()
+        )
+        posts = _rank_discovery_posts(candidates, db, current_user_id, limit, shuffle_seed)
+        has_more = (page * candidate_window) < total
+    else:
+        posts = q.order_by(Post.created_at.desc()).offset((page - 1) * limit).limit(limit).all()
+        has_more = (page * limit) < total
 
     # Batch-hydrate usernames
     author_ids = list({p.user_id for p in posts})
     profiles = fetch_user_profiles(author_ids)
+    follow_statuses = (
+        {author_id: True for author_id in author_ids if following and author_id != current_user_id}
+        if following
+        else fetch_follow_statuses(current_user_id, author_ids)
+    )
 
     return PostFeedPage(
-        posts=_build_post_outs(posts, db, current_user_id, profiles),
+        posts=_build_post_outs(posts, db, current_user_id, profiles, follow_statuses),
         total=total,
         page=page,
-        has_more=(page * limit) < total,
+        has_more=has_more,
     )
 
 

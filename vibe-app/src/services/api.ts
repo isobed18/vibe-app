@@ -88,7 +88,7 @@ export const leaguesApi = {
 
 // Posts
 export const postsApi = {
-  feed: (params?: { page?: number; limit?: number; vibe_id?: string; league_id?: string; following?: boolean; include_own?: boolean }) =>
+  feed: (params?: { page?: number; limit?: number; vibe_id?: string; league_id?: string; following?: boolean; include_own?: boolean; shuffle_seed?: string }) =>
     api.get("/posts/feed", { params }),
   mine: () => api.get("/posts/mine"),
   get: (id: string) => api.get(`/posts/${id}`),

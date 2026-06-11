@@ -5,6 +5,7 @@ All calls are best-effort — failures are logged, never crash the caller.
 from __future__ import annotations
 
 import logging
+import uuid
 from typing import Dict, List
 
 import httpx
@@ -14,6 +15,10 @@ from content_svc.config import LEAGUE_SERVICE_URL, USER_SERVICE_URL
 logger = logging.getLogger("vibe.content")
 
 _TIMEOUT = httpx.Timeout(3.0, connect=2.0)
+
+
+def _request_headers() -> dict[str, str]:
+    return {"X-Request-ID": str(uuid.uuid4())}
 
 
 def fetch_user_profiles(user_ids: List[str]) -> Dict[str, Dict]:
@@ -28,6 +33,7 @@ def fetch_user_profiles(user_ids: List[str]) -> Dict[str, Dict]:
         resp = httpx.get(
             f"{USER_SERVICE_URL}/internal/users",
             params={"ids": ids_param},
+            headers=_request_headers(),
             timeout=_TIMEOUT,
         )
         if resp.status_code == 200:
@@ -44,16 +50,39 @@ def fetch_followed_ids(user_id: str) -> List[str]:
     """
     try:
         resp = httpx.get(
-            f"{USER_SERVICE_URL}/users/{user_id}/following",
+            f"{USER_SERVICE_URL}/internal/users/{user_id}/following-ids",
+            headers=_request_headers(),
             timeout=_TIMEOUT,
         )
         if resp.status_code == 200:
             data = resp.json()
-            # /users/{id}/following returns list of {id, username, ...}
-            return [u.get("id") or u.get("user_id") for u in data if u.get("id") or u.get("user_id")]
+            return [uid for uid in data.get("user_ids", []) if uid]
     except Exception as exc:
         logger.warning("fetch_followed_ids failed for %s: %s", user_id, exc)
     return []
+
+
+def fetch_follow_statuses(user_id: str, target_user_ids: List[str]) -> Dict[str, bool]:
+    """
+    Batch-fetch whether user_id follows each target user.
+    Returns false-y values on failure so the caller can still render posts.
+    """
+    ids = sorted({uid for uid in target_user_ids if uid and uid != user_id})
+    if not ids:
+        return {}
+    try:
+        resp = httpx.get(
+            f"{USER_SERVICE_URL}/internal/users/{user_id}/follow-status",
+            params={"ids": ",".join(ids)},
+            headers=_request_headers(),
+            timeout=_TIMEOUT,
+        )
+        if resp.status_code == 200:
+            data = resp.json()
+            return {uid: bool(data.get(uid)) for uid in ids}
+    except Exception as exc:
+        logger.warning("fetch_follow_statuses failed for %s: %s", user_id, exc)
+    return {}
 
 
 def award_xp(user_id: str, xp: int, reason: str) -> bool:
