@@ -5,6 +5,8 @@ Docker network (league-service → user-service:8001/internal/...).
 
 Endpoints:
   GET  /internal/users?ids=id1,id2,...        — batch username/profile lookup (includes rank_points)
+  GET  /internal/users/{user_id}/following-ids — list user IDs followed by a user
+  GET  /internal/users/{user_id}/follow-status?ids=id1,id2 — batch follow status lookup
   POST /internal/users/{user_id}/award        — award XP + RP after matchup resolve
   POST /internal/users/{user_id}/notify       — create in-app notification + optional push
   POST /internal/users/{user_id}/push-token   — store Expo push token for user
@@ -25,6 +27,7 @@ from user_svc.core.post_streak import register_post
 from user_svc.core.notifications import create_notification
 from user_svc.models.user import User
 from user_svc.models.notification import Notification
+from user_svc.models.follow import UserFollow
 
 router = APIRouter(prefix="/internal", tags=["internal"])
 
@@ -72,6 +75,53 @@ def internal_batch_users(
         }
         for u in users
     }
+
+
+@router.get("/users/{user_id}/following-ids")
+def internal_following_ids(
+    user_id: str,
+    db: Session = Depends(get_db),
+):
+    """
+    Return IDs followed by a user for service-to-service feed filtering.
+    """
+    exists = db.query(User.id).filter(User.id == user_id, User.is_active.is_(True)).first()
+    if not exists:
+        return {"user_ids": []}
+
+    rows = (
+        db.query(UserFollow.following_id)
+        .filter(UserFollow.follower_id == user_id)
+        .all()
+    )
+    return {"user_ids": [row[0] for row in rows]}
+
+
+@router.get("/users/{user_id}/follow-status")
+def internal_follow_status(
+    user_id: str,
+    ids: str = Query(..., description="Comma-separated target user IDs"),
+    db: Session = Depends(get_db),
+):
+    """
+    Batch-check whether user_id follows each target ID.
+    Returns: {target_user_id: true|false}
+    """
+    target_ids = [uid.strip() for uid in ids.split(",") if uid.strip()]
+    if not target_ids:
+        return {}
+
+    followed = {
+        row[0] for row in (
+            db.query(UserFollow.following_id)
+            .filter(
+                UserFollow.follower_id == user_id,
+                UserFollow.following_id.in_(target_ids),
+            )
+            .all()
+        )
+    }
+    return {target_id: target_id in followed for target_id in target_ids}
 
 
 @router.post("/users/{user_id}/award")

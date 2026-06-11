@@ -32,6 +32,7 @@ class PostOut(BaseModel):
     like_count: int = 0
     user_liked: bool = False
     comment_count: int = 0
+    is_following: Optional[bool] = None
 
     model_config = {"from_attributes": True}
 

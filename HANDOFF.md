@@ -1,47 +1,105 @@
 # HANDOFF.md
 
 ## Current State
-- **Branch**: `feature/ui-foundation-refresh`
-- **Base**: current `origin/main` at `afd40db`.
-- **Focus**: frontend UI foundation refresh after feed UX PR.
-- **Scope**: light-first/dark-ready theme tokens, shared toast feedback, small shared RN UI primitives, and auth/upload/settings feedback cleanup.
-- **Related PRs**:
-  - Feed discovery/rating UX work was pushed separately as PR #61 from `feature/feed-discovery-ux`.
-  - UI foundation refresh is open as PR #62 from `feature/ui-foundation-refresh`.
-- **Current status**: implementation committed and pushed; waiting for GitHub Actions/manual Expo smoke.
+- **Branch**: `feature/feed-discovery-ux`
+- **Base**: current `main` at `afd40db` (`docs: mark Dependabot cleanup complete`, PR #60).
+- **Focus**: Feed discovery UX and simple backend discovery ranking.
+- **Scope**: Feed tab scrolling, Discover follow CTA, follow-status hydration, following-feed internal lookup, and lightweight author-diverse discovery ordering.
+- **Working tree**: uncommitted changes in feed/frontend, content-service, user-service internal routes, and `tests/test_production.py`.
+- **PR**: not opened yet. Push/PR after Yusuf manually checks the feed feel on phone.
 
-## Completed In Current Session
-1. Feed discovery/rating UX branch completed and opened as PR #61:
-   - refresh reshuffles feed via `shuffle_seed`;
-   - discover feed has follow CTA/status;
-   - vertical feed media sizing and right-side rating picker were improved;
-   - regression passed with `77 passed`.
-2. New branch `feature/ui-foundation-refresh` created from latest `main`.
-3. Added light/dark color tokens in `vibe-app/src/constants/config.ts`.
-4. Updated `SettingsContext` to default to light theme and serve palettes from one place.
-5. Added global `ToastProvider` and `useToast`.
-6. Added shared RN UI primitives under `vibe-app/src/components/ui/`:
-   - `Button`
-   - `Card`
-   - `SegmentedControl`
-7. Replaced simple auth/upload `Alert.alert` feedback with toast messages.
-8. Updated auth layout, index, tabs layout, settings screen, and touched upload styles to use active theme colors.
+## Feed Discovery UX 2026-06-11
+- Created branch `feature/feed-discovery-ux` from current `main`.
+- Decided the Feed screen is intended to behave as reels-style paging because it uses full-screen video cards, `pagingEnabled`, and visible-index autoplay.
+- Fixed half-page scroll behavior by measuring the actual remaining feed viewport height after the top tabs/vibe banner and using that height for:
+  - post cards,
+  - battle cards,
+  - `FlatList` `snapToInterval`,
+  - `getItemLayout`.
+- Added a Discover follow CTA on post cards:
+  - imports and uses `followsApi.follow`;
+  - hides self-follow;
+  - treats `409 already following` as a successful followed state;
+  - updates all visible posts by the same author to `is_following: true`.
+- Added user-service internal endpoints for content-service:
+  - `GET /internal/users/{user_id}/following-ids`
+  - `GET /internal/users/{user_id}/follow-status?ids=...`
+- Moved content-service following-feed lookup to the internal endpoint instead of trying to call the public authenticated following endpoint.
+- Added `X-Request-ID` headers to content-service user-service lookup helpers touched in this branch.
+- Added `PostOut.is_following` and hydrates it for feed responses.
+- Added a simple discovery ranking layer:
+  - starts from recent public candidates,
+  - scores by recency, rating quality, engagement, and deterministic jitter,
+  - round-robins authors so one uploader does not fill the first screen.
+- Added refresh reshuffle support:
+  - content-service accepts optional `shuffle_seed` on `GET /posts/feed`;
+  - frontend keeps a stable seed during pagination;
+  - pull-to-refresh and tab switch generate a new seed so Discover order changes more visibly.
+- Adjusted post-card overlay after Yusuf screenshot at 2026-06-11 14:32:
+  - moved user/follow/rating overlay lower (`bottom: 24`);
+  - moved right-side like/comment actions lower (`bottom: 132`);
+  - tightened rating-box vertical padding.
+- Follow-up UX change after Yusuf feedback:
+  - removed the visible large rating box from the bottom overlay;
+  - added rating as a single star action in the right-side action rail;
+  - tapping the star opens a compact 1-5 star picker beside the action rail;
+  - selecting a score submits rating, updates local average/count, and closes the picker.
+- Rating picker touch/visual fix after Yusuf screenshot at 2026-06-11 14:42:
+  - moved the 1-5 star picker out of the small action parent and into the card's absolute layer so touch events register;
+  - picker now starts with empty stars;
+  - pressing a score highlights stars up to the selected score before submitting;
+  - after successful rating, the single rail star becomes filled via `userRating`.
+- Feed visibility/current logic audited:
+  - `Keşfet` returns active public posts from all users except the current user.
+  - `Takip Edilenler` returns only followed authors.
+  - Discover interleaves active battle cards after every third post on page 1.
+  - The black post Yusuf saw was generated by integration tests with dummy `.mp4` bytes, not by real video sizing.
+- Added a real vertical video test post in the local Docker DB:
+  - username `feedezawd_realvideo`
+  - email `feedezawd@example.com`
+  - password `Test1234!`
+  - caption `Real vertical video feed test`
+  - post id `57bb625a-2d56-4d52-a91a-fd7ba099adc6`
+  - source video downloaded to ignored local file `tmp/feed-real-video-vertical.mp4`
+  - remote source: `https://www.exit109.com/~dnn/clips/RW20seconds_1.mp4` (720x1280 vertical MP4 sample).
+- Added production regression coverage for feed follow status:
+  - creates a public post from another user,
+  - verifies Discover returns `is_following: false`,
+  - follows the author,
+  - verifies Following feed returns the same post with `is_following: true`.
 
-## Verification For Current Session
+## Feed Verification 2026-06-11
+- `ruff check services/user-service/user_svc/routers/internal.py services/content-service/content_svc/core/services.py services/content-service/content_svc/routers/posts.py services/content-service/content_svc/schemas/post.py tests/test_production.py --select E,F,W --ignore E501` -> passed.
+- `python -m compileall services/user-service/user_svc/routers/internal.py services/content-service/content_svc/core/services.py services/content-service/content_svc/routers/posts.py services/content-service/content_svc/schemas/post.py tests/test_production.py` -> passed.
 - `npx tsc --noEmit` in `vibe-app/` -> passed.
-- `ruff check services/user-service/user_svc/ services/content-service/content_svc/ services/league-service/league_svc/ services/ai-service/ai_svc/ services/user-service/main.py services/content-service/main.py services/league-service/main.py services/ai-service/main.py --select E,F,W --ignore E501` -> passed.
+- `docker compose up -d --build user-service content-service gateway` -> passed; all services healthy.
+- `pytest tests/test_production.py::TestFollowingFeed -v --tb=short` -> `3 passed`.
+- `pytest tests/test_gateway_routes.py tests/test_auth_flow.py tests/test_battle_flow.py tests/test_production.py -v --tb=short` -> `77 passed`.
+- Full required ruff command over all four services and service `main.py` files -> passed.
+- Refresh-order smoke after increasing seed weight:
+  - same viewer, `shuffle_seed=seed-a` vs `shuffle_seed=seed-b`
+  - first 10 positions had `1/10` identical positions, so refresh now visibly reshuffles.
+- Overlay adjustment verification:
+  - `npx tsc --noEmit` in `vibe-app/` -> passed.
+- Right-side rating action verification:
+  - `npx tsc --noEmit` in `vibe-app/` -> passed.
+- Rating picker touch/visual verification:
+  - `npx tsc --noEmit` in `vibe-app/` -> passed.
 
 ## Next Steps
-- Watch PR #62 CI.
-- Manual Expo smoke:
-  - open login/register and confirm light theme + toast behavior;
-  - try upload without selecting video and confirm toast;
-  - open settings and toggle dark/light to confirm colors switch.
-
-## Notes For Current Session
-- Lottie was not added in this branch. Expo/RN should use `lottie-react-native`; `airbnb/lottie-web` is web-focused and should be a later visual-polish branch.
-- Many older screens still have legacy hardcoded purple rgba values. This branch adds the foundation and migrates touched surfaces only; full app-wide theme migration should be a follow-up branch.
-- Shared components are intentionally small and React Native-native; they follow shadcn-style consistency without importing web shadcn.
+- Yusuf manual test:
+  - Open Expo on this branch.
+  - Check Feed > `Keşfet`: each swipe should land on a full post/battle card, not half a card.
+  - Pull-to-refresh Discover; order should change.
+  - Find `@feedezawd_realvideo` / `Real vertical video feed test`; it should play a real vertical MP4 and fill the feed viewport.
+  - On Discover post cards from other users, tap `Takip Et`; it should become `Takipte`.
+  - Switch to `Takip Edilenler`; followed users' posts should appear there.
+  - Scroll several posts and see whether the same user dominates less than before.
+- If manual feed behavior is good, stage specific files, commit, push, and open PR.
+- Keep these as later branches, not this PR:
+  - `feature/theme-system-refresh`: warm light-first/dark-ready theme tokens and shared component standards.
+  - `feature/app-feedback-motion`: toast provider and limited Lottie/animation integration.
+  - `feature/wardrobe-product-cards`: wardrobe product-card visual polish that does not rely on poor segmentation cutouts.
 
 ## Dependabot Cleanup 2026-06-11
 - Merged clean Dependabot PRs:
