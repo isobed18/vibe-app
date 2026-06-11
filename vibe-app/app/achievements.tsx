@@ -7,6 +7,7 @@ import { useFocusEffect, useRouter } from "expo-router";
 import { Ionicons } from "@expo/vector-icons";
 import { achievementsApi } from "../src/services/api";
 import { colorWithAlpha } from "../src/constants/config";
+import { MotionAccent } from "../src/components/ui/MotionAccent";
 import { useSettings } from "../src/context/SettingsContext";
 
 type Achievement = {
@@ -114,6 +115,7 @@ export default function AchievementsScreen() {
           refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={colors.primary} />}
           ListHeaderComponent={
             <View style={s.summary}>
+              <MotionAccent preset="pulse" size={92} style={s.summaryMotion} />
               <Text style={s.summaryBig}>{unlocked}<Text style={s.summaryMuted}>/{total}</Text></Text>
               <Text style={s.summaryLabel}>rozet açıldı</Text>
             </View>
@@ -138,7 +140,8 @@ const getStyles = (colors: any) => StyleSheet.create({
     backgroundColor: colors.surface, borderBottomWidth: 1, borderBottomColor: colors.border,
   },
   headerTitle: { color: colors.text, fontWeight: "800", fontSize: 20 },
-  summary: { alignItems: "center", marginBottom: 20 },
+  summary: { alignItems: "center", marginBottom: 20, minHeight: 96, justifyContent: "center" },
+  summaryMotion: { position: "absolute", top: -2 },
   summaryBig: { color: colors.primary, fontWeight: "900", fontSize: 40 },
   summaryMuted: { color: colors.textMuted, fontWeight: "700", fontSize: 24 },
   summaryLabel: { color: colors.textMuted, fontSize: 13, marginTop: 2 },

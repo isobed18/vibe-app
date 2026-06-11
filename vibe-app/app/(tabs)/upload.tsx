@@ -15,6 +15,7 @@ import * as ImagePicker from "expo-image-picker";
 import { useRouter } from "expo-router";
 import { leaguesApi, postsApi, vibesApi, battlesApi } from "../../src/services/api";
 import VSMatchAnimation from "../../src/components/VSMatchAnimation";
+import { MotionAccent } from "../../src/components/ui/MotionAccent";
 import { useSettings } from "../../src/context/SettingsContext";
 import { useToast } from "../../src/context/ToastContext";
 
@@ -209,7 +210,10 @@ export default function UploadScreen() {
   if (done) {
     return (
       <ScrollView style={s.container} contentContainerStyle={s.doneContent}>
-        <Ionicons name="checkmark-circle" size={76} color={colors.success} />
+        <View style={s.successMotion}>
+          <MotionAccent preset="sparkle" size={128} loop={false} />
+          <Ionicons name="checkmark-circle" size={76} color={colors.success} style={s.successIcon} />
+        </View>
         <Text style={s.doneTitle}>Outfit Shared! ✨</Text>
         <Text style={s.doneSub}>Your post has been successfully submitted and is now live.</Text>
 
@@ -509,6 +513,15 @@ const getStyles = (colors: any) => StyleSheet.create({
   },
   btnText: { color: "#fff", fontWeight: "700", fontSize: 16 },
   doneContent: { flexGrow: 1, alignItems: "center", justifyContent: "center", padding: 20 },
+  successMotion: {
+    width: 132,
+    height: 112,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  successIcon: {
+    position: "absolute",
+  },
   doneTitle: { color: colors.text, fontSize: 24, fontWeight: "800", marginTop: 16 },
   doneSub: { color: colors.textMuted, fontSize: 14, marginTop: 6, marginBottom: 20, textAlign: "center" },
   overviewCard: {
