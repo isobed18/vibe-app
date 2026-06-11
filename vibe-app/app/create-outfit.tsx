@@ -6,7 +6,7 @@ import {
 import { Ionicons } from "@expo/vector-icons";
 import { useRouter } from "expo-router";
 import { wardrobeApi } from "../src/services/api";
-import { normalizeMediaUrl } from "../src/constants/config";
+import { colorWithAlpha, normalizeMediaUrl } from "../src/constants/config";
 import { useSettings } from "../src/context/SettingsContext";
 
 type Item = {
@@ -296,7 +296,7 @@ function getStyles(colors: any) {
     pickCard: { marginRight: 8, borderWidth: 2, borderColor: "transparent", borderRadius: 10 },
     pickImg: { width: 56, height: 56, borderRadius: 8, backgroundColor: colors.surface },
     wardrobeBadge: { position: "absolute", top: 2, left: 2, backgroundColor: "rgba(15,23,42,0.75)", color: "#fff", fontSize: 8, fontWeight: "800", paddingHorizontal: 3, borderRadius: 4 },
-    aiBadge: { position: "absolute", top: 2, left: 2, backgroundColor: "rgba(168,85,247,0.92)", color: "#fff", fontSize: 8, fontWeight: "800", paddingHorizontal: 3, borderRadius: 4 },
+    aiBadge: { position: "absolute", top: 2, left: 2, backgroundColor: colorWithAlpha(colors.primary, 0.92), color: "#fff", fontSize: 8, fontWeight: "800", paddingHorizontal: 3, borderRadius: 4 },
     polyBadge: { position: "absolute", top: 2, left: 2, backgroundColor: "rgba(56,189,248,0.9)", color: "#02111f", fontSize: 8, fontWeight: "800", paddingHorizontal: 3, borderRadius: 4 },
     polyScore: { position: "absolute", bottom: 2, right: 2, backgroundColor: "rgba(0,0,0,0.65)", color: "#fff", fontSize: 9, paddingHorizontal: 3, borderRadius: 4 },
     muted: { color: colors.textMuted, fontSize: 12, paddingVertical: 8 },
@@ -308,7 +308,7 @@ function getStyles(colors: any) {
     breakdownText: { color: colors.textMuted, fontSize: 11, fontWeight: "700", marginBottom: 10 },
     btnRow: { flexDirection: "row", gap: 12 },
     actBtn: { flex: 1, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 6, paddingVertical: 13, borderRadius: 12 },
-    scoreBtn: { backgroundColor: "rgba(168,85,247,0.12)", borderWidth: 1, borderColor: colors.primary },
+    scoreBtn: { backgroundColor: colorWithAlpha(colors.primary, 0.12), borderWidth: 1, borderColor: colors.primary },
     saveBtn: { backgroundColor: colors.primary },
     actText: { fontWeight: "800", fontSize: 14 },
   });

@@ -6,7 +6,7 @@ import {
 } from "react-native";
 import { useVideoPlayer, VideoView } from "expo-video";
 import { postsApi, ratingsApi, vibesApi, likesApi, commentsApi, battlesApi, followsApi } from "../../src/services/api";
-import { COLORS, normalizeMediaUrl } from "../../src/constants/config";
+import { colorWithAlpha, normalizeMediaUrl } from "../../src/constants/config";
 import { Ionicons } from "@expo/vector-icons";
 import { useFocusEffect, useRouter } from "expo-router";
 import { useAuth } from "../../src/context/AuthContext";
@@ -894,7 +894,7 @@ const getStylesPc = (colors: any, cardHeight = SCREEN_HEIGHT) => StyleSheet.crea
   },
   followText: { color: "#fff", fontSize: 12, fontWeight: "800" },
   matchBadge: {
-    backgroundColor: "rgba(168,85,247,0.3)", borderRadius: 20,
+    backgroundColor: colorWithAlpha(colors.primary, 0.3), borderRadius: 20,
     paddingHorizontal: 10, paddingVertical: 4, borderWidth: 1, borderColor: colors.primary,
   },
   matchText: { color: colors.primary, fontSize: 11, fontWeight: "700" },
@@ -1244,7 +1244,7 @@ const getStylesS = (colors: any) => StyleSheet.create({
   tabText: { color: colors.textMuted, fontWeight: "600", fontSize: 14 },
   tabTextActive: { color: colors.primary },
   vibeBanner: {
-    backgroundColor: "rgba(168,85,247,0.15)", borderBottomWidth: 1,
+    backgroundColor: colorWithAlpha(colors.primary, 0.15), borderBottomWidth: 1,
     borderBottomColor: colors.primary, padding: 10, alignItems: "center",
   },
   vibeText: { color: colors.text, fontSize: 13 },

@@ -6,6 +6,7 @@ import {
 import { useFocusEffect, useRouter } from "expo-router";
 import { Ionicons } from "@expo/vector-icons";
 import { notificationsApi } from "../src/services/api";
+import { colorWithAlpha } from "../src/constants/config";
 import { useNotifications } from "../src/context/NotificationsContext";
 import { useSettings } from "../src/context/SettingsContext";
 
@@ -182,7 +183,7 @@ const getStyles = (colors: any) => StyleSheet.create({
     flexDirection: "row", alignItems: "center", backgroundColor: colors.card,
     borderRadius: 12, padding: 12, marginBottom: 8, borderWidth: 1, borderColor: colors.border,
   },
-  rowUnread: { borderColor: colors.primary, backgroundColor: "rgba(168,85,247,0.07)" },
+  rowUnread: { borderColor: colors.primary, backgroundColor: colorWithAlpha(colors.primary, 0.07) },
   iconWrap: {
     width: 38, height: 38, borderRadius: 19,
     justifyContent: "center", alignItems: "center", marginRight: 12,

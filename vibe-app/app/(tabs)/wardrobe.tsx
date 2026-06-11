@@ -16,7 +16,7 @@ import {
 import { Ionicons } from "@expo/vector-icons";
 import * as ImagePicker from "expo-image-picker";
 import { useFocusEffect, useRouter } from "expo-router";
-import { COLORS, normalizeMediaUrl } from "../../src/constants/config";
+import { colorWithAlpha, normalizeMediaUrl } from "../../src/constants/config";
 import { wardrobeApi } from "../../src/services/api";
 import { useSettings } from "../../src/context/SettingsContext";
 
@@ -370,7 +370,7 @@ function getRecStyles(colors: any) {
     loadingWrap: { alignItems: "center", justifyContent: "center", paddingTop: 80, gap: 16 },
     loadingText: { color: colors.textMuted, fontSize: 14, fontWeight: "600" },
     outfitCard: { backgroundColor: colors.card, borderRadius: 16, padding: 12, marginBottom: 12, borderWidth: 1, borderColor: colors.border },
-    scoreChip: { alignSelf: "flex-start", backgroundColor: "rgba(168,85,247,0.15)", borderRadius: 999, paddingHorizontal: 10, paddingVertical: 3, marginBottom: 10 },
+    scoreChip: { alignSelf: "flex-start", backgroundColor: colorWithAlpha(colors.primary, 0.15), borderRadius: 999, paddingHorizontal: 10, paddingVertical: 3, marginBottom: 10 },
     scoreChipText: { color: colors.primary, fontWeight: "800", fontSize: 12 },
     outfitRow: { flexDirection: "row", flexWrap: "wrap", gap: 10 },
     outfitItem: { alignItems: "center", width: 70 },
@@ -382,7 +382,7 @@ function getRecStyles(colors: any) {
     seedText: { color: colors.text, fontSize: 14, fontWeight: "600", flex: 1 },
     stylePresetRow: { flexDirection: "row", gap: 8, marginBottom: 14 },
     presetChip: { borderWidth: 1, borderColor: colors.border, borderRadius: 999, paddingHorizontal: 12, paddingVertical: 7, backgroundColor: colors.card },
-    presetChipActive: { borderColor: colors.primary, backgroundColor: "rgba(168,85,247,0.14)" },
+    presetChipActive: { borderColor: colors.primary, backgroundColor: colorWithAlpha(colors.primary, 0.14) },
     presetChipText: { color: colors.textMuted, fontSize: 12, fontWeight: "800" },
     presetChipTextActive: { color: colors.primary },
     grid: { flexDirection: "row", flexWrap: "wrap", gap: 10 },
@@ -537,7 +537,7 @@ function getDetailStyles(colors: any) {
     label: { color: colors.text, fontSize: 13, fontWeight: "800", marginBottom: 8, marginTop: 12 },
     input: { color: colors.text, backgroundColor: colors.card, borderWidth: 1, borderColor: colors.border, borderRadius: 10, paddingHorizontal: 12, paddingVertical: 11 },
     chip: { borderWidth: 1, borderColor: colors.border, backgroundColor: colors.card, borderRadius: 999, paddingHorizontal: 12, paddingVertical: 8 },
-    chipActive: { borderColor: colors.primary, backgroundColor: "rgba(168,85,247,0.14)" },
+    chipActive: { borderColor: colors.primary, backgroundColor: colorWithAlpha(colors.primary, 0.14) },
     chipText: { color: colors.textMuted, fontSize: 12, fontWeight: "800" },
     chipTextActive: { color: colors.primary },
     metaGrid: { flexDirection: "row", gap: 10, marginTop: 16 },
@@ -550,7 +550,7 @@ function getDetailStyles(colors: any) {
     colorSwatch: { width: 28, height: 28, borderRadius: 14, borderWidth: 1, borderColor: colors.border },
     actionRow: { flexDirection: "row", gap: 12, marginTop: 24 },
     actionBtn: { flex: 1, minHeight: 46, borderRadius: 12, alignItems: "center", justifyContent: "center", flexDirection: "row", gap: 6 },
-    secondaryBtn: { borderWidth: 1, borderColor: colors.primary, backgroundColor: "rgba(168,85,247,0.10)" },
+    secondaryBtn: { borderWidth: 1, borderColor: colors.primary, backgroundColor: colorWithAlpha(colors.primary, 0.1) },
     primaryBtn: { backgroundColor: colors.primary },
     secondaryText: { color: colors.primary, fontWeight: "800" },
     primaryText: { color: "#fff", fontWeight: "800" },
@@ -1105,7 +1105,7 @@ const getStylesS = (colors: any) =>
       borderRadius: 20,
       paddingHorizontal: 14,
       paddingVertical: 8,
-      backgroundColor: "rgba(168,85,247,0.08)",
+      backgroundColor: colorWithAlpha(colors.primary, 0.08),
     },
     outfitBtnText: { color: colors.primary, fontWeight: "700", fontSize: 14 },
     filterScroll: { height: 52, flexGrow: 0, flexShrink: 0, backgroundColor: colors.surface, borderBottomWidth: 1, borderBottomColor: colors.border },
@@ -1117,7 +1117,7 @@ const getStylesS = (colors: any) =>
       borderWidth: 1,
       borderColor: colors.border,
     },
-    filterChipActive: { backgroundColor: "rgba(168,85,247,0.12)", borderColor: colors.primary },
+    filterChipActive: { backgroundColor: colorWithAlpha(colors.primary, 0.12), borderColor: colors.primary },
     filterChipText: { color: colors.textMuted, fontSize: 12, fontWeight: "600" },
     filterChipTextActive: { color: colors.primary },
     center: { flex: 1, alignItems: "center", justifyContent: "center" },
@@ -1239,7 +1239,7 @@ const getStylesS = (colors: any) =>
     },
     tryonCategoryBtnActive: {
       borderColor: colors.primary,
-      backgroundColor: "rgba(168,85,247,0.08)",
+      backgroundColor: colorWithAlpha(colors.primary, 0.08),
     },
     tryonCategoryText: {
       color: colors.textMuted,
@@ -1281,7 +1281,7 @@ const getStylesS = (colors: any) =>
     },
     tryonItemCardActive: {
       borderColor: colors.primary,
-      backgroundColor: "rgba(168,85,247,0.08)",
+      backgroundColor: colorWithAlpha(colors.primary, 0.08),
     },
     tryonItemThumb: {
       width: 68,
@@ -1376,7 +1376,7 @@ const getStylesM = (colors: any) =>
     secondaryBtn: {
       flex: 1, flexDirection: "row", alignItems: "center", justifyContent: "center",
       gap: 6, borderWidth: 1, borderColor: colors.primary, borderRadius: 10,
-      paddingVertical: 12, backgroundColor: "rgba(168,85,247,0.06)",
+      paddingVertical: 12, backgroundColor: colorWithAlpha(colors.primary, 0.06),
     },
     secondaryBtnText: { color: colors.primary, fontWeight: "700" },
     aiInfoBox: {

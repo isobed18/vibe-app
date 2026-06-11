@@ -34,6 +34,21 @@ export function normalizeMediaUrl(url: string | null | undefined) {
   return `${API_URL}${path}`;
 }
 
+export function colorWithAlpha(color: string, alpha: number): string {
+  const normalized = color.trim();
+  if (!normalized.startsWith("#")) return normalized;
+
+  const hex = normalized.slice(1);
+  if (hex.length !== 6) return normalized;
+
+  const red = Number.parseInt(hex.slice(0, 2), 16);
+  const green = Number.parseInt(hex.slice(2, 4), 16);
+  const blue = Number.parseInt(hex.slice(4, 6), 16);
+  if ([red, green, blue].some(Number.isNaN)) return normalized;
+
+  return `rgba(${red},${green},${blue},${Math.max(0, Math.min(1, alpha))})`;
+}
+
 export const LIGHT_COLORS = {
   bg: "#F8F4F0",
   surface: "#FAF6F0",

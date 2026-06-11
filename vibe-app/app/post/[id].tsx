@@ -4,7 +4,7 @@ import { useLocalSearchParams } from "expo-router";
 import { useVideoPlayer, VideoView } from "expo-video";
 import { Ionicons } from "@expo/vector-icons";
 import { postsApi } from "../../src/services/api";
-import { COLORS, normalizeMediaUrl } from "../../src/constants/config";
+import { COLORS, colorWithAlpha, normalizeMediaUrl } from "../../src/constants/config";
 import { useSettings } from "../../src/context/SettingsContext";
 
 type Post = {
@@ -117,7 +117,7 @@ const s = StyleSheet.create({
     borderRadius: 8,
     paddingHorizontal: 8,
     paddingVertical: 4,
-    backgroundColor: "rgba(168,85,247,0.25)",
+    backgroundColor: colorWithAlpha(COLORS.primary, 0.25),
   },
   badgeText: { color: COLORS.primary, fontWeight: "800", fontSize: 12 },
   caption: { color: "#fff", fontSize: 14, marginBottom: 12 },
