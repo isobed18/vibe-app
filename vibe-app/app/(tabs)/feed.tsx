@@ -12,7 +12,7 @@ import { useFocusEffect, useRouter } from "expo-router";
 import { useAuth } from "../../src/context/AuthContext";
 import { useNotifications } from "../../src/context/NotificationsContext";
 import { useSettings } from "../../src/context/SettingsContext";
-import { useCelebration } from "../../src/context/CelebrationContext";
+import LottieView from "lottie-react-native";
 import * as Haptics from "expo-haptics";
 
 const { height: SCREEN_HEIGHT } = Dimensions.get("window");
@@ -259,8 +259,8 @@ function PostCard({
   onFollowUser?: (post: Post) => Promise<void> | void;
 }) {
   const { colors } = useSettings();
-  const { celebrate } = useCelebration();
   const pc = getStylesPc(colors, cardHeight);
+  const [likeBurstKey, setLikeBurstKey] = useState(0);
   const [avgRating, setAvgRating] = useState(post.avg_rating);
   const [ratingCount, setRatingCount] = useState(post.rating_count);
   const [userRating, setUserRating] = useState<number | null>(post.user_rating);
@@ -292,7 +292,10 @@ function PostCard({
       const { data } = await likesApi.toggle(post.id);
       setLiked(data.liked);
       setLikeCount(data.like_count);
-      if (data.liked && !wasLiked) celebrate({ kind: "like" });
+      if (data.liked && !wasLiked) {
+        Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
+        setLikeBurstKey((k) => k + 1);
+      }
     } catch {}
   };
 
@@ -348,6 +351,17 @@ function PostCard({
       <View style={pc.sideActions}>
         {/* Like */}
         <TouchableOpacity style={pc.actionBtn} onPress={toggleLike}>
+          {likeBurstKey > 0 && (
+            <View pointerEvents="none" style={pc.likeBurst}>
+              <LottieView
+                key={likeBurstKey}
+                source={require("../../assets/lottie/heartlike_burst.json")}
+                autoPlay
+                loop={false}
+                style={{ width: 90, height: 90 }}
+              />
+            </View>
+          )}
           <Ionicons
             name={liked ? "heart" : "heart-outline"}
             size={28}
@@ -866,6 +880,14 @@ const getStylesPc = (colors: any, cardHeight = SCREEN_HEIGHT) => StyleSheet.crea
     zIndex: 20,
   },
   actionBtn: { alignItems: "center", gap: 4 },
+  likeBurst: {
+    position: "absolute",
+    top: -31,
+    left: -31,
+    width: 90,
+    height: 90,
+    zIndex: 5,
+  },
   actionBtnActive: {
     transform: [{ scale: 1.08 }],
   },

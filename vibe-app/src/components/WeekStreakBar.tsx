@@ -153,10 +153,13 @@ export function WeekStreakBar({ autoFetch = true, data: externalData, onData }: 
       <View style={styles.header}>
         <View style={styles.streakPill}>
           {data.post_streak > 0 ? (
+            // Paused frame of the streak flame — a still image, not an animation,
+            // so the profile stays calm while reusing the same flame artwork.
             <LottieView
               source={require("../../assets/lottie/streakflame_orange.json")}
-              autoPlay
-              loop
+              autoPlay={false}
+              loop={false}
+              progress={0.55}
               style={styles.fireLottie}
             />
           ) : (
