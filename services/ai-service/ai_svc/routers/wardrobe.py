@@ -372,14 +372,14 @@ def _serialize_fallback_outfit(combo: list[WardrobeItemInfo], template: list[str
         "style_match_score": style_match,
         "integrity_score": integrity,
         "combined_score": combined,
-        "backend": "vlm_tag_fallback",
+        "backend": "tag_heuristic_fallback",
     }
     return merge_ranking_v2(
         payload,
         combo,
         ot_score=combined,
         target_style=target_style,
-        backend="vlm_tag_fallback",
+        backend="tag_heuristic_fallback",
     )
 
 
@@ -454,14 +454,14 @@ def _fallback_fill_slot_suggestions(
             "model_image_url": item.image_url,
             "style_match_score": style_match,
             "integrity_score": integrity,
-            "backend": "vlm_tag_fallback",
+            "backend": "tag_heuristic_fallback",
         }
         out.append(merge_ranking_v2(
             payload,
             combo,
             ot_score=combined,
             target_slot=slot,
-            backend="vlm_tag_fallback",
+            backend="tag_heuristic_fallback",
         ))
     out.sort(key=lambda item: item["score"], reverse=True)
     return out[:top_k]
@@ -563,6 +563,7 @@ def _do_internal_process(req: ProcessItemRequest):
         processed_raw = raw
         color_img = pil_img
         processed_object_key = None
+        seg_raw = None
 
         if req.remove_bg:
             seg_raw = _segment_clothes_via_helper(raw)
@@ -622,8 +623,9 @@ def _do_internal_process(req: ProcessItemRequest):
             label = classifier_label
 
         # 5. Send Callback
+        helper_produced_any_ai = bool(seg_raw or embedding is not None or classifier_result or vlm_res)
         payload = {
-            "status": "completed",
+            "status": "completed" if helper_produced_any_ai else "failed",
             "label": label,
             "name": name,
             "dominant_colors": dom_colors,
@@ -701,7 +703,7 @@ def suggest_outfits(
             "total": len(final),
             "wardrobe_items": len(items),
             "embedding_items": 0,
-            "backend": "vlm_tag_fallback",
+            "backend": "tag_heuristic_fallback",
             "elapsed_ms": round((time.perf_counter() - t0) * 1000),
         }
 
@@ -802,7 +804,7 @@ def complete_outfit(
             "total": len(final),
             "wardrobe_items": len(items),
             "embedding_items": len(items),
-            "backend": "vlm_tag_fallback",
+            "backend": "tag_heuristic_fallback",
             "elapsed_ms": round((time.perf_counter() - t0) * 1000),
         }
 
@@ -906,7 +908,7 @@ def suggest_outfits_for_style(
             "total": len(final_results),
             "wardrobe_items": len(items),
             "embedding_items": 0,
-            "backend": "vlm_tag_fallback",
+            "backend": "tag_heuristic_fallback",
             "elapsed_ms": round((time.perf_counter() - t0) * 1000),
         }
 
@@ -1207,8 +1209,9 @@ def recommend_outfits_ot(
             return {
                 "recommendations": fallback,
                 "wardrobe_items": len(items),
-                "backend": "vlm_tag_fallback",
-                "warning": "Item images could not be read; using VLM tag fallback.",
+                "backend": "tag_heuristic_fallback",
+                "model_backend": "tag_heuristic_fallback",
+                "warning": "Item images could not be read; using label/style-tag heuristic fallback.",
                 "elapsed_ms": round((time.perf_counter() - t0) * 1000),
             }
         raise HTTPException(400, "Ürün görselleri okunamadı.")
@@ -1220,13 +1223,15 @@ def recommend_outfits_ot(
             return {
                 "recommendations": fallback,
                 "wardrobe_items": len(items),
-                "backend": "vlm_tag_fallback",
+                "backend": "tag_heuristic_fallback",
+                "model_backend": "tag_heuristic_fallback",
                 "warning": str(exc.detail),
                 "elapsed_ms": round((time.perf_counter() - t0) * 1000),
             }
         raise
 
     by_id = {i.id: i for i in items}
+    model_backend = data.get("backend") or "unknown"
     results = []
     for r in data.get("results", []):
         combo = [by_id[iid] for iid in r.get("item_ids", []) if iid in by_id]
@@ -1239,8 +1244,10 @@ def recommend_outfits_ot(
                 _wardrobe_item_payload(item)
                 for item in combo
             ],
-            "backend": "outfit_transformer",
-        }, combo, ot_score=r.get("score"), target_style=target_style, user_gender=user_gender))
+            "backend": "ranking_v2",
+            "model_backend": r.get("backend") or model_backend,
+        }, combo, ot_score=r.get("score"), target_style=target_style, user_gender=user_gender,
+            backend=r.get("backend") or model_backend))
     results.sort(key=lambda item: item["score"], reverse=True)
     results = results[:result_limit]
     if not results and item_id:
@@ -1249,12 +1256,14 @@ def recommend_outfits_ot(
             return {
                 "recommendations": fallback,
                 "wardrobe_items": len(items),
-                "backend": "vlm_tag_fallback",
+                "backend": "tag_heuristic_fallback",
+                "model_backend": "tag_heuristic_fallback",
                 "warning": "Bu parça ile model yeterli kombin döndürmedi; yerel fallback kullanıldı.",
                 "elapsed_ms": round((time.perf_counter() - t0) * 1000),
             }
     return {"recommendations": results, "wardrobe_items": len(items),
-            "backend": "ranking_v2", "elapsed_ms": data.get("elapsed_ms")}
+            "backend": "ranking_v2", "model_backend": model_backend,
+            "elapsed_ms": data.get("elapsed_ms")}
 
 
 @router.get("/recommend/complete")
@@ -1289,10 +1298,17 @@ def complete_outfit_ot(
 
     results = [
         {"score": r.get("score"),
+         "model_backend": r.get("backend") or data.get("backend"),
          "item": _wardrobe_item_payload(by_id[r["item_id"]])}
         for r in data.get("results", []) if r.get("item_id") in by_id
     ]
-    return {"seed_item_id": item_id, "complements": results, "elapsed_ms": data.get("elapsed_ms")}
+    return {
+        "seed_item_id": item_id,
+        "complements": results,
+        "backend": "ranking_v2",
+        "model_backend": data.get("backend") or "unknown",
+        "elapsed_ms": data.get("elapsed_ms"),
+    }
 
 
 def _fetch_user_gender(user_id: str) -> Optional[str]:
@@ -1358,6 +1374,7 @@ def recommend_from_polyvore(
         "seed_item_ids": seed_ids,
         "suggestions": suggestions[:min(top_k, 3)],
         "backend": "ranking_v2",
+        "model_backend": data.get("backend") or "unknown",
         "elapsed_ms": data.get("elapsed_ms"),
     }
 
@@ -1413,7 +1430,7 @@ def fill_slot(
             })
         suggestions.sort(key=lambda item: item["score"], reverse=True)
         return {"source": "polyvore", "slot": slot, "suggestions": suggestions[:result_limit],
-                "backend": "ranking_v2"}
+                "backend": "ranking_v2", "model_backend": data.get("backend") or "unknown"}
 
     # wardrobe FITB: candidates are filtered by target slot before calling the helper.
     cand_rows = [
@@ -1424,7 +1441,8 @@ def fill_slot(
     if not cand_payload:
         fallback = _fallback_fill_slot_suggestions(seed_rows, cand_rows, slot, result_limit)
         if fallback:
-            return {"source": "wardrobe", "slot": slot, "suggestions": fallback, "backend": "vlm_tag_fallback"}
+            return {"source": "wardrobe", "slot": slot, "suggestions": fallback,
+                    "backend": "tag_heuristic_fallback", "model_backend": "tag_heuristic_fallback"}
         raise HTTPException(400, "Dolabında bu slot için uygun tamamlayıcı parça yok.")
     try:
         data = _ot_helper_post("/wardrobe/ot/complete", {
@@ -1433,7 +1451,8 @@ def fill_slot(
         })
     except HTTPException:
         fallback = _fallback_fill_slot_suggestions(seed_rows, cand_rows, slot, result_limit)
-        return {"source": "wardrobe", "slot": slot, "suggestions": fallback, "backend": "vlm_tag_fallback"}
+        return {"source": "wardrobe", "slot": slot, "suggestions": fallback,
+                "backend": "tag_heuristic_fallback", "model_backend": "tag_heuristic_fallback"}
     # Keep only results whose label matches the requested slot, enriched.
     out = []
     for r in data.get("results", []):
@@ -1447,15 +1466,18 @@ def fill_slot(
                 "image_url": _display_image_url(it),
                 "display_image_url": _display_image_url(it),
                 "model_image_url": it.image_url,
-                "backend": "outfit_transformer",
-            }, combo, ot_score=r.get("score"), target_slot=slot))
+                "backend": "ranking_v2",
+                "model_backend": r.get("backend") or data.get("backend") or "unknown",
+            }, combo, ot_score=r.get("score"), target_slot=slot,
+                backend=r.get("backend") or data.get("backend") or "unknown"))
     out.sort(key=lambda item: item["score"], reverse=True)
     if not out:
         fallback = _fallback_fill_slot_suggestions(seed_rows, cand_rows, slot, result_limit)
         if fallback:
-            return {"source": "wardrobe", "slot": slot, "suggestions": fallback, "backend": "vlm_tag_fallback"}
+            return {"source": "wardrobe", "slot": slot, "suggestions": fallback,
+                    "backend": "tag_heuristic_fallback", "model_backend": "tag_heuristic_fallback"}
     return {"source": "wardrobe", "slot": slot, "suggestions": out[:result_limit],
-            "backend": "ranking_v2"}
+            "backend": "ranking_v2", "model_backend": data.get("backend") or "unknown"}
 
 
 @router.post("/score")
@@ -1477,21 +1499,25 @@ def score_outfit_endpoint(
     if len(payload_items) < 2:
         _, _, _, combined = _fallback_combo_scores(rows)
         return merge_ranking_v2({
-            "backend": "vlm_tag_fallback",
-            "warning": "Item images could not be read; using VLM tag fallback.",
-        }, rows, ot_score=combined, user_gender=user_gender, backend="vlm_tag_fallback")
+            "backend": "tag_heuristic_fallback",
+            "model_backend": "tag_heuristic_fallback",
+            "warning": "Item images could not be read; using label/style-tag heuristic fallback.",
+        }, rows, ot_score=combined, user_gender=user_gender, backend="tag_heuristic_fallback")
     try:
         data = _ot_helper_post("/wardrobe/ot/score", {"items": payload_items})
     except HTTPException as exc:
         _, _, _, combined = _fallback_combo_scores(rows)
         return merge_ranking_v2({
-            "backend": "vlm_tag_fallback",
+            "backend": "tag_heuristic_fallback",
+            "model_backend": "tag_heuristic_fallback",
             "warning": str(exc.detail),
-        }, rows, ot_score=combined, user_gender=user_gender, backend="vlm_tag_fallback")
+        }, rows, ot_score=combined, user_gender=user_gender, backend="tag_heuristic_fallback")
     return merge_ranking_v2({
         "elapsed_ms": data.get("elapsed_ms"),
         "backend": "ranking_v2",
-    }, rows, ot_score=data.get("score"), user_gender=user_gender)
+        "model_backend": data.get("backend") or "unknown",
+    }, rows, ot_score=data.get("score"), user_gender=user_gender,
+        backend=data.get("backend") or "unknown")
 
 
 @router.post("/outfits", status_code=201)

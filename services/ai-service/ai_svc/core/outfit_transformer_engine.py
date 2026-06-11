@@ -91,10 +91,15 @@ class OutfitTransformerEngine:
         self._datatypes = None
         self._torch = None
         self._last_embedding_backend = "unknown"
+        self._last_operation_backend = "unknown"
 
     @property
     def last_embedding_backend(self) -> str:
         return self._last_embedding_backend
+
+    @property
+    def last_operation_backend(self) -> str:
+        return self._last_operation_backend
 
     @property
     def lightweight_embedding_dim(self) -> int:
@@ -241,6 +246,7 @@ class OutfitTransformerEngine:
         q = q / max(float(np.linalg.norm(q)), 1e-8)
         sims = cand_emb @ q
         order = np.argsort(-sims)[:top_k]
+        self._last_operation_backend = _BACKEND_LIGHTWEIGHT
         return [
             {
                 "item_id": str(candidates[int(i)].get("id")),
@@ -288,6 +294,7 @@ class OutfitTransformerEngine:
                 "category": mi.get("category") or mi.get("slot"),
                 "backend": _BACKEND_LIGHTWEIGHT,
             })
+        self._last_operation_backend = _BACKEND_LIGHTWEIGHT
         return out
 
     def embed_items(self, items: List[dict], chunk: int = 32):
@@ -328,9 +335,11 @@ class OutfitTransformerEngine:
             Query = self._datatypes.FashionCompatibilityQuery
             with torch.no_grad():
                 s = model.predict_score([Query(outfit=fitems)], use_precomputed_embedding=False)[0]
+            self._last_operation_backend = _BACKEND_OT
             return float(s.detach().cpu())
         except Exception as exc:
             logger.warning("Outfit Transformer scoring unavailable; using lightweight fallback: %s", exc)
+            self._last_operation_backend = _BACKEND_LIGHTWEIGHT
             return self._score_batch_lightweight([items])[0]
 
     def _score_batch(self, outfits: List[List[dict]], chunk: int = 32) -> List[float]:
@@ -348,9 +357,11 @@ class OutfitTransformerEngine:
                     out = model.predict_score(queries, use_precomputed_embedding=False)
                     scores.extend([float(x) for x in out.detach().cpu().flatten().tolist()])
                     logger.info("[OT CP] scored chunk %d/%d (%d outfits)", ci + 1, n_chunks, len(batch))
+            self._last_operation_backend = _BACKEND_OT
             return scores
         except Exception as exc:
             logger.warning("Outfit Transformer batch scoring unavailable; using lightweight fallback: %s", exc)
+            self._last_operation_backend = _BACKEND_LIGHTWEIGHT
             return self._score_batch_lightweight(outfits)
 
     def recommend_combinations(
@@ -472,6 +483,7 @@ class OutfitTransformerEngine:
 
         backend = meta.get("backend")
         if backend == _BACKEND_LIGHTWEIGHT:
+            self._last_operation_backend = _BACKEND_LIGHTWEIGHT
             return self._complete_from_polyvore_lightweight(
                 seed_items, emb, manifest, target_category=target_category, top_k=top_k
             )
@@ -483,6 +495,7 @@ class OutfitTransformerEngine:
             ComplQuery = self._datatypes.FashionComplementaryQuery
         except Exception as exc:
             logger.warning("Outfit Transformer Polyvore query unavailable: %s", exc)
+            self._last_operation_backend = _BACKEND_LIGHTWEIGHT
             return self._complete_from_polyvore_lightweight(
                 seed_items, emb, manifest, target_category=target_category, top_k=top_k
             )
@@ -517,7 +530,9 @@ class OutfitTransformerEngine:
                 "score": round(float(sims[int(o)]), 4),
                 "image": mi.get("image"),
                 "category": mi.get("category") or mi.get("slot"),
+                "backend": _BACKEND_OT,
             })
+        self._last_operation_backend = _BACKEND_OT
         return out
 
     def complete_outfit(
@@ -538,6 +553,7 @@ class OutfitTransformerEngine:
             ComplQuery = self._datatypes.FashionComplementaryQuery
         except Exception as exc:
             logger.warning("Outfit Transformer complementary retrieval unavailable; using lightweight fallback: %s", exc)
+            self._last_operation_backend = _BACKEND_LIGHTWEIGHT
             return self._complete_outfit_lightweight(
                 seed_items, candidate_items, target_category=target_category, top_k=top_k
             )
@@ -563,11 +579,13 @@ class OutfitTransformerEngine:
         logger.info("[OT mode2 complete-own] ranked; top=%s score=%.4f",
                     normalize_category(ranked[0][0].get("category")) if ranked else "-",
                     ranked[0][1] if ranked else -1)
+        self._last_operation_backend = _BACKEND_OT
         return [
             {
                 "item_id": str(it.get("id")),
                 "category": normalize_category(it.get("category")),
                 "score": round(float(score), 4),
+                "backend": _BACKEND_OT,
             }
             for it, score in ranked
         ]

@@ -73,3 +73,4 @@ model and exposes:
 - User photos of their own clothes are background-removed with
   `mattmdjaga/segformer_b2_clothes` before embedding, so wardrobe items match the
   clean, isolated-garment style the model was trained on.
+- Runtime setup and backend verification live in [`docs/WARDROBE_AI_RUNTIME.md`](WARDROBE_AI_RUNTIME.md). Recommendation responses include `model_backend`; it must be `outfit_transformer` for the real Polyvore-trained path. `ranking_v2` is only the app scoring wrapper, not proof that the OT checkpoint was used.

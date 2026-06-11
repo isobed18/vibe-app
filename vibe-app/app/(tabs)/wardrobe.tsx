@@ -214,22 +214,28 @@ function AddItemModal({
   );
 }
 
-// ── Outfit Recommendation Modal (Outfit Transformer — 3 modes) ────────────────
-// Mode 1: outfits  → best full outfits assembled from your own wardrobe (CP)
-// Mode 2: complete → items from your wardrobe that complete a seed item (CIR)
-// Mode 3: polyvore → items from the full Polyvore catalog that complete it (CIR/KNN)
+// Outfit Recommendation Modal (Outfit Transformer - 3 modes)
+// Mode 1: outfits  -> best full outfits assembled from your own wardrobe (CP)
+// Mode 2: complete -> items from your wardrobe that complete a seed item (CIR)
+// Mode 3: polyvore -> items from the full Polyvore catalog that complete it (CIR/KNN)
 const LOADING_MSGS = [
-  "En uyumlu parçaları seçiyoruz…",
-  "Stil uyumu hesaplanıyor…",
-  "Binlerce kombin taranıyor…",
-  "Neredeyse hazır…",
+  "Uyum skoru hesaplaniyor...",
+  "Dolaptaki parcalar karsilastiriliyor...",
+  "Tamamlayici parcalar araniyor...",
+  "Neredeyse hazir...",
 ];
 
-const STYLE_PRESETS = [
-  { label: "Clean", value: "clean_minimalist" },
-  { label: "Street", value: "streetwear" },
-  { label: "Classy", value: "high_end_classy" },
-] as const;
+type RecommendationMode = "outfits" | "complete" | "polyvore";
+
+const recommendationModes = (hasSeed: boolean) => [
+  { key: "outfits" as const, label: hasSeed ? "Bu parcayla kombin" : "Dolaptan kombin" },
+  ...(hasSeed
+    ? [
+        { key: "complete" as const, label: "Dolaptan tamamla" },
+        { key: "polyvore" as const, label: "Polyvore katalog" },
+      ]
+    : []),
+];
 
 function OutfitModal({
   visible,
@@ -246,9 +252,12 @@ function OutfitModal({
   const m = getRecStyles(colors);
 
   const [outfits, setOutfits] = useState<any[]>([]);
+  const [complements, setComplements] = useState<any[]>([]);
   const [loading, setLoading] = useState(false);
   const [msgIdx, setMsgIdx] = useState(0);
-  const [activeStyle, setActiveStyle] = useState<string | null>(null);
+  const [mode, setMode] = useState<RecommendationMode>("outfits");
+  const [backend, setBackend] = useState<string | null>(null);
+  const [warning, setWarning] = useState<string | null>(null);
 
   const thumb = (url?: string | null) => (url ? normalizeMediaUrl(url) ?? url : undefined);
   const itemDisplayImage = (item?: Partial<WardrobeItem> | null) =>
@@ -261,41 +270,44 @@ function OutfitModal({
     return () => clearInterval(t);
   }, [loading]);
 
-  const run = useCallback(async () => {
-    setLoading(true);
-    setOutfits([]);
-    setActiveStyle(null);
-    setMsgIdx(0);
-    try {
-      // Best outfits from the wardrobe — constrained to INCLUDE the tapped item
-      // when one was selected.
-      const { data } = await wardrobeApi.recommendOutfits(8, completeItemId);
-      setOutfits(data.recommendations ?? []);
-    } catch {
-      Alert.alert("Hata", "Öneri alınamadı (model çalışıyor mu?)");
-    } finally {
-      setLoading(false);
-    }
-  }, [completeItemId]);
+  const errorDetail = (err: any, fallback: string) => {
+    const detail = err?.response?.data?.detail;
+    return typeof detail === "string" ? detail : fallback;
+  };
 
-  const runForStyle = useCallback(async (style: string) => {
+  const run = useCallback(async (nextMode: RecommendationMode = mode) => {
     setLoading(true);
     setOutfits([]);
-    setActiveStyle(style);
+    setComplements([]);
+    setBackend(null);
+    setWarning(null);
+    setMode(nextMode);
     setMsgIdx(0);
     try {
-      const { data } = await wardrobeApi.recommendOutfits(8, completeItemId, style);
-      setOutfits(data.recommendations ?? []);
-    } catch {
-      Alert.alert("Hata", "Stil bazlı öneri alınamadı.");
+      if (nextMode === "complete" && completeItemId) {
+        const { data } = await wardrobeApi.completeLook(completeItemId, 8);
+        setComplements(data.complements ?? []);
+        setBackend(data.model_backend ?? data.backend ?? null);
+      } else if (nextMode === "polyvore" && completeItemId) {
+        const { data } = await wardrobeApi.recommendFromPolyvore([completeItemId], "", 8);
+        setComplements(data.suggestions ?? []);
+        setBackend(data.model_backend ?? data.backend ?? null);
+      } else {
+        const { data } = await wardrobeApi.recommendOutfits(8, completeItemId);
+        setOutfits(data.recommendations ?? []);
+        setBackend(data.model_backend ?? data.backend ?? null);
+        setWarning(data.warning ?? null);
+      }
+    } catch (err: any) {
+      Alert.alert("Oneri alinamadi", errorDetail(err, "Model ya da dolap verisi hazir degil."));
     } finally {
       setLoading(false);
     }
-  }, [completeItemId]);
+  }, [completeItemId, mode]);
 
   useEffect(() => {
     if (!visible) return;
-    run();
+    run(completeItemId ? "complete" : "outfits");
   }, [visible, completeItemId, run]);
 
   const visibleOutfits = completeItemId
@@ -306,7 +318,7 @@ function OutfitModal({
     <Modal visible={visible} animationType="slide" presentationStyle="pageSheet">
       <View style={m.container}>
         <View style={m.header}>
-          <Text style={m.title}>✨ Kombin Önerisi</Text>
+          <Text style={m.title}>Kombin Onerisi</Text>
           <TouchableOpacity onPress={onClose}><Ionicons name="close" size={26} color={colors.text} /></TouchableOpacity>
         </View>
 
@@ -318,13 +330,13 @@ function OutfitModal({
         ) : (
           <ScrollView contentContainerStyle={{ padding: 16, paddingBottom: 40 }}>
             <View style={m.stylePresetRow}>
-              {STYLE_PRESETS.map((preset) => {
-                const active = activeStyle === preset.value;
+              {recommendationModes(!!completeItemId).map((preset) => {
+                const active = mode === preset.key;
                 return (
                   <TouchableOpacity
-                    key={preset.value}
+                    key={preset.key}
                     style={[m.presetChip, active && m.presetChipActive]}
-                    onPress={() => runForStyle(preset.value)}
+                    onPress={() => run(preset.key)}
                   >
                     <Text style={[m.presetChipText, active && m.presetChipTextActive]}>{preset.label}</Text>
                   </TouchableOpacity>
@@ -334,10 +346,13 @@ function OutfitModal({
             {completeItemId && byId(completeItemId) && (
               <View style={m.seedRow}>
                 <Image source={{ uri: itemDisplayImage(byId(completeItemId)) }} style={m.seedThumb} />
-                <Text style={m.seedText}>Bu parçanın olduğu en iyi kombinler</Text>
+                <Text style={m.seedText}>Secili parca referans aliniyor</Text>
               </View>
             )}
-            {visibleOutfits.map((o, i) => {
+            {!!backend && (
+              <Text style={m.backendText}>Model: {backend}{warning ? ` - ${warning}` : ""}</Text>
+            )}
+            {mode === "outfits" && visibleOutfits.map((o, i) => {
               const score = o.score ?? o.combined_score ?? o.style_match_score ?? 0;
               return (
                 <View key={i} style={m.outfitCard}>
@@ -353,7 +368,25 @@ function OutfitModal({
                 </View>
               );
             })}
-            {!visibleOutfits.length && <Text style={m.empty}>Kombin önerisi için en az bir üst ve alt gerekli.</Text>}
+            {mode !== "outfits" && complements.map((entry, i) => {
+              const item = entry.item ?? entry;
+              const score = entry.score ?? item.score ?? 0;
+              const imageUrl = itemDisplayImage(item);
+              return (
+                <View key={`${item.id ?? item.item_id ?? i}`} style={m.outfitCard}>
+                  <View style={m.scoreChip}><Text style={m.scoreChipText}>Uyum {Math.round(score * 100)}%</Text></View>
+                  <View style={m.complementRow}>
+                    {!!imageUrl && <Image source={{ uri: imageUrl }} style={m.complementThumb} />}
+                    <View style={{ flex: 1 }}>
+                      <Text style={m.complementTitle} numberOfLines={1}>{item.name || item.category || item.label || "Onerilen parca"}</Text>
+                      <Text style={m.complementMeta} numberOfLines={1}>{item.label || item.category || "catalog"}{item.model_backend ? ` - ${item.model_backend}` : ""}</Text>
+                    </View>
+                  </View>
+                </View>
+              );
+            })}
+            {mode === "outfits" && !visibleOutfits.length && <Text style={m.empty}>Tam kombin icin dolapta en az iki uyumlu parca olmali.</Text>}
+            {mode !== "outfits" && !complements.length && <Text style={m.empty}>Bu mod icin henuz onerilecek parca yok.</Text>}
           </ScrollView>
         )}
       </View>
@@ -377,6 +410,11 @@ function getRecStyles(colors: any) {
     outfitItemPinned: { borderWidth: 2, borderColor: colors.primary, borderRadius: 12, padding: 2 },
     outfitThumb: { width: 64, height: 64, borderRadius: 10, backgroundColor: colors.surface },
     itemLabel: { color: colors.textMuted, fontSize: 10, marginTop: 4 },
+    backendText: { color: colors.textMuted, fontSize: 11, fontWeight: "700", marginBottom: 10 },
+    complementRow: { flexDirection: "row", alignItems: "center", gap: 12 },
+    complementThumb: { width: 68, height: 78, borderRadius: 10, backgroundColor: colors.surface },
+    complementTitle: { color: colors.text, fontSize: 14, fontWeight: "800" },
+    complementMeta: { color: colors.textMuted, fontSize: 12, fontWeight: "600", marginTop: 3 },
     seedRow: { flexDirection: "row", alignItems: "center", gap: 12, marginBottom: 14 },
     seedThumb: { width: 56, height: 56, borderRadius: 10, backgroundColor: colors.surface },
     seedText: { color: colors.text, fontSize: 14, fontWeight: "600", flex: 1 },
@@ -393,7 +431,6 @@ function getRecStyles(colors: any) {
     empty: { color: colors.textMuted, textAlign: "center", marginTop: 40, fontSize: 14 },
   });
 }
-
 
 // ── Virtual Try-On Section ──────────────────────────────────────────────────
 function ItemDetailModal({
