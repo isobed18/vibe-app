@@ -166,7 +166,7 @@ def color_score(combo: list[Any]) -> float:
 def _confidence_from_breakdown(ot_score: Optional[float], current_slot_score: float, backend: str) -> str:
     if ot_score is None:
         return "low"
-    if backend == "vlm_tag_fallback":
+    if backend == "tag_heuristic_fallback":
         return "medium" if current_slot_score >= 0.75 else "low"
     return "high" if current_slot_score >= 0.75 else "medium"
 

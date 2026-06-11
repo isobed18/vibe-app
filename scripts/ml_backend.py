@@ -430,6 +430,7 @@ class OTScoreRequest(BaseModel):
 
 class OTScoreResponse(BaseModel):
     score: float
+    backend: str
     elapsed_ms: float
 
 class OTRecommendRequest(BaseModel):
@@ -451,6 +452,7 @@ class OTPolyvoreRequest(BaseModel):
 
 class OTListResponse(BaseModel):
     results: list[dict]
+    backend: str
     elapsed_ms: float
 
 # ── Endpoints ────────────────────────────────────────────────────────────────
@@ -508,7 +510,7 @@ def annotate_wardrobe_item(req: WardrobeAnnotateRequest):
         raise HTTPException(400, f"Cannot decode image: {exc}")
 
     host = os.getenv("OLLAMA_HOST", "http://localhost:11434").rstrip("/")
-    model = os.getenv("VLM_MODEL", "gemma4:e4b")
+    model = os.getenv("VLM_MODEL", "qwen2.5vl:7b")
     user_label = (req.label or "").strip().lower()
     trusted_label = user_label if user_label in WARDROBE_LABELS else ""
     label_context = trusted_label or "unknown (no trusted user category)"
@@ -713,7 +715,11 @@ def ot_score(req: OTScoreRequest):
     except Exception as exc:
         logger.exception("ot_score failed")
         raise HTTPException(500, f"Outfit Transformer score failed: {exc}")
-    return OTScoreResponse(score=score, elapsed_ms=round((time.perf_counter() - t0) * 1000, 1))
+    return OTScoreResponse(
+        score=score,
+        backend=eng.last_operation_backend,
+        elapsed_ms=round((time.perf_counter() - t0) * 1000, 1),
+    )
 
 
 @app.post("/wardrobe/ot/recommend", response_model=OTListResponse)
@@ -727,7 +733,11 @@ def ot_recommend(req: OTRecommendRequest):
     except Exception as exc:
         logger.exception("ot_recommend failed")
         raise HTTPException(500, f"Outfit Transformer recommend failed: {exc}")
-    return OTListResponse(results=results, elapsed_ms=round((time.perf_counter() - t0) * 1000, 1))
+    return OTListResponse(
+        results=results,
+        backend=eng.last_operation_backend,
+        elapsed_ms=round((time.perf_counter() - t0) * 1000, 1),
+    )
 
 
 @app.post("/wardrobe/ot/complete", response_model=OTListResponse)
@@ -742,7 +752,11 @@ def ot_complete(req: OTCompleteRequest):
     except Exception as exc:
         logger.exception("ot_complete failed")
         raise HTTPException(500, f"Outfit Transformer complete failed: {exc}")
-    return OTListResponse(results=results, elapsed_ms=round((time.perf_counter() - t0) * 1000, 1))
+    return OTListResponse(
+        results=results,
+        backend=eng.last_operation_backend,
+        elapsed_ms=round((time.perf_counter() - t0) * 1000, 1),
+    )
 
 
 class SegmentRequest(BaseModel):
@@ -813,7 +827,11 @@ def ot_complete_polyvore(req: OTPolyvoreRequest):
                 r["image_url"] = f"/ai/polyvore-images/_rec/{iid}.jpg"
             except Exception:
                 r["image_url"] = None
-    return OTListResponse(results=results, elapsed_ms=round((time.perf_counter() - t0) * 1000, 1))
+    return OTListResponse(
+        results=results,
+        backend=eng.last_operation_backend,
+        elapsed_ms=round((time.perf_counter() - t0) * 1000, 1),
+    )
 
 
 @app.post("/ai/video-vibe-check")

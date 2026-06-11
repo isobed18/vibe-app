@@ -219,6 +219,8 @@ def update_ai_result(
         import base64
         if payload.embedding_blob:
             item.embedding_blob = base64.b64decode(payload.embedding_blob)
+    elif payload.status == "failed" and item.name == "Analiz ediliyor...":
+        item.name = "AI analysis failed"
 
     db.commit()
     return {"status": "ok"}
