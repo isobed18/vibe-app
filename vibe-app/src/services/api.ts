@@ -111,8 +111,17 @@ export const swipeApi = {
     api.get("/swipe/feed", { params: { limit, category } }),
   swipe: (item_id: string, action: string) =>
     api.post("/swipe/", { item_id, action }),
+  saved: () => api.get("/swipe/saved"),
+  unsave: (item_id: string) => api.delete(`/swipe/saved/${item_id}`),
   stats: () => api.get("/swipe/stats"),
   seed: (count = 20) => api.post("/swipe/seed", null, { params: { count } }),
+};
+
+export type CatalogItemRef = {
+  item_id: string;
+  image_url?: string | null;
+  category?: string | null;
+  name?: string | null;
 };
 
 // Wardrobe
@@ -154,10 +163,10 @@ export const wardrobeApi = {
       params: { slot, seed: seedIds.join(","), source, top_k },
       timeout: 90000,
     }),
-  scoreOutfit: (item_ids: string[]) =>
-    api.post("/ai/wardrobe/score", { item_ids }, { timeout: 90000 }),
-  saveOutfit: (item_ids: string[], name?: string) =>
-    api.post("/ai/wardrobe/outfits", { item_ids, name }, { timeout: 90000 }),
+  scoreOutfit: (item_ids: string[], catalog_items: CatalogItemRef[] = []) =>
+    api.post("/ai/wardrobe/score", { item_ids, catalog_items }, { timeout: 90000 }),
+  saveOutfit: (item_ids: string[], name?: string, catalog_items: CatalogItemRef[] = []) =>
+    api.post("/ai/wardrobe/outfits", { item_ids, name, catalog_items }, { timeout: 90000 }),
   listOutfits: () => api.get("/ai/wardrobe/outfits"),
   deleteOutfit: (id: string) => api.delete(`/ai/wardrobe/outfits/${id}`),
   react: (outfit_hash: string, reaction: "saved" | "rejected", item_ids: string, style?: string, combined_score?: number) =>

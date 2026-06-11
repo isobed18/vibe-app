@@ -1012,6 +1012,9 @@ export default function WardrobeScreen() {
             <Ionicons name={selectMode ? "close" : "checkmark-circle-outline"} size={16} color={selectMode ? "#fff" : colors.primary} />
             <Text style={[s.outfitBtnText, selectMode && { color: "#fff" }]}>{selectMode ? "İptal" : "Seç"}</Text>
           </TouchableOpacity>
+          <TouchableOpacity style={s.outfitBtn} onPress={() => router.push("/saved")}>
+            <Ionicons name="bookmark-outline" size={16} color={colors.primary} />
+          </TouchableOpacity>
           <TouchableOpacity style={s.outfitBtn} onPress={() => router.push("/create-outfit")}>
             <Ionicons name="construct" size={16} color={colors.primary} />
             <Text style={s.outfitBtnText}>Oluştur</Text>

@@ -106,6 +106,45 @@ def swipe(
     return action
 
 
+@router.get("/saved")
+def saved_swipe_items(
+    user_id: str = Depends(get_current_user_id),
+    db: Session = Depends(get_db),
+):
+    """Items the user saved (swipe-down or save button), newest first."""
+    rows = (
+        db.query(SwipeAction, SwipeItem)
+        .join(SwipeItem, SwipeItem.id == SwipeAction.item_id)
+        .filter(SwipeAction.user_id == user_id, SwipeAction.action == "save")
+        .order_by(SwipeAction.created_at.desc())
+        .all()
+    )
+    items = []
+    for action, item in rows:
+        out = _item_to_out(item).model_dump()
+        out["saved_at"] = action.created_at.isoformat() if action.created_at else None
+        items.append(out)
+    return {"items": items, "total": len(items)}
+
+
+@router.delete("/saved/{item_id}", status_code=204)
+def unsave_swipe_item(
+    item_id: str,
+    user_id: str = Depends(get_current_user_id),
+    db: Session = Depends(get_db),
+):
+    """Remove an item from saved (the swipe record is deleted, so it can reappear)."""
+    action = db.query(SwipeAction).filter(
+        SwipeAction.user_id == user_id,
+        SwipeAction.item_id == item_id,
+        SwipeAction.action == "save",
+    ).first()
+    if not action:
+        raise HTTPException(404, "Saved item not found")
+    db.delete(action)
+    db.commit()
+
+
 @router.get("/stats", response_model=SwipeStatsOut)
 def swipe_stats(
     user_id: str = Depends(get_current_user_id),

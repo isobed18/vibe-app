@@ -9,6 +9,7 @@ import {
   View,
 } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
+import * as Haptics from "expo-haptics";
 import { useFocusEffect } from "expo-router";
 import {
   Gesture,
@@ -43,7 +44,7 @@ type SwipeItemType = {
   price: number | null;
 };
 
-type SwipeDirection = "left" | "right";
+type SwipeDirection = "left" | "right" | "down";
 
 function OverlayLabel({
   text,
@@ -90,8 +91,10 @@ export default function StyleSwipeScreen() {
   const [stats, setStats] = useState({ likes: 0, total: 0 });
 
   const translateX = useSharedValue(0);
+  const translateY = useSharedValue(0);
   const likeOpacity = useSharedValue(0);
   const nopeOpacity = useSharedValue(0);
+  const saveOpacity = useSharedValue(0);
 
   const fetchItems = async (reset = false) => {
     try {
@@ -133,18 +136,23 @@ export default function StyleSwipeScreen() {
 
   const resetMotion = () => {
     translateX.value = 0;
+    translateY.value = 0;
     likeOpacity.value = 0;
     nopeOpacity.value = 0;
+    saveOpacity.value = 0;
   };
 
   const onSwipeComplete = async (direction: SwipeDirection) => {
     const item = items[currentIndex];
     if (!item) return;
 
-    const action = direction === "right" ? "like" : "dislike";
+    const action = direction === "right" ? "like" : direction === "down" ? "save" : "dislike";
 
     try {
       await swipeApi.swipe(item.id, action);
+      if (action === "save") {
+        Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
+      }
       setStats((prev) => ({
         total: prev.total + 1,
         likes: action === "like" ? prev.likes + 1 : prev.likes,
@@ -164,10 +172,22 @@ export default function StyleSwipeScreen() {
   const panGesture = Gesture.Pan()
     .onUpdate((event) => {
       translateX.value = event.translationX;
+      // Downward drag = save: only when mostly vertical.
+      const vertical = event.translationY > Math.abs(event.translationX);
+      translateY.value = vertical ? event.translationY : 0;
       likeOpacity.value = interpolate(event.translationX, [0, SWIPE_THRESHOLD], [0, 1], "clamp");
       nopeOpacity.value = interpolate(event.translationX, [-SWIPE_THRESHOLD, 0], [1, 0], "clamp");
+      saveOpacity.value = vertical
+        ? interpolate(event.translationY, [0, SWIPE_THRESHOLD], [0, 1], "clamp")
+        : 0;
     })
     .onEnd((event) => {
+      const vertical = event.translationY > Math.abs(event.translationX);
+      if (vertical && event.translationY > SWIPE_THRESHOLD) {
+        translateY.value = withTiming(SCREEN_HEIGHT, { duration: 260 });
+        runOnJS(onSwipeComplete)("down");
+        return;
+      }
       if (event.translationX > SWIPE_THRESHOLD) {
         translateX.value = withTiming(SCREEN_WIDTH * 1.5, { duration: 260 });
         runOnJS(onSwipeComplete)("right");
@@ -180,15 +200,22 @@ export default function StyleSwipeScreen() {
       }
 
       translateX.value = withSpring(0);
+      translateY.value = withSpring(0);
       likeOpacity.value = withTiming(0);
       nopeOpacity.value = withTiming(0);
+      saveOpacity.value = withTiming(0);
     });
 
   const cardStyle = useAnimatedStyle(() => ({
     transform: [
       { translateX: translateX.value },
+      { translateY: translateY.value },
       { rotate: `${translateX.value / 16}deg` },
     ],
+  }));
+
+  const saveBadgeStyle = useAnimatedStyle(() => ({
+    opacity: saveOpacity.value,
   }));
 
   const nextCardStyle = useAnimatedStyle(() => {
@@ -202,10 +229,14 @@ export default function StyleSwipeScreen() {
   });
 
   const swipeByButton = (direction: SwipeDirection) => {
-    translateX.value = withTiming(
-      direction === "right" ? SCREEN_WIDTH * 1.5 : -SCREEN_WIDTH * 1.5,
-      { duration: 260 }
-    );
+    if (direction === "down") {
+      translateY.value = withTiming(SCREEN_HEIGHT, { duration: 260 });
+    } else {
+      translateX.value = withTiming(
+        direction === "right" ? SCREEN_WIDTH * 1.5 : -SCREEN_WIDTH * 1.5,
+        { duration: 260 }
+      );
+    }
     onSwipeComplete(direction);
   };
 
@@ -269,6 +300,10 @@ export default function StyleSwipeScreen() {
               opacity={likeOpacity}
               side="right"
             />
+            <Animated.View style={[s.saveBadge, saveBadgeStyle]}>
+              <Ionicons name="bookmark" size={24} color={colors.primary} />
+              <Text style={[s.overlayText, { color: colors.primary }]}>KAYDET</Text>
+            </Animated.View>
 
             <Image source={{ uri: normalizeMediaUrl(currentItem.image_url) ?? currentItem.image_url }} style={s.cardImage} />
 
@@ -310,6 +345,15 @@ export default function StyleSwipeScreen() {
 
         <TouchableOpacity
           accessibilityRole="button"
+          accessibilityLabel="Kaydet"
+          style={[s.actionButton, s.saveActionButton, { borderColor: colors.primary }]}
+          onPress={() => swipeByButton("down")}
+        >
+          <Ionicons name="bookmark-outline" size={26} color={colors.primary} />
+        </TouchableOpacity>
+
+        <TouchableOpacity
+          accessibilityRole="button"
           accessibilityLabel="Yes"
           style={[s.actionButton, { borderColor: colors.success }]}
           onPress={() => swipeByButton("right")}
@@ -318,7 +362,7 @@ export default function StyleSwipeScreen() {
         </TouchableOpacity>
       </View>
 
-      <Text style={s.remainingText}>{remaining} styles left</Text>
+      <Text style={s.remainingText}>{remaining} styles left · aşağı kaydır = kaydet</Text>
     </GestureHandlerRootView>
   );
 }
@@ -459,6 +503,26 @@ const getStyles = (colors: any) => StyleSheet.create({
     fontSize: 22,
     fontWeight: "900",
     letterSpacing: 0,
+  },
+  saveBadge: {
+    position: "absolute",
+    bottom: 110,
+    alignSelf: "center",
+    zIndex: 10,
+    paddingHorizontal: 14,
+    paddingVertical: 8,
+    borderRadius: 8,
+    borderWidth: 3,
+    borderColor: colors.primary,
+    backgroundColor: "rgba(0,0,0,0.62)",
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
+  },
+  saveActionButton: {
+    width: 52,
+    height: 52,
+    borderRadius: 26,
   },
   actions: {
     flexDirection: "row",

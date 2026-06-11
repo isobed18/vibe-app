@@ -125,12 +125,20 @@ export default function CreateOutfitScreen() {
     setBusySlot(null);
   };
 
+  const splitChosen = () => {
+    const wardrobeIds = chosen.filter((c) => c.source !== "catalog").map((c) => c.id);
+    const catalogItems = chosen
+      .filter((c) => c.source === "catalog")
+      .map((c) => ({ item_id: c.id, image_url: c.image_url, category: c.label, name: c.name }));
+    return { wardrobeIds, catalogItems };
+  };
+
   const getScore = async () => {
     if (chosen.length < 2) { Alert.alert("En az 2 parça", "Uyum skoru için kombinde en az 2 parça olmalı."); return; }
-    if (chosen.some((c) => c.source === "catalog")) { Alert.alert("Katalog parçası var", "Uyum skoru şimdilik sadece dolabındaki parçalarla hesaplanır."); return; }
     setScoring(true);
     try {
-      const { data } = await wardrobeApi.scoreOutfit(chosen.map((c) => c.id));
+      const { wardrobeIds, catalogItems } = splitChosen();
+      const { data } = await wardrobeApi.scoreOutfit(wardrobeIds, catalogItems);
       setScore(data.score ?? null);
       setScoreBreakdown(data);
     } catch { Alert.alert("Hata", "Skor alınamadı."); }
@@ -139,11 +147,13 @@ export default function CreateOutfitScreen() {
 
   const save = async () => {
     if (chosen.length < 2) { Alert.alert("En az 2 parça", "Kaydetmek için kombinde en az 2 parça olmalı."); return; }
-    if (chosen.some((c) => c.source === "catalog")) { Alert.alert("Katalog parçası var", "Kaydetmek için katalog parçasını önce gardırobuna eklemelisin."); return; }
     setSaving(true);
     try {
-      await wardrobeApi.saveOutfit(chosen.map((c) => c.id), name || undefined);
-      Alert.alert("Kaydedildi ✨", "Kombinin kaydedildi.", [{ text: "Tamam", onPress: () => router.back() }]);
+      const { wardrobeIds, catalogItems } = splitChosen();
+      await wardrobeApi.saveOutfit(wardrobeIds, name || undefined, catalogItems);
+      Alert.alert("Kaydedildi ✨", "Kombinin kaydedildi. Kaydedilenler bölümünden ulaşabilirsin.", [
+        { text: "Tamam", onPress: () => router.back() },
+      ]);
     } catch { Alert.alert("Hata", "Kombin kaydedilemedi."); }
     setSaving(false);
   };

@@ -1485,9 +1485,57 @@ def recommend_from_polyvore(
 
 
 # ── Create / score / save user-composed outfits ───────────────────────────────
-class OutfitItemsBody(_BaseModel):
-    item_ids: list[str]
+class CatalogItemRef(_BaseModel):
+    """A Polyvore catalog piece included in an outfit without importing it."""
+    item_id: str
+    image_url: Optional[str] = None
+    category: Optional[str] = None
     name: Optional[str] = None
+
+
+class OutfitItemsBody(_BaseModel):
+    item_ids: list[str] = []
+    catalog_items: list[CatalogItemRef] = []
+    name: Optional[str] = None
+
+
+def _catalog_image_b64(image_url: Optional[str]) -> Optional[str]:
+    """Read a served catalog image (/ai/polyvore-images/...) from local data dir."""
+    import base64
+    if not image_url or "/ai/polyvore-images/" not in image_url:
+        return None
+    rel = image_url.split("/ai/polyvore-images/", 1)[-1]
+    for root in (Path("data/polyvore_swipe"), Path("/app/data/polyvore_swipe")):
+        path = root / rel
+        if path.exists():
+            try:
+                return base64.b64encode(path.read_bytes()).decode("utf-8")
+            except Exception:
+                return None
+    return None
+
+
+def _catalog_ot_payload(catalog_items: list[CatalogItemRef]) -> list[dict]:
+    out = []
+    for c in catalog_items:
+        b64 = _catalog_image_b64(c.image_url)
+        if not b64:
+            continue
+        out.append({"id": f"catalog:{c.item_id}", "category": c.category or "",
+                    "image_b64": b64, "description": c.name or c.category or ""})
+    return out
+
+
+def _catalog_item_payload(c: dict) -> dict:
+    return {
+        "id": f"catalog:{c.get('item_id')}",
+        "label": c.get("category") or "catalog",
+        "name": c.get("name") or c.get("category") or "Katalog parçası",
+        "image_url": c.get("image_url"),
+        "display_image_url": c.get("image_url"),
+        "model_image_url": c.get("image_url"),
+        "source": "catalog",
+    }
 
 
 def _gather_ot_items(user_id: str, item_ids: list[str], db: Session) -> list[dict]:
@@ -1591,16 +1639,20 @@ def score_outfit_endpoint(
     user_id: str = Depends(get_current_user_id),
     db: Session = Depends(get_db),
 ):
-    """Compatibility score [0,1] for a user-composed outfit (Outfit Transformer CP)."""
-    if len(body.item_ids) < 2:
+    """Compatibility score [0,1] for a user-composed outfit (Outfit Transformer CP).
+
+    Catalog pieces count too — the OT model only needs images, so a mixed
+    wardrobe+catalog outfit is scored exactly the same way.
+    """
+    if len(body.item_ids) + len(body.catalog_items) < 2:
         raise HTTPException(400, "Skor için en az 2 parça gerekli.")
     all_rows = _fetch_user_wardrobe(user_id)
     by_id = {item.id: item for item in all_rows}
     rows = [by_id[item_id] for item_id in body.item_ids if item_id in by_id]
-    if len(rows) < 2:
+    if len(rows) < len(body.item_ids):
         raise HTTPException(404, "Selected wardrobe items were not found.")
     user_gender = _fetch_user_gender(user_id)
-    payload_items = _gather_ot_items(user_id, body.item_ids, db)
+    payload_items = _gather_ot_items(user_id, body.item_ids, db) + _catalog_ot_payload(body.catalog_items)
     if len(payload_items) < 2:
         _, _, _, combined = _fallback_combo_scores(rows)
         return merge_ranking_v2({
@@ -1631,32 +1683,38 @@ def save_outfit(
     user_id: str = Depends(get_current_user_id),
     db: Session = Depends(get_db),
 ):
-    """Save a user-composed outfit; computes + stores its compatibility score."""
-    if len(body.item_ids) < 2:
+    """Save a user-composed outfit (wardrobe and/or catalog pieces) with its score."""
+    if len(body.item_ids) + len(body.catalog_items) < 2:
         raise HTTPException(400, "Kombin için en az 2 parça gerekli.")
     score = None
     try:
         all_rows = _fetch_user_wardrobe(user_id)
         by_id = {item.id: item for item in all_rows}
         rows = [by_id[item_id] for item_id in body.item_ids if item_id in by_id]
-        payload_items = _gather_ot_items(user_id, body.item_ids, db)
+        payload_items = _gather_ot_items(user_id, body.item_ids, db) + _catalog_ot_payload(body.catalog_items)
         if len(payload_items) >= 2:
             raw_score = _ot_helper_post("/wardrobe/ot/score", {"items": payload_items}).get("score")
-            score = ranking_v2_breakdown(
-                rows,
-                ot_score=raw_score,
-                user_gender=_fetch_user_gender(user_id),
-            )["score"]
+            if rows:
+                score = ranking_v2_breakdown(
+                    rows,
+                    ot_score=raw_score,
+                    user_gender=_fetch_user_gender(user_id),
+                )["score"]
+            else:
+                score = raw_score
     except Exception:
         pass  # save even if scoring fails
     outfit = SavedOutfit(
-        user_id=user_id, name=body.name, item_ids=json.dumps(body.item_ids), score=score,
+        user_id=user_id, name=body.name, item_ids=json.dumps(body.item_ids),
+        catalog_items=json.dumps([c.model_dump() for c in body.catalog_items]) if body.catalog_items else None,
+        score=score,
     )
     db.add(outfit)
     db.commit()
     db.refresh(outfit)
     return {"id": outfit.id, "score": outfit.score, "name": outfit.name,
-            "item_ids": body.item_ids}
+            "item_ids": body.item_ids,
+            "catalog_items": [c.model_dump() for c in body.catalog_items]}
 
 
 @router.get("/outfits")
@@ -1671,13 +1729,15 @@ def list_saved_outfits(
     results = []
     for o in outfits:
         ids = json.loads(o.item_ids) if o.item_ids else []
+        catalog = json.loads(o.catalog_items) if o.catalog_items else []
+        items = [
+            {**_wardrobe_item_payload(all_items[iid]), "source": "wardrobe"}
+            for iid in ids if iid in all_items
+        ] + [_catalog_item_payload(c) for c in catalog]
         results.append({
             "id": o.id, "name": o.name, "score": o.score,
             "created_at": o.created_at.isoformat() if o.created_at else None,
-            "items": [
-                _wardrobe_item_payload(all_items[iid])
-                for iid in ids if iid in all_items
-            ],
+            "items": items,
         })
     return {"outfits": results, "total": len(results)}
 
