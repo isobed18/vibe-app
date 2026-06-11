@@ -19,12 +19,14 @@ import {
 import { useFocusEffect, router } from "expo-router";
 import { VideoView, useVideoPlayer } from "expo-video";
 import * as Haptics from "expo-haptics";
+import { Ionicons } from "@expo/vector-icons";
 import { COLORS, normalizeMediaUrl } from "../../src/constants/config";
-import { battlesApi, ratingsApi } from "../../src/services/api";
+import { battlesApi, leaderboardApi, ratingsApi } from "../../src/services/api";
 import { useLeagueSocket } from "../../src/context/SocketContext";
 import { useSettings } from "../../src/context/SettingsContext";
 import { useAuth } from "../../src/context/AuthContext";
 import { useCelebration } from "../../src/context/CelebrationContext";
+import { RankAvatar, rankLabel } from "../../src/components/RankAvatar";
 
 const { width: SW } = Dimensions.get("window");
 
@@ -61,6 +63,7 @@ type Battle = {
 function AutoVideo({ uri }: { uri: string }) {
   const { colors } = useSettings();
   const styles = getStyles(colors);
+  const [muted, setMuted] = useState(true);
   const player = useVideoPlayer(uri, (p) => {
     p.loop = true;
     p.muted = true;
@@ -70,7 +73,18 @@ function AutoVideo({ uri }: { uri: string }) {
     player.play();
   }, [player]);
 
-  return <VideoView player={player} style={styles.video} contentFit="cover" />;
+  useEffect(() => {
+    player.muted = muted;
+  }, [muted, player]);
+
+  return (
+    <View style={styles.video}>
+      <VideoView player={player} style={styles.video} contentFit="cover" />
+      <TouchableOpacity style={styles.soundBtn} onPress={() => setMuted((m) => !m)} hitSlop={8}>
+        <Ionicons name={muted ? "volume-mute" : "volume-high"} size={16} color="#fff" />
+      </TouchableOpacity>
+    </View>
+  );
 }
 
 // ── Star Rating ────────────────────────────────────────────────────────────
@@ -187,8 +201,6 @@ function PostCard({
 
 // ── Battle Card Component ──────────────────────────────────────────────────
 
-import { Ionicons } from "@expo/vector-icons";
-
 function BattleCard({
   battle,
   onRated,
@@ -273,6 +285,7 @@ export default function BattleFeedScreen() {
   const [page, setPage] = useState(1);
   const [hasMore, setHasMore] = useState(true);
   const [showMatchFound, setShowMatchFound] = useState(false);
+  const [globalRank, setGlobalRank] = useState<number | null>(null);
 
   // Subscribe to live matchup resolution events
   const { lastEvent } = useLeagueSocket("all");
@@ -284,7 +297,7 @@ export default function BattleFeedScreen() {
       try {
         const limit = 10;
         const { data } = await battlesApi.feed({ page: pageNum, limit });
-        const items: Battle[] = data.matchups ?? [];
+        const items: Battle[] = Array.isArray(data) ? data : (data.matchups ?? []);
 
         if (isRefresh || pageNum === 1) {
           setBattles(items);
@@ -309,10 +322,20 @@ export default function BattleFeedScreen() {
     []
   );
 
+  const loadRank = useCallback(async () => {
+    try {
+      const { data } = await leaderboardApi.top("rank_points", 20);
+      setGlobalRank(data.me?.rank ?? null);
+    } catch {
+      setGlobalRank(null);
+    }
+  }, []);
+
   useFocusEffect(
     useCallback(() => {
       loadBattles(1, true);
-    }, [loadBattles])
+      loadRank();
+    }, [loadBattles, loadRank])
   );
 
   // Listen to live ws events (auto-refresh if my resolved battle or matching occurred)
@@ -385,7 +408,36 @@ export default function BattleFeedScreen() {
       >
         <View style={styles.header}>
           <Text style={styles.headerTitle}>Battle Arena</Text>
-          <Text style={styles.headerSub}>Aktif moda savaşları ve oylamalar</Text>
+          <Text style={styles.headerSub}>Ranked matchups, custom challenges and live voting</Text>
+          {user && (
+            <View style={styles.rankPanel}>
+              <RankAvatar
+                tier={user.rank_tier}
+                avatarUrl={user.avatar_url}
+                username={user.username}
+                size={104}
+                animated
+              />
+              <View style={{ flex: 1 }}>
+                <Text style={styles.rankTitle}>{rankLabel(user.rank_tier)}</Text>
+                <Text style={styles.rankSub}>{user.rank_points} RP · Global #{globalRank ?? "-"}</Text>
+                <View style={styles.rankStats}>
+                  <View style={styles.rankStat}>
+                    <Text style={styles.rankStatValue}>{user.battle_wins ?? 0}</Text>
+                    <Text style={styles.rankStatLabel}>Wins</Text>
+                  </View>
+                  <View style={styles.rankStat}>
+                    <Text style={styles.rankStatValue}>{user.battle_streak ?? 0}</Text>
+                    <Text style={styles.rankStatLabel}>Streak</Text>
+                  </View>
+                  <View style={styles.rankStat}>
+                    <Text style={styles.rankStatValue}>{user.weekly_battle_wins ?? 0}</Text>
+                    <Text style={styles.rankStatLabel}>Weekly</Text>
+                  </View>
+                </View>
+              </View>
+            </View>
+          )}
         </View>
 
         {battles.length === 0 && (
@@ -426,6 +478,31 @@ const getStyles = (colors: any) => StyleSheet.create({
   header: { padding: 20, paddingTop: 60 },
   headerTitle: { fontSize: 24, fontWeight: "800", color: colors.text },
   headerSub: { fontSize: 13, color: colors.textMuted, marginTop: 4 },
+  rankPanel: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 12,
+    backgroundColor: colors.surface,
+    borderRadius: 16,
+    padding: 12,
+    marginTop: 16,
+    borderWidth: 1,
+    borderColor: colors.border,
+  },
+  rankTitle: { color: colors.text, fontSize: 20, fontWeight: "900" },
+  rankSub: { color: colors.textMuted, fontSize: 13, marginTop: 2, fontWeight: "700" },
+  rankStats: { flexDirection: "row", gap: 8, marginTop: 10 },
+  rankStat: {
+    flex: 1,
+    backgroundColor: colors.card,
+    borderRadius: 10,
+    paddingVertical: 8,
+    alignItems: "center",
+    borderWidth: 1,
+    borderColor: colors.border,
+  },
+  rankStatValue: { color: colors.text, fontWeight: "900", fontSize: 16 },
+  rankStatLabel: { color: colors.textMuted, fontSize: 10, fontWeight: "700", marginTop: 2 },
 
   // Battle card
   battleCard: {
@@ -463,6 +540,19 @@ const getStyles = (colors: any) => StyleSheet.create({
   loserCard: { opacity: 0.6 },
   videoWrap: { height: 240, position: "relative" },
   video: { width: "100%", height: "100%" },
+  soundBtn: {
+    position: "absolute",
+    top: 8,
+    left: 8,
+    width: 32,
+    height: 32,
+    borderRadius: 16,
+    alignItems: "center",
+    justifyContent: "center",
+    backgroundColor: "rgba(0,0,0,0.45)",
+    borderWidth: 1,
+    borderColor: "rgba(255,255,255,0.2)",
+  },
   videoPlaceholder: {
     width: "100%",
     height: "100%",

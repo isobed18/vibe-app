@@ -2,7 +2,7 @@ import React, { createContext, useContext, useEffect, useState } from "react";
 import * as SecureStore from "expo-secure-store";
 import { authApi, isAuthExpiredError } from "../services/api";
 
-export type RankTier = "iron" | "bronze" | "silver" | "gold" | "platinum" | "diamond";
+export type RankTier = "iron" | "bronze" | "silver" | "gold" | "platinum" | "diamond" | "master" | "grandmaster";
 
 export type User = {
   id: string;
@@ -23,6 +23,8 @@ export type User = {
   longest_post_streak?: number;
   battle_streak?: number;
   longest_battle_streak?: number;
+  battle_wins?: number;
+  weekly_battle_wins?: number;
   gender?: "male" | "female" | null;
   is_admin: boolean;
 };

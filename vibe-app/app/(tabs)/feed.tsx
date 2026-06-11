@@ -48,6 +48,7 @@ type Comment = {
 function AutoVideo({ uri }: { uri: string }) {
   const { colors } = useSettings();
   const pc = getStylesPc(colors);
+  const [muted, setMuted] = useState(true);
   const player = useVideoPlayer(uri, (p) => {
     p.loop = true;
     p.muted = true;
@@ -57,13 +58,22 @@ function AutoVideo({ uri }: { uri: string }) {
     player.play();
   }, [player]);
 
+  useEffect(() => {
+    player.muted = muted;
+  }, [muted, player]);
+
   return (
-    <VideoView
-      player={player}
-      style={pc.video}
-      contentFit="cover"
-      nativeControls={false}
-    />
+    <View style={pc.video}>
+      <VideoView
+        player={player}
+        style={pc.video}
+        contentFit="cover"
+        nativeControls={false}
+      />
+      <TouchableOpacity style={pc.soundBtn} onPress={() => setMuted((m) => !m)} hitSlop={8}>
+        <Ionicons name={muted ? "volume-mute" : "volume-high"} size={18} color="#fff" />
+      </TouchableOpacity>
+    </View>
   );
 }
 
@@ -865,6 +875,19 @@ const getStylesFbc = (colors: any, cardHeight = SCREEN_HEIGHT) => StyleSheet.cre
 const getStylesPc = (colors: any, cardHeight = SCREEN_HEIGHT) => StyleSheet.create({
   container: { height: cardHeight, backgroundColor: "#000" },
   video: { ...StyleSheet.absoluteFillObject },
+  soundBtn: {
+    position: "absolute",
+    top: 72,
+    right: 16,
+    width: 36,
+    height: 36,
+    borderRadius: 18,
+    alignItems: "center",
+    justifyContent: "center",
+    backgroundColor: "rgba(0,0,0,0.45)",
+    borderWidth: 1,
+    borderColor: "rgba(255,255,255,0.2)",
+  },
   videoPlaceholder: {
     ...StyleSheet.absoluteFillObject,
     backgroundColor: "#050505",

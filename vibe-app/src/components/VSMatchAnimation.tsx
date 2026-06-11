@@ -15,6 +15,7 @@ import * as Haptics from "expo-haptics";
 import { Ionicons } from "@expo/vector-icons";
 import { COLORS, normalizeMediaUrl } from "../constants/config";
 import { battlesApi } from "../services/api";
+import { RankAvatar, rankLabel } from "./RankAvatar";
 
 const { width: SW, height: SH } = Dimensions.get("window");
 
@@ -151,22 +152,28 @@ export default function VSMatchAnimation({
             <View style={s.introOverlay}>
               {/* Left Side: Challenger */}
               <Animated.View style={[s.sideCard, { transform: [{ translateX: leftAnim }] }]}>
-                <View style={s.avatarBig}>
-                  <Text style={s.avatarBigText}>
-                    {challenger?.username?.[0]?.toUpperCase() ?? "?"}
-                  </Text>
-                </View>
+                <RankAvatar
+                  tier={challenger?.rank_tier}
+                  avatarUrl={challenger?.avatar_url}
+                  username={challenger?.username}
+                  size={132}
+                  animated
+                />
                 <Text style={s.usernameBig}>@{challenger?.username ?? "Oyuncu 1"}</Text>
+                <Text style={s.rankTiny}>{rankLabel(challenger?.rank_tier)}</Text>
               </Animated.View>
 
               {/* Right Side: Opponent */}
               <Animated.View style={[s.sideCard, { transform: [{ translateX: rightAnim }] }]}>
-                <View style={[s.avatarBig, { backgroundColor: COLORS.accent }]}>
-                  <Text style={s.avatarBigText}>
-                    {opponent?.username?.[0]?.toUpperCase() ?? "?"}
-                  </Text>
-                </View>
+                <RankAvatar
+                  tier={opponent?.rank_tier}
+                  avatarUrl={opponent?.avatar_url}
+                  username={opponent?.username}
+                  size={132}
+                  animated
+                />
                 <Text style={s.usernameBig}>@{opponent?.username ?? "Oyuncu 2"}</Text>
+                <Text style={s.rankTiny}>{rankLabel(opponent?.rank_tier)}</Text>
               </Animated.View>
             </View>
 
@@ -304,6 +311,16 @@ const s = StyleSheet.create({
     paddingVertical: 4,
     paddingHorizontal: 10,
     borderRadius: 12,
+  },
+  rankTiny: {
+    color: "rgba(255,255,255,0.86)",
+    fontSize: 12,
+    fontWeight: "900",
+    marginTop: 6,
+    backgroundColor: "rgba(0,0,0,0.45)",
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+    borderRadius: 999,
   },
   vsCircle: {
     position: "absolute",
