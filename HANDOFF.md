@@ -1,12 +1,34 @@
 # HANDOFF.md
 
 ## Current State
-- **Branch**: `feature/wardrobe-composer-ux`
-- **Base**: current `main` after PR #43.
-- **Focus**: Wardrobe UX/product fixes are implemented locally. Photo-only wardrobe metadata uses FashionCLIP zero-shot category classification before Gemma VLM annotation. `gemma4:12b` is installed locally, but all local runtime processes were stopped after verification so Yusuf can restart cleanly for manual testing.
-- **Scope**: Wardrobe frontend, user-service wardrobe metadata, and ai-service wardrobe source behavior only. Virtual try-on is still deferred.
-- **PR**: Opened as https://github.com/isobed18/vibe-app/pull/57.
-- **GitHub audit on 2026-06-11**: branch pushed to `origin/feature/wardrobe-composer-ux` and PR #57 opened against `main`. Old remote wardrobe branches were pruned after merge/cleanup.
+- **Branch**: `fix/dependabot-remaining-bumps`
+- **Base**: current `main` after wardrobe PR #57 and Dependabot PRs #44-#47 were merged.
+- **Focus**: cleaning up the remaining Dependabot dependency PRs by applying their non-conflicting version bumps on a fresh branch from current main.
+- **Scope**: requirements-only dependency maintenance across ai/content/league/user services. No application behavior changes.
+- **PR**: pending for `fix/dependabot-remaining-bumps`.
+- **GitHub audit on 2026-06-11**: PR #57 is merged. Dependabot PRs #44-#47 were squash-merged directly because they were clean and CI-green. PR #48 conflicted after #45, so remaining PRs #48-#56 are being superseded by this manual combined dependency branch.
+
+## Dependabot Cleanup 2026-06-11
+- Merged clean Dependabot PRs:
+  - #44 `gitleaks/gitleaks-action@v2 -> v3`
+  - #45 league-service `uvicorn[standard] 0.30.6 -> 0.48.0`
+  - #46 content-service `starlette 1.0.1 -> 1.2.1`
+  - #47 ai-service `numpy >=1.24.0 -> >=2.4.6`
+- Applied remaining bumps manually on `fix/dependabot-remaining-bumps`:
+  - ai-service `python-multipart 0.0.29 -> 0.0.30`
+  - ai-service `boto3 1.34.11 -> 1.43.20`
+  - content-service `uvicorn[standard] 0.30.6 -> 0.48.0`
+  - content-service `python-multipart 0.0.29 -> 0.0.30`
+  - league-service `starlette 1.0.1 -> 1.2.1`
+  - league-service `httpx 0.27.2 -> 0.28.1`
+  - user-service `starlette 1.0.1 -> 1.2.1`
+  - user-service `bcrypt 4.2.0 -> 5.0.0`
+  - user-service `python-multipart 0.0.29 -> 0.0.30`
+- Local verification:
+  - `ruff check services/user-service/user_svc/ services/content-service/content_svc/ services/league-service/league_svc/ services/ai-service/ai_svc/ services/user-service/main.py services/content-service/main.py services/league-service/main.py services/ai-service/main.py --select E,F,W --ignore E501` -> passed.
+  - `docker compose up -d --build` -> passed; services healthy.
+  - `pytest tests/test_gateway_routes.py tests/test_auth_flow.py tests/test_battle_flow.py tests/test_production.py tests/test_wardrobe_ranking.py -v --tb=short` -> `80 passed`.
+  - `python -m pip_audit -r ...` for all four service requirements files -> no known vulnerabilities.
 
 ## Completed In This Branch
 1. Original vs processed image split:
