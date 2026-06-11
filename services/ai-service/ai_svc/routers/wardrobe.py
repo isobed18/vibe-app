@@ -388,11 +388,17 @@ def _fallback_outfit_suggestions(
     top_k: int,
     rejected: Optional[set[str]] = None,
     target_style: Optional[str] = None,
-    fixed_item_id: Optional[str] = None,
+    fixed_item_id: Optional[str | list[str]] = None,
 ) -> list[dict]:
     """Build testable outfit suggestions from labels + VLM style tags."""
     if len(items) < 2:
         return []
+
+    fixed_ids = set()
+    if isinstance(fixed_item_id, str):
+        fixed_ids = {fixed_item_id}
+    elif fixed_item_id:
+        fixed_ids = set(fixed_item_id)
 
     rejected = rejected or set()
     seen: set[str] = set()
@@ -416,7 +422,7 @@ def _fallback_outfit_suggestions(
             ids = [item.id for item in combo]
             if len(set(ids)) != len(ids):
                 continue
-            if fixed_item_id and fixed_item_id not in ids:
+            if fixed_ids and not fixed_ids <= set(ids):
                 continue
             outfit_hash = _outfit_hash(ids)
             if outfit_hash in seen or outfit_hash in rejected:
@@ -468,15 +474,16 @@ def _fallback_fill_slot_suggestions(
 
 
 def _fetch_user_wardrobe(user_id: str) -> list[WardrobeItemInfo]:
-    import httpx
     import base64
     import os
     import numpy as np
 
+    from ai_svc.core.http_client import resilient_get
+
     user_svc_url = os.environ.get("USER_SERVICE_URL", "http://user-service:8001")
     request_id = str(uuid.uuid4())
     try:
-        resp = httpx.get(
+        resp = resilient_get(
             f"{user_svc_url}/users/wardrobe/internal/items/{user_id}",
             headers={"X-Request-ID": request_id},
             timeout=10.0,
@@ -1161,11 +1168,12 @@ def _ot_items_payload(user_id: str, items: list) -> list[dict]:
 
 
 def _ot_helper_post(endpoint: str, payload: dict) -> dict:
-    import httpx
+    from ai_svc.core.http_client import resilient_post
+
     helper = os.environ.get("WARDROBE_HELPER_URL", "http://host.docker.internal:8010")
     request_id = str(uuid.uuid4())
     try:
-        resp = httpx.post(
+        resp = resilient_post(
             f"{helper}{endpoint}",
             json=payload,
             headers={"X-Request-ID": request_id},
@@ -1183,28 +1191,32 @@ def _ot_helper_post(endpoint: str, payload: dict) -> dict:
 def recommend_outfits_ot(
     top_k: int = Query(5, ge=1, le=20),
     item_id: Optional[str] = Query(None, description="if set, only outfits that INCLUDE this item"),
+    item_ids: Optional[str] = Query(None, description="comma-separated; outfits must include ALL of these"),
     target_style: Optional[str] = Query(None, description="optional style tag to bias ranking"),
     user_id: str = Depends(get_current_user_id),
     db: Session = Depends(get_db),
 ):
     """
     Recommend the best whole outfits assembled from the user's OWN wardrobe,
-    ranked by the Outfit Transformer's compatibility score. If `item_id` is set,
-    every returned outfit is guaranteed to include that item.
+    ranked by the Outfit Transformer's compatibility score. If `item_id` /
+    `item_ids` are set, every returned outfit is guaranteed to include them.
     """
+    pinned = [s.strip() for s in (item_ids or item_id or "").split(",") if s.strip()]
     items = _fetch_user_wardrobe(user_id)
     user_gender = _fetch_user_gender(user_id)
     result_limit = min(top_k, 3)
     if len(items) < 2:
         raise HTTPException(400, "Öneri için dolabınızda en az 2 ürün olmalı.")
-    if item_id and not any(i.id == item_id for i in items):
+    wardrobe_ids = {i.id for i in items}
+    if pinned and not set(pinned) <= wardrobe_ids:
         raise HTTPException(404, "Ürün dolabınızda bulunamadı.")
     t0 = time.perf_counter()
     payload = {"items": _ot_items_payload(user_id, items), "top_k": max(result_limit, 3)}
-    if item_id:
-        payload["fixed_item_id"] = item_id
+    if pinned:
+        payload["fixed_item_id"] = pinned[0]
+        payload["fixed_item_ids"] = pinned
     if len(payload["items"]) < 2:
-        fallback = _fallback_outfit_suggestions(items, top_k=result_limit, fixed_item_id=item_id, target_style=target_style)
+        fallback = _fallback_outfit_suggestions(items, top_k=result_limit, fixed_item_id=pinned or None, target_style=target_style)
         if fallback:
             return {
                 "recommendations": fallback,
@@ -1218,7 +1230,7 @@ def recommend_outfits_ot(
     try:
         data = _ot_helper_post("/wardrobe/ot/recommend", payload)
     except HTTPException as exc:
-        fallback = _fallback_outfit_suggestions(items, top_k=result_limit, fixed_item_id=item_id, target_style=target_style)
+        fallback = _fallback_outfit_suggestions(items, top_k=result_limit, fixed_item_id=pinned or None, target_style=target_style)
         if fallback:
             return {
                 "recommendations": fallback,
@@ -1235,7 +1247,7 @@ def recommend_outfits_ot(
     results = []
     for r in data.get("results", []):
         combo = [by_id[iid] for iid in r.get("item_ids", []) if iid in by_id]
-        if item_id and not any(item.id == item_id for item in combo):
+        if pinned and not set(pinned) <= {item.id for item in combo}:
             continue
         if len(combo) < 2:
             continue
@@ -1250,8 +1262,8 @@ def recommend_outfits_ot(
             backend=r.get("backend") or model_backend))
     results.sort(key=lambda item: item["score"], reverse=True)
     results = results[:result_limit]
-    if not results and item_id:
-        fallback = _fallback_outfit_suggestions(items, top_k=result_limit, fixed_item_id=item_id, target_style=target_style)
+    if not results and pinned:
+        fallback = _fallback_outfit_suggestions(items, top_k=result_limit, fixed_item_id=pinned, target_style=target_style)
         if fallback:
             return {
                 "recommendations": fallback,
@@ -1266,25 +1278,50 @@ def recommend_outfits_ot(
             "elapsed_ms": data.get("elapsed_ms")}
 
 
+def _covered_slots(seed_slots: set[str]) -> set[str]:
+    """Slots already covered by the seed outfit (an all-body item covers top+bottom)."""
+    covered = set(seed_slots)
+    if "all-body" in covered:
+        covered |= {"tops", "bottoms"}
+    if covered & {"tops", "bottoms"}:
+        covered.add("all-body")
+    return covered
+
+
 @router.get("/recommend/complete")
 def complete_outfit_ot(
-    item_id: str = Query(...),
+    item_id: Optional[str] = Query(None, description="single seed item (legacy)"),
+    item_ids: Optional[str] = Query(None, description="comma-separated seed item ids"),
     top_k: int = Query(5, ge=1, le=20),
     user_id: str = Depends(get_current_user_id),
     db: Session = Depends(get_db),
 ):
     """
-    Given one seed item, rank the user's other wardrobe items by how well they
-    complement it (Outfit Transformer complementary-item retrieval).
+    Given one or more seed items, rank the user's other wardrobe items by how
+    well they complement the partial outfit (Outfit Transformer CIR). Candidates
+    from classes the seed already covers are excluded — the goal is to find the
+    MISSING pieces, not an alternative to a selected one.
     """
+    from ai_svc.core.outfit_transformer_engine import normalize_category
+
+    seed_ids = [s.strip() for s in (item_ids or item_id or "").split(",") if s.strip()]
+    if not seed_ids:
+        raise HTTPException(400, "En az bir ürün seçmelisin.")
     items = _fetch_user_wardrobe(user_id)
     by_id = {i.id: i for i in items}
-    if item_id not in by_id:
+    missing = [sid for sid in seed_ids if sid not in by_id]
+    if missing:
         raise HTTPException(404, "Ürün dolabınızda bulunamadı.")
-    seed = [by_id[item_id]]
-    cands = [i for i in items if i.id != item_id]
+    seed = [by_id[sid] for sid in seed_ids]
+
+    seed_slots = {normalize_category(s.label) for s in seed}
+    covered = _covered_slots(seed_slots)
+    cands = [
+        i for i in items
+        if i.id not in seed_ids and normalize_category(i.label) not in covered
+    ]
     if not cands:
-        raise HTTPException(400, "Tamamlamak için başka ürün yok.")
+        raise HTTPException(400, "Seçili parçaların dışındaki sınıflarda tamamlayıcı ürün yok.")
 
     payload = {
         "seed_items": _ot_items_payload(user_id, seed),
@@ -1296,15 +1333,28 @@ def complete_outfit_ot(
         raise HTTPException(400, "Ürün görselleri okunamadı.")
     data = _ot_helper_post("/wardrobe/ot/complete", payload)
 
-    results = [
-        {"score": r.get("score"),
-         "model_backend": r.get("backend") or data.get("backend"),
-         "item": _wardrobe_item_payload(by_id[r["item_id"]])}
-        for r in data.get("results", []) if r.get("item_id") in by_id
-    ]
+    results = []
+    complements_by_category: dict[str, list[dict]] = {}
+    for r in data.get("results", []):
+        if r.get("item_id") not in by_id:
+            continue
+        item = by_id[r["item_id"]]
+        slot = normalize_category(item.label)
+        entry = {
+            "score": r.get("score"),
+            "slot": slot,
+            "model_backend": r.get("backend") or data.get("backend"),
+            "item": _wardrobe_item_payload(item),
+        }
+        results.append(entry)
+        complements_by_category.setdefault(slot, []).append(entry)
+
     return {
-        "seed_item_id": item_id,
+        "seed_item_id": seed_ids[0],
+        "seed_item_ids": seed_ids,
+        "seed_categories": sorted(seed_slots),
         "complements": results,
+        "complements_by_category": complements_by_category,
         "backend": "ranking_v2",
         "model_backend": data.get("backend") or "unknown",
         "elapsed_ms": data.get("elapsed_ms"),
@@ -1312,11 +1362,11 @@ def complete_outfit_ot(
 
 
 def _fetch_user_gender(user_id: str) -> Optional[str]:
-    import httpx
     from ai_svc.config import USER_SERVICE_URL
+    from ai_svc.core.http_client import resilient_get
     request_id = str(uuid.uuid4())
     try:
-        r = httpx.get(
+        r = resilient_get(
             f"{USER_SERVICE_URL}/internal/users",
             params={"ids": user_id},
             headers={"X-Request-ID": request_id},
@@ -1334,17 +1384,38 @@ def recommend_from_polyvore(
     item_ids: str = Query(..., description="comma-separated wardrobe item ids to seed the outfit"),
     target_category: str = Query("", description="desired slot for the suggestion (optional)"),
     top_k: int = Query(8, ge=1, le=24),
+    top_k_per_category: int = Query(3, ge=1, le=8),
     user_id: str = Depends(get_current_user_id),
     db: Session = Depends(get_db),
 ):
     """
     Complete the user's partial outfit using the FULL Polyvore catalog (Outfit
     Transformer CIR), gender-filtered. The seed is one or more of the user's own
-    wardrobe items; results are catalog items that best complement them.
+    wardrobe items.
+
+    Without `target_category`, retrieval is taxonomy-aware: the catalog is queried
+    once per taxonomy slot (tops/bottoms/outerwear/shoes/bags/accessories/all-body),
+    skipping the classes the seed items already cover, so every missing class gets
+    its own ranked shelf instead of one class dominating the global top-K.
+    With `target_category`, only that slot is searched (legacy single-slot mode).
     """
+    from ai_svc.core.cache import get_json, make_key, set_json
+    from ai_svc.core.outfit_transformer_engine import normalize_category
+
     seed_ids = [s.strip() for s in item_ids.split(",") if s.strip()]
     if not seed_ids:
         raise HTTPException(400, "En az bir ürün seçmelisin.")
+
+    # The Polyvore catalog index is static, so identical queries are perfect
+    # cache hits — shared across replicas when Redis is configured.
+    cache_key = make_key(
+        "polyvore-rec", user_id=user_id, seeds=sorted(seed_ids),
+        target=target_category, top_k=top_k, per_cat=top_k_per_category,
+    )
+    cached = get_json(cache_key)
+    if cached is not None:
+        return {**cached, "cached": True}
+
     wardrobe_items = _fetch_user_wardrobe(user_id)
     by_id = {i.id: i for i in wardrobe_items}
     seeds = [by_id[item_id] for item_id in seed_ids if item_id in by_id]
@@ -1352,31 +1423,65 @@ def recommend_from_polyvore(
         raise HTTPException(404, "Seçilen ürünler bulunamadı.")
 
     gender = _fetch_user_gender(user_id) or "female"
+    per_slot = not target_category
     payload = {
         "seed_items": _ot_items_payload(user_id, seeds),
         "gender": gender,
         "target_category": target_category,
         "top_k": top_k,
+        "per_slot": per_slot,
+        "top_k_per_slot": top_k_per_category,
     }
     if not payload["seed_items"]:
         raise HTTPException(400, "Ürün görselleri okunamadı.")
     data = _ot_helper_post("/wardrobe/ot/complete-polyvore", payload)
+
+    seed_categories = sorted({normalize_category(s.label) for s in seeds})
     suggestions = []
     for r in data.get("results", []):
-        category = r.get("category") or target_category
+        category = r.get("category") or r.get("slot") or target_category
+        ranking_slot = r.get("slot") or target_category or None
         suggestions.append({
             **r,
-            **catalog_ranking_v2(r.get("score"), category, target_category or None),
+            **catalog_ranking_v2(r.get("score"), category, ranking_slot),
         })
+
+    if per_slot:
+        # Group into one ranked shelf per taxonomy class (seed classes excluded
+        # by the engine); keep a flat list too for backwards compatibility.
+        by_category: dict[str, list[dict]] = {}
+        for s in suggestions:
+            slot = s.get("slot") or normalize_category(s.get("category"))
+            by_category.setdefault(slot, []).append(s)
+        for slot_items in by_category.values():
+            slot_items.sort(key=lambda item: item["score"], reverse=True)
+        flat = [s for slot_items in by_category.values() for s in slot_items[:top_k_per_category]]
+        flat.sort(key=lambda item: item["score"], reverse=True)
+        response = {
+            "gender": gender,
+            "seed_item_ids": seed_ids,
+            "seed_categories": seed_categories,
+            "suggestions": flat,
+            "suggestions_by_category": by_category,
+            "backend": "ranking_v2",
+            "model_backend": data.get("backend") or "unknown",
+            "elapsed_ms": data.get("elapsed_ms"),
+        }
+        set_json(cache_key, response)
+        return response
+
     suggestions.sort(key=lambda item: item["score"], reverse=True)
-    return {
+    response = {
         "gender": gender,
         "seed_item_ids": seed_ids,
+        "seed_categories": seed_categories,
         "suggestions": suggestions[:min(top_k, 3)],
         "backend": "ranking_v2",
         "model_backend": data.get("backend") or "unknown",
         "elapsed_ms": data.get("elapsed_ms"),
     }
+    set_json(cache_key, response)
+    return response
 
 
 # ── Create / score / save user-composed outfits ───────────────────────────────

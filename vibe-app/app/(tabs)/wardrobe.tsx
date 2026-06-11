@@ -227,9 +227,9 @@ const LOADING_MSGS = [
 
 type RecommendationMode = "outfits" | "complete" | "polyvore";
 
-const recommendationModes = (hasSeed: boolean) => [
-  { key: "outfits" as const, label: hasSeed ? "Bu parcayla kombin" : "Dolaptan kombin" },
-  ...(hasSeed
+const recommendationModes = (seedCount: number) => [
+  { key: "outfits" as const, label: seedCount ? (seedCount > 1 ? "Bu parcalarla kombin" : "Bu parcayla kombin") : "Dolaptan kombin" },
+  ...(seedCount
     ? [
         { key: "complete" as const, label: "Dolaptan tamamla" },
         { key: "polyvore" as const, label: "Polyvore katalog" },
@@ -237,22 +237,34 @@ const recommendationModes = (hasSeed: boolean) => [
     : []),
 ];
 
+const SLOT_TITLES: Record<string, string> = {
+  tops: "Üst Giyim",
+  bottoms: "Alt Giyim",
+  outerwear: "Dış Giyim",
+  shoes: "Ayakkabı",
+  bags: "Çanta",
+  accessories: "Aksesuar",
+  "all-body": "Elbise / Tulum",
+};
+
 function OutfitModal({
   visible,
   onClose,
   items,
-  completeItemId,
+  completeItemIds,
 }: {
   visible: boolean;
   onClose: () => void;
   items: WardrobeItem[];
-  completeItemId?: string;
+  completeItemIds?: string[];
 }) {
   const { colors } = useSettings();
   const m = getRecStyles(colors);
 
+  const seedIds = completeItemIds ?? [];
   const [outfits, setOutfits] = useState<any[]>([]);
   const [complements, setComplements] = useState<any[]>([]);
+  const [groupedComplements, setGroupedComplements] = useState<Record<string, any[]> | null>(null);
   const [loading, setLoading] = useState(false);
   const [msgIdx, setMsgIdx] = useState(0);
   const [mode, setMode] = useState<RecommendationMode>("outfits");
@@ -275,25 +287,30 @@ function OutfitModal({
     return typeof detail === "string" ? detail : fallback;
   };
 
+  const seedKey = seedIds.join(",");
+
   const run = useCallback(async (nextMode: RecommendationMode = mode) => {
     setLoading(true);
     setOutfits([]);
     setComplements([]);
+    setGroupedComplements(null);
     setBackend(null);
     setWarning(null);
     setMode(nextMode);
     setMsgIdx(0);
     try {
-      if (nextMode === "complete" && completeItemId) {
-        const { data } = await wardrobeApi.completeLook(completeItemId, 8);
+      if (nextMode === "complete" && seedIds.length) {
+        const { data } = await wardrobeApi.completeLook(seedIds, 8);
         setComplements(data.complements ?? []);
+        setGroupedComplements(data.complements_by_category ?? null);
         setBackend(data.model_backend ?? data.backend ?? null);
-      } else if (nextMode === "polyvore" && completeItemId) {
-        const { data } = await wardrobeApi.recommendFromPolyvore([completeItemId], "", 8);
+      } else if (nextMode === "polyvore" && seedIds.length) {
+        const { data } = await wardrobeApi.recommendFromPolyvore(seedIds, "", 8, 3);
         setComplements(data.suggestions ?? []);
+        setGroupedComplements(data.suggestions_by_category ?? null);
         setBackend(data.model_backend ?? data.backend ?? null);
       } else {
-        const { data } = await wardrobeApi.recommendOutfits(8, completeItemId);
+        const { data } = await wardrobeApi.recommendOutfits(8, seedIds.length ? seedIds : undefined);
         setOutfits(data.recommendations ?? []);
         setBackend(data.model_backend ?? data.backend ?? null);
         setWarning(data.warning ?? null);
@@ -303,16 +320,36 @@ function OutfitModal({
     } finally {
       setLoading(false);
     }
-  }, [completeItemId, mode]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [seedKey, mode]);
 
   useEffect(() => {
     if (!visible) return;
-    run(completeItemId ? "complete" : "outfits");
-  }, [visible, completeItemId, run]);
+    run(seedIds.length ? "complete" : "outfits");
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [visible, seedKey]);
 
-  const visibleOutfits = completeItemId
-    ? outfits.filter((o) => (o.items ?? []).some((it: any) => it.id === completeItemId))
+  const visibleOutfits = seedIds.length
+    ? outfits.filter((o) => seedIds.every((sid) => (o.items ?? []).some((it: any) => it.id === sid)))
     : outfits;
+
+  const renderComplement = (entry: any, i: number) => {
+    const item = entry.item ?? entry;
+    const score = entry.score ?? item.score ?? 0;
+    const imageUrl = itemDisplayImage(item);
+    return (
+      <View key={`${item.id ?? item.item_id ?? i}`} style={m.outfitCard}>
+        <View style={m.scoreChip}><Text style={m.scoreChipText}>Uyum {Math.round(score * 100)}%</Text></View>
+        <View style={m.complementRow}>
+          {!!imageUrl && <Image source={{ uri: imageUrl }} style={m.complementThumb} />}
+          <View style={{ flex: 1 }}>
+            <Text style={m.complementTitle} numberOfLines={1}>{item.name || item.category || item.label || "Onerilen parca"}</Text>
+            <Text style={m.complementMeta} numberOfLines={1}>{item.label || item.category || "catalog"}{entry.model_backend ? ` - ${entry.model_backend}` : ""}</Text>
+          </View>
+        </View>
+      </View>
+    );
+  };
 
   return (
     <Modal visible={visible} animationType="slide" presentationStyle="pageSheet">
@@ -330,7 +367,7 @@ function OutfitModal({
         ) : (
           <ScrollView contentContainerStyle={{ padding: 16, paddingBottom: 40 }}>
             <View style={m.stylePresetRow}>
-              {recommendationModes(!!completeItemId).map((preset) => {
+              {recommendationModes(seedIds.length).map((preset) => {
                 const active = mode === preset.key;
                 return (
                   <TouchableOpacity
@@ -343,10 +380,16 @@ function OutfitModal({
                 );
               })}
             </View>
-            {completeItemId && byId(completeItemId) && (
+            {seedIds.length > 0 && (
               <View style={m.seedRow}>
-                <Image source={{ uri: itemDisplayImage(byId(completeItemId)) }} style={m.seedThumb} />
-                <Text style={m.seedText}>Secili parca referans aliniyor</Text>
+                {seedIds.map((sid) =>
+                  byId(sid) ? (
+                    <Image key={sid} source={{ uri: itemDisplayImage(byId(sid)) }} style={m.seedThumb} />
+                  ) : null
+                )}
+                <Text style={m.seedText}>
+                  {seedIds.length > 1 ? `${seedIds.length} secili parca referans aliniyor` : "Secili parca referans aliniyor"}
+                </Text>
               </View>
             )}
             {!!backend && (
@@ -359,7 +402,7 @@ function OutfitModal({
                   <View style={m.scoreChip}><Text style={m.scoreChipText}>Uyum {Math.round(score * 100)}%</Text></View>
                   <View style={m.outfitRow}>
                     {(o.items ?? []).map((it: any) => (
-                      <View key={it.id} style={[m.outfitItem, completeItemId === it.id && m.outfitItemPinned]}>
+                      <View key={it.id} style={[m.outfitItem, seedIds.includes(it.id) && m.outfitItemPinned]}>
                         <Image source={{ uri: itemDisplayImage({ ...it, ...(byId(it.id) ?? {}) }) }} style={m.outfitThumb} />
                         <Text style={m.itemLabel} numberOfLines={1}>{it.label}</Text>
                       </View>
@@ -368,23 +411,14 @@ function OutfitModal({
                 </View>
               );
             })}
-            {mode !== "outfits" && complements.map((entry, i) => {
-              const item = entry.item ?? entry;
-              const score = entry.score ?? item.score ?? 0;
-              const imageUrl = itemDisplayImage(item);
-              return (
-                <View key={`${item.id ?? item.item_id ?? i}`} style={m.outfitCard}>
-                  <View style={m.scoreChip}><Text style={m.scoreChipText}>Uyum {Math.round(score * 100)}%</Text></View>
-                  <View style={m.complementRow}>
-                    {!!imageUrl && <Image source={{ uri: imageUrl }} style={m.complementThumb} />}
-                    <View style={{ flex: 1 }}>
-                      <Text style={m.complementTitle} numberOfLines={1}>{item.name || item.category || item.label || "Onerilen parca"}</Text>
-                      <Text style={m.complementMeta} numberOfLines={1}>{item.label || item.category || "catalog"}{item.model_backend ? ` - ${item.model_backend}` : ""}</Text>
-                    </View>
+            {mode !== "outfits" && groupedComplements && Object.keys(groupedComplements).length > 0
+              ? Object.entries(groupedComplements).map(([slot, entries]) => (
+                  <View key={slot}>
+                    <Text style={m.slotHeader}>{SLOT_TITLES[slot] ?? slot}</Text>
+                    {(entries as any[]).map((entry, i) => renderComplement(entry, i))}
                   </View>
-                </View>
-              );
-            })}
+                ))
+              : mode !== "outfits" && complements.map((entry, i) => renderComplement(entry, i))}
             {mode === "outfits" && !visibleOutfits.length && <Text style={m.empty}>Tam kombin icin dolapta en az iki uyumlu parca olmali.</Text>}
             {mode !== "outfits" && !complements.length && <Text style={m.empty}>Bu mod icin henuz onerilecek parca yok.</Text>}
           </ScrollView>
@@ -411,6 +445,7 @@ function getRecStyles(colors: any) {
     outfitThumb: { width: 64, height: 64, borderRadius: 10, backgroundColor: colors.surface },
     itemLabel: { color: colors.textMuted, fontSize: 10, marginTop: 4 },
     backendText: { color: colors.textMuted, fontSize: 11, fontWeight: "700", marginBottom: 10 },
+    slotHeader: { color: colors.text, fontSize: 14, fontWeight: "800", marginTop: 10, marginBottom: 8, textTransform: "capitalize" },
     complementRow: { flexDirection: "row", alignItems: "center", gap: 12 },
     complementThumb: { width: 68, height: 78, borderRadius: 10, backgroundColor: colors.surface },
     complementTitle: { color: colors.text, fontSize: 14, fontWeight: "800" },
@@ -875,9 +910,25 @@ export default function WardrobeScreen() {
   const [byLabel, setByLabel] = useState<Record<string, number>>({});
   const [addVisible, setAddVisible] = useState(false);
   const [outfitVisible, setOutfitVisible] = useState(false);
-  const [completeItemId, setCompleteItemId] = useState<string | undefined>();
+  const [completeItemIds, setCompleteItemIds] = useState<string[]>([]);
   const [activeLabel, setActiveLabel] = useState<string | null>(null);
   const [detailItem, setDetailItem] = useState<WardrobeItem | null>(null);
+  const [selectMode, setSelectMode] = useState(false);
+  const [selectedIds, setSelectedIds] = useState<string[]>([]);
+
+  const toggleSelected = (id: string) =>
+    setSelectedIds((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]));
+
+  const exitSelectMode = () => {
+    setSelectMode(false);
+    setSelectedIds([]);
+  };
+
+  const recommendForSelection = () => {
+    if (!selectedIds.length) return;
+    setCompleteItemIds(selectedIds);
+    setOutfitVisible(true);
+  };
 
   const fetchItems = async (showSpinner = true) => {
     try {
@@ -941,7 +992,7 @@ export default function WardrobeScreen() {
 
   const recommendFromDetail = (item: WardrobeItem) => {
     setDetailItem(null);
-    setCompleteItemId(item.id);
+    setCompleteItemIds([item.id]);
     setOutfitVisible(true);
   };
 
@@ -954,11 +1005,18 @@ export default function WardrobeScreen() {
           <Text style={s.subtitle}>{items.length} {t("items")}</Text>
         </View>
         <View style={{ flexDirection: "row", gap: 8 }}>
+          <TouchableOpacity
+            style={[s.outfitBtn, selectMode && s.outfitBtnActive]}
+            onPress={() => (selectMode ? exitSelectMode() : setSelectMode(true))}
+          >
+            <Ionicons name={selectMode ? "close" : "checkmark-circle-outline"} size={16} color={selectMode ? "#fff" : colors.primary} />
+            <Text style={[s.outfitBtnText, selectMode && { color: "#fff" }]}>{selectMode ? "İptal" : "Seç"}</Text>
+          </TouchableOpacity>
           <TouchableOpacity style={s.outfitBtn} onPress={() => router.push("/create-outfit")}>
             <Ionicons name="construct" size={16} color={colors.primary} />
             <Text style={s.outfitBtnText}>Oluştur</Text>
           </TouchableOpacity>
-          <TouchableOpacity style={s.outfitBtn} onPress={() => { setCompleteItemId(undefined); setOutfitVisible(true); }}>
+          <TouchableOpacity style={s.outfitBtn} onPress={() => { setCompleteItemIds([]); setOutfitVisible(true); }}>
             <Ionicons name="sparkles" size={16} color={colors.primary} />
             <Text style={s.outfitBtnText}>{t("get_outfit")}</Text>
           </TouchableOpacity>
@@ -1044,14 +1102,20 @@ export default function WardrobeScreen() {
                 const ready = !pending && (item.ai_status === "completed" || item.has_embedding || !!item.style_tags?.length);
                 const primaryStyleTag = item.style_tags?.[0]?.replace(/_/g, " ");
                 const visibleColors = (item.dominant_colors ?? []).filter(Boolean).slice(0, 3);
+                const selected = selectedIds.includes(item.id);
                 return (
                   <TouchableOpacity
-                    style={s.itemCard}
-                    onPress={() => setDetailItem(item)}
-                    onLongPress={() => deleteItem(item)}
+                    style={[s.itemCard, selectMode && selected && s.itemCardSelected]}
+                    onPress={() => (selectMode ? toggleSelected(item.id) : setDetailItem(item))}
+                    onLongPress={() => (selectMode ? undefined : deleteItem(item))}
                     activeOpacity={0.85}
                   >
                     <View style={s.itemImageWrap}>
+                      {selectMode && (
+                        <View style={[s.selectBadge, selected && s.selectBadgeActive]}>
+                          <Ionicons name={selected ? "checkmark" : "ellipse-outline"} size={14} color={selected ? "#fff" : colors.textMuted} />
+                        </View>
+                      )}
                       <Image
                         source={{ uri: thumbUrl ?? undefined }}
                         style={s.itemImage}
@@ -1105,10 +1169,29 @@ export default function WardrobeScreen() {
             />
           )}
 
+          {/* Selection action bar */}
+          {selectMode && (
+            <View style={s.selectionBar}>
+              <Text style={s.selectionBarText}>
+                {selectedIds.length ? `${selectedIds.length} parça seçildi` : "Parçaları seç"}
+              </Text>
+              <TouchableOpacity
+                style={[s.selectionBarBtn, !selectedIds.length && { opacity: 0.5 }]}
+                disabled={!selectedIds.length}
+                onPress={recommendForSelection}
+              >
+                <Ionicons name="sparkles" size={15} color="#fff" />
+                <Text style={s.selectionBarBtnText}>Öneri Al</Text>
+              </TouchableOpacity>
+            </View>
+          )}
+
           {/* FAB */}
-          <TouchableOpacity style={s.fab} onPress={() => setAddVisible(true)}>
-            <Ionicons name="add" size={28} color="#fff" />
-          </TouchableOpacity>
+          {!selectMode && (
+            <TouchableOpacity style={s.fab} onPress={() => setAddVisible(true)}>
+              <Ionicons name="add" size={28} color="#fff" />
+            </TouchableOpacity>
+          )}
         </>
       )}
 
@@ -1128,7 +1211,7 @@ export default function WardrobeScreen() {
         visible={outfitVisible}
         onClose={() => setOutfitVisible(false)}
         items={items}
-        completeItemId={completeItemId}
+        completeItemIds={completeItemIds}
       />
     </View>
   );
@@ -1163,6 +1246,54 @@ const getStylesS = (colors: any) =>
       backgroundColor: colorWithAlpha(colors.primary, 0.08),
     },
     outfitBtnText: { color: colors.primary, fontWeight: "700", fontSize: 14 },
+    outfitBtnActive: { backgroundColor: colors.primary, borderColor: colors.primary },
+    itemCardSelected: { borderColor: colors.primary, borderWidth: 2 },
+    selectBadge: {
+      position: "absolute",
+      top: 6,
+      left: 6,
+      zIndex: 2,
+      width: 22,
+      height: 22,
+      borderRadius: 11,
+      alignItems: "center",
+      justifyContent: "center",
+      backgroundColor: colorWithAlpha(colors.surface, 0.9),
+      borderWidth: 1,
+      borderColor: colorWithAlpha(colors.border, 0.8),
+    },
+    selectBadgeActive: { backgroundColor: colors.primary, borderColor: colors.primary },
+    selectionBar: {
+      position: "absolute",
+      left: 16,
+      right: 16,
+      bottom: 20,
+      flexDirection: "row",
+      alignItems: "center",
+      justifyContent: "space-between",
+      backgroundColor: colors.surface,
+      borderRadius: 16,
+      borderWidth: 1,
+      borderColor: colors.border,
+      paddingHorizontal: 16,
+      paddingVertical: 12,
+      shadowColor: "#000",
+      shadowOffset: { width: 0, height: 4 },
+      shadowOpacity: 0.3,
+      shadowRadius: 8,
+      elevation: 8,
+    },
+    selectionBarText: { color: colors.text, fontWeight: "700", fontSize: 14 },
+    selectionBarBtn: {
+      flexDirection: "row",
+      alignItems: "center",
+      gap: 6,
+      backgroundColor: colors.primary,
+      borderRadius: 999,
+      paddingHorizontal: 16,
+      paddingVertical: 9,
+    },
+    selectionBarBtnText: { color: "#fff", fontWeight: "800", fontSize: 13 },
     filterScroll: { height: 52, flexGrow: 0, flexShrink: 0, backgroundColor: colors.surface, borderBottomWidth: 1, borderBottomColor: colors.border },
     filterChip: {
       paddingHorizontal: 12,

@@ -117,6 +117,7 @@ export default function CreateOutfitScreen() {
       }));
       setPolySuggest((p) => ({ ...p, [sl.key]: suggestions }));
       setOpenSlot(sl.key);
+      if (!suggestions.length) Alert.alert("Öneri yok", "Katalogda bu kategori için uygun parça bulunamadı.");
     } catch (err: any) {
       const detail = err.response?.data?.detail;
       Alert.alert("Katalog AI hazır değil", typeof detail === "string" ? detail : "Polyvore önerisi alınamadı.");

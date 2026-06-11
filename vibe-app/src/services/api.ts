@@ -130,16 +130,23 @@ export const wardrobeApi = {
     api.get("/ai/wardrobe/suggest/style", { params: { target_style, top_k }, timeout: 90000 }),
   complete: (item_id: string, top_k_per_style = 2) =>
     api.get("/ai/wardrobe/complete", { params: { item_id, top_k_per_style }, timeout: 45000 }),
-  recommendOutfits: (top_k = 5, item_id?: string, target_style?: string) =>
+  recommendOutfits: (top_k = 5, item_ids?: string[], target_style?: string) =>
     api.get("/ai/wardrobe/recommend", {
-      params: { top_k, ...(item_id ? { item_id } : {}), ...(target_style ? { target_style } : {}) },
+      params: {
+        top_k,
+        ...(item_ids?.length ? { item_ids: item_ids.join(",") } : {}),
+        ...(target_style ? { target_style } : {}),
+      },
       timeout: 90000,
     }),
-  completeLook: (item_id: string, top_k = 5) =>
-    api.get("/ai/wardrobe/recommend/complete", { params: { item_id, top_k }, timeout: 90000 }),
-  recommendFromPolyvore: (item_ids: string[], target_category = "", top_k = 8) =>
+  completeLook: (item_ids: string[], top_k = 8) =>
+    api.get("/ai/wardrobe/recommend/complete", {
+      params: { item_ids: item_ids.join(","), top_k },
+      timeout: 90000,
+    }),
+  recommendFromPolyvore: (item_ids: string[], target_category = "", top_k = 8, top_k_per_category = 3) =>
     api.get("/ai/wardrobe/recommend/polyvore", {
-      params: { item_ids: item_ids.join(","), target_category, top_k },
+      params: { item_ids: item_ids.join(","), target_category, top_k, top_k_per_category },
       timeout: 90000,
     }),
   fillSlot: (slot: string, seedIds: string[], source: "wardrobe" | "polyvore" = "wardrobe", top_k = 8) =>

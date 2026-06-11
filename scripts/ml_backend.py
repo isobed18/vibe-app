@@ -437,6 +437,7 @@ class OTRecommendRequest(BaseModel):
     items: list[OTItem]
     top_k: int = 5
     fixed_item_id: Optional[str] = None
+    fixed_item_ids: list[str] = []
 
 class OTCompleteRequest(BaseModel):
     seed_items: list[OTItem]
@@ -449,6 +450,11 @@ class OTPolyvoreRequest(BaseModel):
     gender: str = "female"
     target_category: str = ""
     top_k: int = 8
+    # Taxonomy-aware mode: retrieve the top items for EVERY taxonomy slot except
+    # the seed items' own slots (one ranked shelf per missing class).
+    per_slot: bool = False
+    top_k_per_slot: int = 3
+    exclude_slots: list[str] = []
 
 class OTListResponse(BaseModel):
     results: list[dict]
@@ -729,7 +735,10 @@ def ot_recommend(req: OTRecommendRequest):
     eng = get_ot_engine()
     try:
         items = _items_with_images(req.items)
-        results = eng.recommend_combinations(items, top_k=req.top_k, fixed_item_id=req.fixed_item_id)
+        results = eng.recommend_combinations(
+            items, top_k=req.top_k,
+            fixed_item_id=req.fixed_item_id, fixed_item_ids=req.fixed_item_ids,
+        )
     except Exception as exc:
         logger.exception("ot_recommend failed")
         raise HTTPException(500, f"Outfit Transformer recommend failed: {exc}")
@@ -805,10 +814,21 @@ def ot_complete_polyvore(req: OTPolyvoreRequest):
     rec_dir.mkdir(parents=True, exist_ok=True)
     try:
         seed = _items_with_images(req.seed_items)
-        results = eng.complete_from_polyvore(
-            seed, gender=req.gender, index_dir=index_dir,
-            target_category=req.target_category, top_k=req.top_k,
-        )
+        if req.per_slot:
+            by_slot = eng.complete_from_polyvore_per_slot(
+                seed, gender=req.gender, index_dir=index_dir,
+                exclude_slots=req.exclude_slots, top_k_per_slot=req.top_k_per_slot,
+            )
+            results = []
+            for slot, slot_results in by_slot.items():
+                for r in slot_results:
+                    r["slot"] = slot
+                    results.append(r)
+        else:
+            results = eng.complete_from_polyvore(
+                seed, gender=req.gender, index_dir=index_dir,
+                target_category=req.target_category, top_k=req.top_k,
+            )
     except FileNotFoundError as exc:
         raise HTTPException(404, str(exc))
     except Exception as exc:

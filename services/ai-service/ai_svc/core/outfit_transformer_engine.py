@@ -39,7 +39,17 @@ logger = logging.getLogger("ai.outfit_transformer")
 # Default repo location: <project_root>/outfit-transformer
 # __file__ = <root>/services/ai-service/ai_svc/core/outfit_transformer_engine.py
 # parents: 0=core 1=ai_svc 2=ai-service 3=services 4=<root>
-_DEFAULT_REPO = Path(__file__).resolve().parents[4] / "outfit-transformer"
+# Inside the Docker container the file lives at /app/ai_svc/core/... (only 3
+# parents), so guard the lookup — there the module is only used for its
+# category taxonomy helpers, never for loading the model.
+def _default_repo() -> Path:
+    parents = Path(__file__).resolve().parents
+    if len(parents) > 4:
+        return parents[4] / "outfit-transformer"
+    return Path("/app/outfit-transformer")
+
+
+_DEFAULT_REPO = _default_repo()
 _BACKEND_OT = "outfit_transformer"
 _BACKEND_LIGHTWEIGHT = "lightweight"
 
@@ -234,8 +244,10 @@ class OutfitTransformerEngine:
         tgt = normalize_category(target_category) if target_category else None
         candidates = candidate_items
         if tgt:
-            slot_matches = [it for it in candidate_items if normalize_category(it.get("category")) == tgt]
-            candidates = slot_matches or candidate_items
+            candidates = [it for it in candidate_items if normalize_category(it.get("category")) == tgt]
+            if not candidates:
+                # Never leak other classes into an explicitly requested slot.
+                return []
 
         seed_emb = self._embed_items_lightweight(seed_items)
         cand_emb = self._embed_items_lightweight(candidates)
@@ -272,8 +284,10 @@ class OutfitTransformerEngine:
         tgt = normalize_category(target_category) if target_category else None
         idxs = list(range(len(manifest)))
         if tgt:
-            filtered = [i for i in idxs if manifest[i].get("slot") == tgt]
-            idxs = filtered or idxs
+            idxs = [i for i in idxs if normalize_category(manifest[i].get("slot")) == tgt]
+            if not idxs:
+                # Never leak other classes into an explicitly requested slot.
+                return []
 
         seed_emb = self._embed_items_lightweight(seed_items)
         if seed_emb.shape[0] == 0:
@@ -367,6 +381,7 @@ class OutfitTransformerEngine:
     def recommend_combinations(
         self, items: List[dict], top_k: int = 5, max_candidates: int = 200,
         fixed_item_id: Optional[str] = None,
+        fixed_item_ids: Optional[Sequence[str]] = None,
     ) -> List[dict]:
         """
         Assemble whole outfits from the user's OWN wardrobe and rank by CP score.
@@ -375,9 +390,9 @@ class OutfitTransformerEngine:
         the present slots (one item per slot), requiring at least a top+bottom
         OR an all-body item. Cap the candidate set (sampled) to bound compute.
 
-        If `fixed_item_id` is given, every assembled outfit is forced to INCLUDE
-        that item (its slot is pinned to just that item) — i.e. "best outfits
-        that contain this piece".
+        If `fixed_item_id`/`fixed_item_ids` are given, every assembled outfit is
+        forced to INCLUDE those items (their slots are pinned to just that item)
+        — i.e. "best outfits that contain these pieces".
         """
         import random
 
@@ -385,15 +400,19 @@ class OutfitTransformerEngine:
         for it in items:
             by_slot.setdefault(normalize_category(it.get("category")), []).append(it)
 
-        # Pin the fixed item's slot to only that item so it appears in every outfit.
-        fixed_slot = None
-        if fixed_item_id:
-            fixed_item = next((it for it in items if str(it.get("id")) == str(fixed_item_id)), None)
+        # Pin every fixed item's slot to only that item so it appears in every outfit.
+        pinned = [str(x) for x in (fixed_item_ids or [])]
+        if fixed_item_id and str(fixed_item_id) not in pinned:
+            pinned.append(str(fixed_item_id))
+        fixed_slots = []
+        for pid in pinned:
+            fixed_item = next((it for it in items if str(it.get("id")) == pid), None)
             if fixed_item is not None:
-                fixed_slot = normalize_category(fixed_item.get("category"))
-                by_slot[fixed_slot] = [fixed_item]
+                slot = normalize_category(fixed_item.get("category"))
+                by_slot[slot] = [fixed_item]
+                fixed_slots.append(slot)
         logger.info("[OT mode1 recommend] wardrobe=%d items, slots=%s, fixed=%s(%s)",
-                    len(items), {k: len(v) for k, v in by_slot.items()}, fixed_item_id, fixed_slot)
+                    len(items), {k: len(v) for k, v in by_slot.items()}, pinned, fixed_slots)
 
         candidates: List[List[dict]] = []
 
@@ -411,6 +430,15 @@ class OutfitTransformerEngine:
         if by_slot.get("all-body"):
             optional = [by_slot[s] for s in ["outerwear", "shoes", "bags", "accessories"] if by_slot.get(s)]
             add_products([by_slot["all-body"], *optional])
+
+        # Drop combos that miss any pinned item (e.g. the all-body branch cannot
+        # contain a pinned bottoms item).
+        if pinned:
+            pinned_set = set(pinned)
+            candidates = [
+                combo for combo in candidates
+                if pinned_set <= {str(it.get("id")) for it in combo}
+            ]
 
         if not candidates:
             logger.warning("[OT mode1 recommend] no candidate outfits — need top+bottom or all-body")
@@ -500,14 +528,19 @@ class OutfitTransformerEngine:
                 seed_items, emb, manifest, target_category=target_category, top_k=top_k
             )
 
-        # Optionally restrict candidates to the target slot.
+        # Optionally restrict candidates to the target slot. Strict: if the
+        # catalog has no items in that slot we return nothing — recommending a
+        # shoe for the "bag" slot is worse than recommending nothing.
         tgt = normalize_category(target_category) if target_category else None
         idxs = list(range(len(manifest)))
         if tgt:
-            filtered = [i for i in idxs if manifest[i].get("slot") == tgt]
+            filtered = [i for i in idxs if normalize_category(manifest[i].get("slot")) == tgt]
             logger.info("[OT mode3 polyvore-CIR] target slot=%s → %d/%d catalog candidates",
                         tgt, len(filtered), len(idxs))
-            idxs = filtered or idxs
+            if not filtered:
+                self._last_operation_backend = _BACKEND_OT
+                return []
+            idxs = filtered
 
         seed = self._to_items(seed_items)
         with torch.no_grad():
@@ -533,6 +566,54 @@ class OutfitTransformerEngine:
                 "backend": _BACKEND_OT,
             })
         self._last_operation_backend = _BACKEND_OT
+        return out
+
+    def complete_from_polyvore_per_slot(
+        self, seed_items: List[dict], gender: str, index_dir: str,
+        exclude_slots: Optional[Sequence[str]] = None, top_k_per_slot: int = 3,
+    ) -> Dict[str, List[dict]]:
+        """
+        Taxonomy-aware CIR over the Polyvore catalog: for EVERY taxonomy slot
+        (tops, bottoms, outerwear, shoes, bags, accessories, all-body) except the
+        seed items' own slots, retrieve the best-matching catalog items.
+
+        Returns {slot: [{item_id, score, image, category, backend}, ...]} so the
+        caller can present one ranked shelf per missing class instead of a single
+        globally ranked list that one dominant class can monopolize.
+        """
+        if not seed_items:
+            return {}
+        excluded = {normalize_category(s) for s in (exclude_slots or [])}
+        # The seed's own classes are always excluded — we recommend what's missing.
+        excluded |= {normalize_category(it.get("category")) for it in seed_items}
+        # An all-body seed (dress) covers both tops and bottoms; conversely a
+        # top or bottom seed makes an extra dress suggestion redundant.
+        if "all-body" in excluded:
+            excluded |= {"tops", "bottoms"}
+        if excluded & {"tops", "bottoms"}:
+            excluded.add("all-body")
+        target_slots = [s for s in _INDEX_SLOTS if s not in excluded]
+
+        out: Dict[str, List[dict]] = {}
+        for slot in target_slots:
+            try:
+                results = self.complete_from_polyvore(
+                    seed_items, gender=gender, index_dir=index_dir,
+                    target_category=slot, top_k=top_k_per_slot,
+                )
+            except FileNotFoundError:
+                raise
+            except Exception as exc:
+                logger.warning("[OT per-slot polyvore] slot=%s failed: %s", slot, exc)
+                results = []
+            # Keep only true slot matches: complete_from_polyvore falls back to the
+            # whole catalog when a slot has no candidates, which would leak other
+            # classes into this shelf.
+            results = [r for r in results if normalize_category(r.get("category")) == slot]
+            if results:
+                out[slot] = results
+        logger.info("[OT per-slot polyvore] seed_slots_excluded=%s → slots=%s",
+                    sorted(excluded), {k: len(v) for k, v in out.items()})
         return out
 
     def complete_outfit(
