@@ -6,6 +6,7 @@ import {
 import { useFocusEffect, useRouter } from "expo-router";
 import { Ionicons } from "@expo/vector-icons";
 import { achievementsApi } from "../src/services/api";
+import { colorWithAlpha } from "../src/constants/config";
 import { useSettings } from "../src/context/SettingsContext";
 
 type Achievement = {
@@ -146,7 +147,7 @@ const getStyles = (colors: any) => StyleSheet.create({
     flexDirection: "row", alignItems: "center", borderRadius: 12,
     padding: 12, marginBottom: 8, borderWidth: 1,
   },
-  cardUnlocked: { backgroundColor: "rgba(168,85,247,0.08)", borderColor: colors.primary },
+  cardUnlocked: { backgroundColor: colorWithAlpha(colors.primary, 0.08), borderColor: colors.primary },
   cardLocked: { backgroundColor: colors.card, borderColor: colors.border },
   emoji: { fontSize: 28, width: 40, textAlign: "center" },
   emojiLocked: { opacity: 0.5 },

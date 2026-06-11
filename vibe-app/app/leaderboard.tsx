@@ -6,6 +6,7 @@ import {
 import { useFocusEffect, useRouter } from "expo-router";
 import { Ionicons } from "@expo/vector-icons";
 import { leaderboardApi } from "../src/services/api";
+import { colorWithAlpha } from "../src/constants/config";
 import { useSettings } from "../src/context/SettingsContext";
 
 type Entry = {
@@ -162,7 +163,7 @@ const getStyles = (colors: any) => StyleSheet.create({
     borderRadius: 12, padding: 12, marginBottom: 8,
     borderWidth: 1, borderColor: colors.border,
   },
-  rowMe: { borderColor: colors.primary, backgroundColor: "rgba(168,85,247,0.08)" },
+  rowMe: { borderColor: colors.primary, backgroundColor: colorWithAlpha(colors.primary, 0.08) },
   rank: { width: 34, textAlign: "center", color: colors.textMuted, fontWeight: "800", fontSize: 15 },
   rankTop: { fontSize: 20 },
   avatar: {

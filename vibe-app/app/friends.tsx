@@ -16,6 +16,7 @@ import { Ionicons } from "@expo/vector-icons";
 import { followsApi, battlesApi, vibesApi } from "../src/services/api";
 import { useAuth } from "../src/context/AuthContext";
 import { useSettings } from "../src/context/SettingsContext";
+import { useToast } from "../src/context/ToastContext";
 import * as Haptics from "expo-haptics";
 
 type Friend = {
@@ -31,6 +32,7 @@ export default function FriendsScreen() {
   const router = useRouter();
   const { user } = useAuth();
   const { colors, t } = useSettings();
+  const { showToast } = useToast();
   const s = getStyles(colors);
   const params = useLocalSearchParams();
   const initialTab = (params.tab as "followers" | "following") || "followers";
@@ -80,7 +82,7 @@ export default function FriendsScreen() {
       setItems((prev) => prev.filter((f) => f.id !== targetId));
       Haptics.notificationAsync(Haptics.NotificationFeedbackType.Warning);
     } catch (err) {
-      Alert.alert("Error", "Failed to unfollow");
+      showToast({ title: "Error", message: "Failed to unfollow", variant: "error" });
     }
   };
 

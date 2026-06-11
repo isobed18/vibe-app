@@ -1,12 +1,43 @@
 # HANDOFF.md
 
 ## Current State
-- **Branch**: `feature/feed-discovery-ux`
-- **Base**: current `main` at `afd40db` (`docs: mark Dependabot cleanup complete`, PR #60).
-- **Focus**: Feed discovery UX and simple backend discovery ranking.
-- **Scope**: Feed tab scrolling, Discover follow CTA, follow-status hydration, following-feed internal lookup, and lightweight author-diverse discovery ordering.
-- **Working tree**: uncommitted changes in feed/frontend, content-service, user-service internal routes, and `tests/test_production.py`.
-- **PR**: not opened yet. Push/PR after Yusuf manually checks the feed feel on phone.
+- **Branch**: `feature/app-theme-polish`
+- **Base**: current `origin/main` at `0c297b7` (`refactor: remove legacy files and directories`, PR #63).
+- **Focus**: app-wide theme polish after PR #61 feed UX, PR #62 UI foundation, and PR #63 cleanup were merged.
+- **Scope**: remove legacy purple/pink hardcoded colors, make tinted surfaces use active theme colors, and start moving simple feedback toward the shared toast system.
+- **Working tree**: uncommitted frontend polish changes only.
+- **PR**: not opened yet. Push/PR after final verification.
+
+## App Theme Polish 2026-06-11
+- Added `colorWithAlpha(color, alpha)` helper to `vibe-app/src/constants/config.ts`.
+- Replaced remaining old purple/pink hardcodes (`rgba(168,85,247,...)`, `#f472b6`, etc.) across:
+  - feed
+  - leagues
+  - profile
+  - wardrobe
+  - create-outfit
+  - achievements
+  - leaderboard
+  - notifications
+  - post detail
+  - WeekStreakBar
+- Friends screen now uses toast for unfollow failure while preserving the existing challenge modal flow.
+- Confirmed `lottie-react-native` is not installed; Lottie/motion polish should be a separate branch because Expo/RN should not use `airbnb/lottie-web` directly.
+
+## App Theme Polish Verification
+- `npx tsc --noEmit` in `vibe-app/` -> passed.
+- `ruff check services/user-service/user_svc/ services/content-service/content_svc/ services/league-service/league_svc/ services/ai-service/ai_svc/ services/user-service/main.py services/content-service/main.py services/league-service/main.py services/ai-service/main.py --select E,F,W --ignore E501` -> passed.
+
+## Next Steps
+- Push `feature/app-theme-polish` and open PR.
+- Manual Expo smoke:
+  - open feed/profile/wardrobe/leagues and verify active colors look consistent in light and dark;
+  - open notifications/achievements/leaderboard if data exists;
+  - verify no old purple surfaces remain visually.
+- Follow-up branches:
+  - `feature/app-motion-polish` for `lottie-react-native` and small motion assets.
+  - `feature/wardrobe-card-polish` for wardrobe item presentation and original-image-first product cards.
+  - Optional later: broader toast migration for wardrobe/create-outfit/leagues alerts that are not confirmation dialogs.
 
 ## Feed Discovery UX 2026-06-11
 - Created branch `feature/feed-discovery-ux` from current `main`.

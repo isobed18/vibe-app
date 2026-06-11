@@ -4,7 +4,7 @@ import {
   Modal, Alert, ActivityIndicator, ScrollView, RefreshControl,
 } from "react-native";
 import { leaguesApi, vibesApi, seasonsApi } from "../../src/services/api";
-import { COLORS } from "../../src/constants/config";
+import { colorWithAlpha } from "../../src/constants/config";
 import { Ionicons } from "@expo/vector-icons";
 import { useFocusEffect } from "expo-router";
 import { useAuth } from "../../src/context/AuthContext";
@@ -211,7 +211,7 @@ const getStylesLs2 = (colors: any) => StyleSheet.create({
     flexDirection: "row", alignItems: "center",
     paddingVertical: 12, borderBottomWidth: 1, borderBottomColor: colors.border, gap: 8,
   },
-  rowMe: { backgroundColor: "rgba(168,85,247,0.06)", borderRadius: 8, paddingHorizontal: 4 },
+  rowMe: { backgroundColor: colorWithAlpha(colors.primary, 0.06), borderRadius: 8, paddingHorizontal: 4 },
   rank: { color: colors.textMuted, width: 32, fontSize: 14, fontWeight: "700" },
   info: { flex: 1 },
   name: { color: colors.text, fontWeight: "600", fontSize: 14 },
@@ -398,7 +398,7 @@ const getStylesLd = (colors: any) => StyleSheet.create({
   },
   title: { color: colors.text, fontWeight: "700", fontSize: 18 },
   vibeBanner: {
-    backgroundColor: "rgba(168,85,247,0.1)", margin: 16, borderRadius: 14, padding: 14,
+    backgroundColor: colorWithAlpha(colors.primary, 0.1), margin: 16, borderRadius: 14, padding: 14,
     borderWidth: 1, borderColor: colors.primary, alignItems: "center",
   },
   vibeLabel: { color: colors.textMuted, fontSize: 11, marginBottom: 4 },
@@ -412,7 +412,7 @@ const getStylesLd = (colors: any) => StyleSheet.create({
   joinBtn: { backgroundColor: colors.primary, borderRadius: 10, padding: 14, alignItems: "center" },
   joinBtnText: { color: "#fff", fontWeight: "700" },
   rankInfo: {
-    margin: 16, backgroundColor: "rgba(168,85,247,0.06)", borderRadius: 12,
+    margin: 16, backgroundColor: colorWithAlpha(colors.primary, 0.06), borderRadius: 12,
     padding: 12, borderWidth: 1, borderColor: colors.border,
   },
   rankInfoText: { color: colors.textMuted, fontSize: 13, textAlign: "center", lineHeight: 18 },
@@ -671,7 +671,7 @@ const getStylesLs = (colors: any) => StyleSheet.create({
   title: { color: colors.text, fontWeight: "800", fontSize: 22 },
   createBtn: { padding: 4 },
   rankBanner: {
-    margin: 16, marginBottom: 4, backgroundColor: "rgba(168,85,247,0.06)",
+    margin: 16, marginBottom: 4, backgroundColor: colorWithAlpha(colors.primary, 0.06),
     borderRadius: 14, padding: 14, borderWidth: 1.5,
   },
   rankBannerEmoji: { fontSize: 28 },
@@ -705,7 +705,7 @@ const getStylesLs = (colors: any) => StyleSheet.create({
     flex: 1, padding: 12, borderRadius: 10,
     borderWidth: 1, borderColor: colors.border, alignItems: "center",
   },
-  typeBtnActive: { borderColor: colors.primary, backgroundColor: "rgba(168,85,247,0.1)" },
+  typeBtnActive: { borderColor: colors.primary, backgroundColor: colorWithAlpha(colors.primary, 0.1) },
   typeBtnText: { color: colors.textMuted, fontWeight: "600" },
   hint: { color: colors.textMuted, fontSize: 12, marginTop: 8 },
 });

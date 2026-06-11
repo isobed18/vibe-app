@@ -32,6 +32,7 @@ import { Ionicons } from "@expo/vector-icons";
 import { streakApi } from "../services/api";
 import { useFocusEffect } from "expo-router";
 import { useSettings } from "../context/SettingsContext";
+import { colorWithAlpha } from "../constants/config";
 
 const DAY_LABELS = ["Pzt", "Sal", "Çar", "Per", "Cum", "Cmt", "Paz"];
 
@@ -74,7 +75,7 @@ function FireIcon({ status, isToday, primaryColor }: { status: DayStatus; isToda
     <View
       style={[
         fireWrap.empty,
-        isToday && { borderColor: primaryColor, borderWidth: 2, backgroundColor: "rgba(168,85,247,0.10)" },
+        isToday && { borderColor: primaryColor, borderWidth: 2, backgroundColor: colorWithAlpha(primaryColor, 0.1) },
       ]}
     >
       {isToday ? (

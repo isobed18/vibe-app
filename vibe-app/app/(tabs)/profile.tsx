@@ -5,7 +5,7 @@ import {
 } from "react-native";
 import { useAuth, RankTier } from "../../src/context/AuthContext";
 import { postsApi } from "../../src/services/api";
-import { COLORS } from "../../src/constants/config";
+import { colorWithAlpha } from "../../src/constants/config";
 import { Ionicons } from "@expo/vector-icons";
 import { useFocusEffect, useRouter } from "expo-router";
 import { xp_to_next_level_client } from "../../src/utils/xpUtils";
@@ -79,7 +79,7 @@ const getStylesPh = (colors: any) => StyleSheet.create({
     marginBottom: 10, borderWidth: 1, borderColor: colors.border,
   },
   vibeBadge: {
-    backgroundColor: "rgba(168,85,247,0.1)", borderRadius: 8,
+    backgroundColor: colorWithAlpha(colors.primary, 0.1), borderRadius: 8,
     paddingHorizontal: 8, paddingVertical: 4, alignSelf: "flex-start", marginBottom: 8,
   },
   vibeText: { color: colors.primary, fontWeight: "600", fontSize: 12 },
@@ -326,9 +326,9 @@ const getStylesPs = (colors: any) => StyleSheet.create({
   battleStreakBadge: {
     backgroundColor: "rgba(244,114,182,0.12)", borderRadius: 6,
     paddingHorizontal: 6, paddingVertical: 2,
-    borderWidth: 1, borderColor: "#f472b6",
+    borderWidth: 1, borderColor: colors.accentAlt,
   },
-  battleStreakText: { color: "#f472b6", fontSize: 11, fontWeight: "700" },
+  battleStreakText: { color: colors.accentAlt, fontSize: 11, fontWeight: "700" },
 
   // XP bar
   xpContainer: { marginBottom: 14 },
