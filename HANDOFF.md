@@ -5,7 +5,7 @@
 - **Base**: current `main` after wardrobe PR #57 and Dependabot PRs #44-#47 were merged.
 - **Focus**: cleaning up the remaining Dependabot dependency PRs by applying their non-conflicting version bumps on a fresh branch from current main.
 - **Scope**: requirements-only dependency maintenance across ai/content/league/user services. No application behavior changes.
-- **PR**: pending for `fix/dependabot-remaining-bumps`.
+- **PR**: Opened as https://github.com/isobed18/vibe-app/pull/58.
 - **GitHub audit on 2026-06-11**: PR #57 is merged. Dependabot PRs #44-#47 were squash-merged directly because they were clean and CI-green. PR #48 conflicted after #45, so remaining PRs #48-#56 are being superseded by this manual combined dependency branch.
 
 ## Dependabot Cleanup 2026-06-11
