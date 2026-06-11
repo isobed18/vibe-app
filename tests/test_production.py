@@ -17,6 +17,31 @@ Run with: pytest tests/test_production.py -v
 
 import pytest
 import httpx
+from datetime import datetime, timedelta, timezone
+from uuid import uuid4
+
+
+def _create_public_post(client, headers) -> dict:
+    suffix = uuid4().hex[:8]
+    now = datetime.now(timezone.utc)
+    vibe = client.post("/vibes", json={
+        "week_number": 50000 + int(suffix[:4], 16) % 10000,
+        "prompt_text": f"Follow status {suffix}",
+        "emoji": "*",
+        "description": "follow status test vibe",
+        "start_at": now.isoformat(),
+        "end_at": (now + timedelta(days=1)).isoformat(),
+    }, headers=headers)
+    assert vibe.status_code == 201, vibe.text
+
+    post = client.post(
+        "/posts",
+        data={"vibe_id": vibe.json()["id"], "caption": "follow status", "visibility": "public"},
+        files={"video": ("follow-status.mp4", b"\x00" * 256, "video/mp4")},
+        headers=headers,
+    )
+    assert post.status_code == 201, post.text
+    return post.json()
 
 
 class TestSecurityHeaders:
@@ -137,7 +162,6 @@ class TestFollowingFeed:
     def test_following_feed_after_follow(self, client, registered_user, second_user):
         """After following a user, their posts appear in the following feed."""
         headers_user = {"Authorization": f"Bearer {registered_user['token']}"}
-        headers_second = {"Authorization": f"Bearer {second_user['token']}"}
 
         # Follow second_user
         client.post(f"/follows/{second_user['user_id']}", headers=headers_user)
@@ -149,6 +173,31 @@ class TestFollowingFeed:
         assert "posts" in data
 
         # Cleanup
+        client.delete(f"/follows/{second_user['user_id']}", headers=headers_user)
+
+    def test_feed_exposes_follow_status(self, client, registered_user, second_user):
+        """Discovery/following feeds expose whether the viewer follows each author."""
+        headers_user = {"Authorization": f"Bearer {registered_user['token']}"}
+        headers_second = {"Authorization": f"Bearer {second_user['token']}"}
+        client.delete(f"/follows/{second_user['user_id']}", headers=headers_user)
+
+        created = _create_public_post(client, headers_second)
+
+        discover = client.get("/posts/feed", headers=headers_user)
+        assert discover.status_code == 200, discover.text
+        discovered = next((p for p in discover.json()["posts"] if p["id"] == created["id"]), None)
+        assert discovered is not None
+        assert discovered["is_following"] is False
+
+        follow = client.post(f"/follows/{second_user['user_id']}", headers=headers_user)
+        assert follow.status_code in (201, 409), follow.text
+
+        following_feed = client.get("/posts/feed", params={"following": "true"}, headers=headers_user)
+        assert following_feed.status_code == 200, following_feed.text
+        followed_post = next((p for p in following_feed.json()["posts"] if p["id"] == created["id"]), None)
+        assert followed_post is not None
+        assert followed_post["is_following"] is True
+
         client.delete(f"/follows/{second_user['user_id']}", headers=headers_user)
 
 

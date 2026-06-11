@@ -5,7 +5,7 @@ import {
   TextInput, KeyboardAvoidingView, Platform, Modal, ScrollView,
 } from "react-native";
 import { useVideoPlayer, VideoView } from "expo-video";
-import { postsApi, ratingsApi, vibesApi, likesApi, commentsApi, battlesApi } from "../../src/services/api";
+import { postsApi, ratingsApi, vibesApi, likesApi, commentsApi, battlesApi, followsApi } from "../../src/services/api";
 import { COLORS, normalizeMediaUrl } from "../../src/constants/config";
 import { Ionicons } from "@expo/vector-icons";
 import { useFocusEffect, useRouter } from "expo-router";
@@ -15,6 +15,8 @@ import { useSettings } from "../../src/context/SettingsContext";
 import * as Haptics from "expo-haptics";
 
 const { height: SCREEN_HEIGHT } = Dimensions.get("window");
+
+const makeFeedSeed = () => `${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
 
 type Post = {
   id: string;
@@ -31,6 +33,7 @@ type Post = {
   like_count: number;
   user_liked: boolean;
   comment_count: number;
+  is_following?: boolean | null;
 };
 
 type Comment = {
@@ -239,9 +242,23 @@ function CommentSheet({
 }
 
 // ── Post Card ─────────────────────────────────────────────────────────────────
-function PostCard({ post, isVisible, currentUserId }: { post: Post; isVisible: boolean; currentUserId?: string }) {
+function PostCard({
+  post,
+  isVisible,
+  currentUserId,
+  cardHeight = SCREEN_HEIGHT,
+  showFollowButton = false,
+  onFollowUser,
+}: {
+  post: Post;
+  isVisible: boolean;
+  currentUserId?: string;
+  cardHeight?: number;
+  showFollowButton?: boolean;
+  onFollowUser?: (post: Post) => Promise<void> | void;
+}) {
   const { colors } = useSettings();
-  const pc = getStylesPc(colors);
+  const pc = getStylesPc(colors, cardHeight);
   const [avgRating, setAvgRating] = useState(post.avg_rating);
   const [ratingCount, setRatingCount] = useState(post.rating_count);
   const [userRating, setUserRating] = useState<number | null>(post.user_rating);
@@ -249,7 +266,16 @@ function PostCard({ post, isVisible, currentUserId }: { post: Post; isVisible: b
   const [likeCount, setLikeCount] = useState(post.like_count);
   const [commentCount, setCommentCount] = useState(post.comment_count);
   const [commentVisible, setCommentVisible] = useState(false);
+  const [following, setFollowing] = useState(Boolean(post.is_following));
+  const [followLoading, setFollowLoading] = useState(false);
+  const [ratingPickerOpen, setRatingPickerOpen] = useState(false);
+  const [ratingSubmitting, setRatingSubmitting] = useState(false);
+  const [pendingRating, setPendingRating] = useState(0);
   const videoUrl = normalizeMediaUrl(post.video_url) ?? post.video_url;
+
+  useEffect(() => {
+    setFollowing(Boolean(post.is_following));
+  }, [post.is_following, post.user_id]);
 
   const handleRated = (score: number) => {
     const n = ratingCount + 1;
@@ -265,6 +291,44 @@ function PostCard({ post, isVisible, currentUserId }: { post: Post; isVisible: b
       setLikeCount(data.like_count);
     } catch {}
   };
+
+  const canRate = post.user_id !== currentUserId && userRating === null;
+
+  const toggleRatingPicker = () => {
+    if (!canRate || ratingSubmitting) return;
+    setPendingRating(0);
+    setRatingPickerOpen((open) => !open);
+  };
+
+  const submitRating = async (score: number) => {
+    if (!canRate || ratingSubmitting) return;
+    setPendingRating(score);
+    setRatingSubmitting(true);
+    try {
+      await ratingsApi.rate(post.id, score);
+      handleRated(score);
+      setRatingPickerOpen(false);
+      Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+    } catch {
+      Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error);
+    } finally {
+      setRatingSubmitting(false);
+    }
+  };
+
+  const handleFollow = async () => {
+    if (!onFollowUser || followLoading || following) return;
+    setFollowLoading(true);
+    try {
+      await onFollowUser(post);
+      setFollowing(true);
+    } catch {
+    } finally {
+      setFollowLoading(false);
+    }
+  };
+
+  const canFollow = showFollowButton && post.user_id !== currentUserId;
 
   return (
     <View style={pc.container}>
@@ -288,12 +352,50 @@ function PostCard({ post, isVisible, currentUserId }: { post: Post; isVisible: b
           <Text style={pc.actionCount}>{likeCount}</Text>
         </TouchableOpacity>
 
+        {/* Rating */}
+        <TouchableOpacity
+          style={[pc.actionBtn, ratingPickerOpen && pc.actionBtnActive]}
+          onPress={toggleRatingPicker}
+          disabled={!canRate || ratingSubmitting}
+          activeOpacity={0.85}
+        >
+          <Ionicons
+            name={userRating !== null ? "star" : "star-outline"}
+            size={28}
+            color={userRating !== null ? colors.star : "#fff"}
+          />
+          <Text style={pc.actionCount}>
+            {userRating !== null ? userRating : avgRating > 0 ? avgRating.toFixed(1) : "0"}
+          </Text>
+        </TouchableOpacity>
+
         {/* Comment */}
         <TouchableOpacity style={pc.actionBtn} onPress={() => setCommentVisible(true)}>
           <Ionicons name="chatbubble-outline" size={26} color="#fff" />
           <Text style={pc.actionCount}>{commentCount}</Text>
         </TouchableOpacity>
       </View>
+
+      {ratingPickerOpen && (
+        <View style={pc.ratingPicker}>
+          {[1, 2, 3, 4, 5].map((score) => (
+            <TouchableOpacity
+              key={score}
+              onPress={() => submitRating(score)}
+              onPressIn={() => setPendingRating(score)}
+              disabled={ratingSubmitting}
+              style={pc.ratingPickerStar}
+              activeOpacity={0.8}
+            >
+              <Ionicons
+                name={score <= pendingRating ? "star" : "star-outline"}
+                size={28}
+                color={score <= pendingRating ? colors.star : "#fff"}
+              />
+            </TouchableOpacity>
+          ))}
+        </View>
+      )}
 
       <View style={pc.overlay}>
         <View style={pc.userRow}>
@@ -304,6 +406,27 @@ function PostCard({ post, isVisible, currentUserId }: { post: Post; isVisible: b
             <Text style={pc.username}>@{post.username}</Text>
             <Text style={pc.vibeTag}>{post.vibe_emoji} {post.vibe_prompt}</Text>
           </View>
+          {canFollow && (
+            <TouchableOpacity
+              style={[pc.followBtn, following && pc.followBtnDone]}
+              onPress={handleFollow}
+              disabled={following || followLoading}
+              activeOpacity={0.85}
+            >
+              {followLoading ? (
+                <ActivityIndicator color="#fff" size="small" />
+              ) : (
+                <>
+                  <Ionicons
+                    name={following ? "checkmark" : "person-add-outline"}
+                    size={15}
+                    color="#fff"
+                  />
+                  <Text style={pc.followText}>{following ? "Takipte" : "Takip Et"}</Text>
+                </>
+              )}
+            </TouchableOpacity>
+          )}
           {post.vibe_match_score !== null && (
             <View style={pc.matchBadge}>
               <Text style={pc.matchText}>{Math.round(post.vibe_match_score)}% match</Text>
@@ -433,13 +556,15 @@ function FeedBattleCard({
   battle,
   isVisible,
   currentUserId,
+  cardHeight = SCREEN_HEIGHT,
 }: {
   battle: Battle;
   isVisible: boolean;
   currentUserId?: string;
+  cardHeight?: number;
 }) {
   const { colors } = useSettings();
-  const fbc = getStylesFbc(colors);
+  const fbc = getStylesFbc(colors, cardHeight);
   const isResolved = battle.status === "resolved";
   const [activePostId, setActivePostId] = useState<string | null>(
     battle.challenger_post?.id ?? battle.opponent_post?.id ?? null
@@ -572,9 +697,9 @@ function FeedBattleCard({
   );
 }
 
-const getStylesFbc = (colors: any) => StyleSheet.create({
+const getStylesFbc = (colors: any, cardHeight = SCREEN_HEIGHT) => StyleSheet.create({
   container: {
-    height: SCREEN_HEIGHT,
+    height: cardHeight,
     backgroundColor: "#000",
     position: "relative",
   },
@@ -719,8 +844,8 @@ const getStylesFbc = (colors: any) => StyleSheet.create({
   },
 });
 
-const getStylesPc = (colors: any) => StyleSheet.create({
-  container: { height: SCREEN_HEIGHT, backgroundColor: "#000" },
+const getStylesPc = (colors: any, cardHeight = SCREEN_HEIGHT) => StyleSheet.create({
+  container: { height: cardHeight, backgroundColor: "#000" },
   video: { ...StyleSheet.absoluteFillObject },
   videoPlaceholder: {
     ...StyleSheet.absoluteFillObject,
@@ -731,13 +856,17 @@ const getStylesPc = (colors: any) => StyleSheet.create({
   sideActions: {
     position: "absolute",
     right: 14,
-    bottom: 200,
+    bottom: 112,
     alignItems: "center",
-    gap: 22,
+    gap: 18,
+    zIndex: 20,
   },
   actionBtn: { alignItems: "center", gap: 4 },
+  actionBtnActive: {
+    transform: [{ scale: 1.08 }],
+  },
   actionCount: { color: "#fff", fontSize: 12, fontWeight: "700", textShadowColor: "rgba(0,0,0,0.7)", textShadowOffset: { width: 0, height: 1 }, textShadowRadius: 3 },
-  overlay: { position: "absolute", bottom: 80, left: 0, right: 70, paddingHorizontal: 16 },
+  overlay: { position: "absolute", bottom: 24, left: 0, right: 70, paddingHorizontal: 16 },
   userRow: { flexDirection: "row", alignItems: "center", marginBottom: 8 },
   avatar: {
     width: 40, height: 40, borderRadius: 20, backgroundColor: colors.primary,
@@ -746,14 +875,53 @@ const getStylesPc = (colors: any) => StyleSheet.create({
   avatarText: { color: "#fff", fontWeight: "700", fontSize: 16 },
   username: { color: "#fff", fontWeight: "700", fontSize: 15 },
   vibeTag: { color: colors.primary, fontSize: 12, fontWeight: "600" },
+  followBtn: {
+    minWidth: 88,
+    height: 34,
+    borderRadius: 17,
+    backgroundColor: colors.primary,
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 5,
+    marginLeft: 8,
+    paddingHorizontal: 10,
+  },
+  followBtnDone: {
+    backgroundColor: "rgba(255,255,255,0.18)",
+    borderWidth: 1,
+    borderColor: "rgba(255,255,255,0.28)",
+  },
+  followText: { color: "#fff", fontSize: 12, fontWeight: "800" },
   matchBadge: {
     backgroundColor: "rgba(168,85,247,0.3)", borderRadius: 20,
     paddingHorizontal: 10, paddingVertical: 4, borderWidth: 1, borderColor: colors.primary,
   },
   matchText: { color: colors.primary, fontSize: 11, fontWeight: "700" },
   caption: { color: "#fff", fontSize: 14, marginBottom: 8 },
+  ratingPicker: {
+    position: "absolute",
+    right: 64,
+    bottom: 168,
+    flexDirection: "row",
+    alignItems: "center",
+    backgroundColor: "rgba(0,0,0,0.78)",
+    borderRadius: 24,
+    borderWidth: 1,
+    borderColor: "rgba(255,255,255,0.18)",
+    paddingHorizontal: 8,
+    paddingVertical: 7,
+    gap: 3,
+    zIndex: 30,
+  },
+  ratingPickerStar: {
+    width: 32,
+    height: 32,
+    alignItems: "center",
+    justifyContent: "center",
+  },
   ratingBox: {
-    backgroundColor: "rgba(0,0,0,0.65)", borderRadius: 16, padding: 14, alignItems: "center",
+    display: "none",
   },
   ratingInfo: { color: colors.text, fontSize: 13, marginBottom: 6 },
 });
@@ -819,6 +987,8 @@ export default function FeedScreen() {
     prompt_text: string; emoji: string | null; hours_remaining: number | null;
   } | null>(null);
   const [visibleIndex, setVisibleIndex] = useState(0);
+  const [listHeight, setListHeight] = useState(SCREEN_HEIGHT);
+  const feedSeedRef = useRef(makeFeedSeed());
 
   const fetchVibe = async () => {
     try { const { data } = await vibesApi.current(); setVibe(data); } catch {}
@@ -833,6 +1003,7 @@ export default function FeedScreen() {
         limit: 10,
         following: tab === "following",
         include_own: false,
+        shuffle_seed: tab === "discover" ? feedSeedRef.current : undefined,
       });
       
       const newPosts = postsRes.data.posts || [];
@@ -871,6 +1042,8 @@ export default function FeedScreen() {
 
   const refresh = async () => {
     setRefreshing(true);
+    feedSeedRef.current = makeFeedSeed();
+    setVisibleIndex(0);
     await fetchVibe();
     await fetchPosts(1, true, feedTab);
     setRefreshing(false);
@@ -888,11 +1061,36 @@ export default function FeedScreen() {
     setPosts([]);
     setPage(1);
     setHasMore(true);
+    setVisibleIndex(0);
+    feedSeedRef.current = makeFeedSeed();
   };
 
   const onViewableItemsChanged = useRef(({ viewableItems }: any) => {
     if (viewableItems.length > 0) setVisibleIndex(viewableItems[0].index);
   });
+
+  const followPostAuthor = async (post: Post) => {
+    let followed = false;
+    try {
+      await followsApi.follow(post.user_id);
+      followed = true;
+      Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+    } catch (error: any) {
+      if (error?.response?.status === 409) {
+        followed = true;
+      } else {
+        Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error);
+        throw error;
+      }
+    } finally {
+      if (followed) {
+        setPosts((prev) => prev.map((item) => {
+          if (item.type !== "post" || item.data.user_id !== post.user_id) return item;
+          return { ...item, data: { ...item.data, is_following: true } };
+        }));
+      }
+    }
+  };
 
   return (
     <View style={s.container}>
@@ -950,33 +1148,64 @@ export default function FeedScreen() {
           </Text>
         </View>
       ) : (
-        <FlatList
-          data={posts}
-          keyExtractor={(item) => item.type === "battle" ? `battle-${item.data.matchup_id}` : `post-${item.data.id}`}
-          renderItem={({ item, index }) => (
-            item.type === "battle" ? (
-              <FeedBattleCard battle={item.data} isVisible={index === visibleIndex} currentUserId={user?.id} />
-            ) : (
-              <PostCard post={item.data} isVisible={index === visibleIndex} currentUserId={user?.id} />
-            )
-          )}
-          pagingEnabled
-          initialNumToRender={1}
-          maxToRenderPerBatch={1}
-          windowSize={2}
-          removeClippedSubviews
-          showsVerticalScrollIndicator={false}
-          onViewableItemsChanged={onViewableItemsChanged.current}
-          viewabilityConfig={{ itemVisiblePercentThreshold: 60 }}
-          onEndReached={() => hasMore && fetchPosts(page + 1)}
-          onEndReachedThreshold={0.3}
-          ListFooterComponent={loading
-            ? <ActivityIndicator color={colors.primary} style={{ padding: 20 }} />
-            : null}
-          refreshControl={
-            <RefreshControl refreshing={refreshing} onRefresh={refresh} tintColor={colors.primary} />
-          }
-        />
+        <View
+          style={s.feedViewport}
+          onLayout={(event) => {
+            const nextHeight = Math.round(event.nativeEvent.layout.height);
+            if (nextHeight > 0 && nextHeight !== listHeight) {
+              setListHeight(nextHeight);
+            }
+          }}
+        >
+          <FlatList
+            data={posts}
+            keyExtractor={(item) => item.type === "battle" ? `battle-${item.data.matchup_id}` : `post-${item.data.id}`}
+            renderItem={({ item, index }) => (
+              item.type === "battle" ? (
+                <FeedBattleCard
+                  battle={item.data}
+                  isVisible={index === visibleIndex}
+                  currentUserId={user?.id}
+                  cardHeight={listHeight}
+                />
+              ) : (
+                <PostCard
+                  post={item.data}
+                  isVisible={index === visibleIndex}
+                  currentUserId={user?.id}
+                  cardHeight={listHeight}
+                  showFollowButton={feedTab === "discover"}
+                  onFollowUser={followPostAuthor}
+                />
+              )
+            )}
+            pagingEnabled
+            snapToInterval={listHeight}
+            snapToAlignment="start"
+            decelerationRate="fast"
+            disableIntervalMomentum
+            getItemLayout={(_, index) => ({
+              length: listHeight,
+              offset: listHeight * index,
+              index,
+            })}
+            initialNumToRender={1}
+            maxToRenderPerBatch={1}
+            windowSize={2}
+            removeClippedSubviews
+            showsVerticalScrollIndicator={false}
+            onViewableItemsChanged={onViewableItemsChanged.current}
+            viewabilityConfig={{ itemVisiblePercentThreshold: 60 }}
+            onEndReached={() => hasMore && fetchPosts(page + 1)}
+            onEndReachedThreshold={0.3}
+            ListFooterComponent={loading
+              ? <ActivityIndicator color={colors.primary} style={{ padding: 20 }} />
+              : null}
+            refreshControl={
+              <RefreshControl refreshing={refreshing} onRefresh={refresh} tintColor={colors.primary} />
+            }
+          />
+        </View>
       )}
     </View>
   );
@@ -984,6 +1213,7 @@ export default function FeedScreen() {
 
 const getStylesS = (colors: any) => StyleSheet.create({
   container: { flex: 1, backgroundColor: colors.bg },
+  feedViewport: { flex: 1, backgroundColor: "#000" },
   bell: {
     position: "absolute", top: 56, right: 14, zIndex: 20,
     width: 40, height: 40, borderRadius: 20,
