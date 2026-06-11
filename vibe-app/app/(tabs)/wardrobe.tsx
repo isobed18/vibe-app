@@ -1004,6 +1004,9 @@ export default function WardrobeScreen() {
               renderItem={({ item }) => {
                 const thumbUrl = normalizeMediaUrl(item.display_image_url || item.thumbnail_url || item.image_url);
                 const pending = item.ai_status === "pending";
+                const ready = !pending && (item.ai_status === "completed" || item.has_embedding || !!item.style_tags?.length);
+                const primaryStyleTag = item.style_tags?.[0]?.replace(/_/g, " ");
+                const visibleColors = (item.dominant_colors ?? []).filter(Boolean).slice(0, 3);
                 return (
                   <TouchableOpacity
                     style={s.itemCard}
@@ -1011,36 +1014,51 @@ export default function WardrobeScreen() {
                     onLongPress={() => deleteItem(item)}
                     activeOpacity={0.85}
                   >
-                    <Image
-                      source={{ uri: thumbUrl ?? undefined }}
-                      style={s.itemImage}
-                    />
+                    <View style={s.itemImageWrap}>
+                      <Image
+                        source={{ uri: thumbUrl ?? undefined }}
+                        style={s.itemImage}
+                        resizeMode="cover"
+                      />
+                      {pending ? (
+                        <View style={s.itemStatusBadge}>
+                          <ActivityIndicator size="small" color={colors.primary} />
+                          <Text style={s.itemStatusText}>Analiz</Text>
+                        </View>
+                      ) : ready ? (
+                        <View style={[s.itemStatusBadge, s.itemStatusBadgeReady]}>
+                          <Ionicons name="sparkles" size={11} color={colors.success} />
+                          <Text style={[s.itemStatusText, s.itemStatusTextReady]}>AI</Text>
+                        </View>
+                      ) : null}
+                      {pending && (
+                        <View style={s.itemProgressTrack}>
+                          <View style={s.itemProgressFill} />
+                        </View>
+                      )}
+                    </View>
                     <View style={s.itemInfo}>
-                      <Text style={s.itemLabel}>{item.label}</Text>
-                      <Text style={s.itemName} numberOfLines={1}>{item.name}</Text>
+                      <View style={s.itemMetaRow}>
+                        <Text style={s.itemLabel} numberOfLines={1}>{item.label}</Text>
+                        {visibleColors.length > 0 && (
+                          <View style={s.colorDots}>
+                            {visibleColors.map((c, i) => (
+                              <View key={i} style={[s.colorDot, { backgroundColor: c }]} />
+                            ))}
+                          </View>
+                        )}
+                      </View>
+                      <Text style={s.itemName} numberOfLines={2}>{item.name}</Text>
                       {pending && (
                         <View style={s.aiPendingBox}>
-                          <View style={s.aiPendingRow}>
-                            <ActivityIndicator size="small" color={colors.primary} />
-                            <Text style={s.aiPendingText}>AI analiz ediyor</Text>
-                          </View>
-                          <View style={s.aiProgressTrack}>
-                            <View style={s.aiProgressFill} />
-                          </View>
+                          <Text style={s.aiPendingText}>AI bilgileri hazirlaniyor</Text>
                         </View>
                       )}
-                      {!!item.style_tags?.length && (
+                      {!!primaryStyleTag && (
                         <View style={s.tagRow}>
                           <Text style={s.aiTagText} numberOfLines={1}>
-                            AI {item.style_tags[0].replace(/_/g, " ")}
+                            AI {primaryStyleTag}
                           </Text>
-                        </View>
-                      )}
-                      {item.dominant_colors?.length > 1 && (
-                        <View style={s.colorDots}>
-                          {item.dominant_colors.slice(1, 3).map((c, i) => (
-                            <View key={i} style={[s.colorDot, { backgroundColor: c }]} />
-                          ))}
                         </View>
                       )}
                     </View>
@@ -1132,27 +1150,66 @@ const getStylesS = (colors: any) =>
     itemCard: {
       width: ITEM_SIZE,
       backgroundColor: colors.surface,
-      borderRadius: 12,
+      borderRadius: 8,
       overflow: "hidden",
       borderWidth: 1,
       borderColor: colors.border,
     },
-    itemImage: {
+    itemImageWrap: {
       width: ITEM_SIZE,
-      height: ITEM_SIZE * 1.1,
+      height: ITEM_SIZE * 1.18,
       backgroundColor: colors.card,
+      position: "relative",
+      overflow: "hidden",
     },
-    itemInfo: { padding: 6 },
-    itemLabel: { color: colors.primary, fontSize: 10, fontWeight: "700", textTransform: "uppercase" },
-    itemName: { color: colors.text, fontSize: 11, fontWeight: "600", marginTop: 2 },
-    aiPendingBox: { marginTop: 5, gap: 4 },
-    aiPendingRow: { flexDirection: "row", alignItems: "center", gap: 5 },
+    itemImage: {
+      width: "100%",
+      height: "100%",
+    },
+    itemStatusBadge: {
+      position: "absolute",
+      top: 6,
+      right: 6,
+      minHeight: 22,
+      flexDirection: "row",
+      alignItems: "center",
+      gap: 4,
+      borderRadius: 999,
+      paddingHorizontal: 7,
+      backgroundColor: colorWithAlpha(colors.surface, 0.9),
+      borderWidth: 1,
+      borderColor: colorWithAlpha(colors.border, 0.8),
+    },
+    itemStatusBadgeReady: {
+      backgroundColor: colorWithAlpha(colors.success, 0.16),
+      borderColor: colorWithAlpha(colors.success, 0.42),
+    },
+    itemStatusText: { color: colors.primary, fontSize: 9, fontWeight: "800" },
+    itemStatusTextReady: { color: colors.success },
+    itemProgressTrack: {
+      position: "absolute",
+      left: 0,
+      right: 0,
+      bottom: 0,
+      height: 4,
+      overflow: "hidden",
+      backgroundColor: colorWithAlpha(colors.surface, 0.64),
+    },
+    itemProgressFill: {
+      width: "64%",
+      height: "100%",
+      borderRadius: 999,
+      backgroundColor: colors.primary,
+    },
+    itemInfo: { minHeight: 80, padding: 8 },
+    itemMetaRow: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 4 },
+    itemLabel: { flexShrink: 1, color: colors.primary, fontSize: 10, fontWeight: "800", textTransform: "uppercase" },
+    itemName: { color: colors.text, fontSize: 12, lineHeight: 15, fontWeight: "700", marginTop: 4 },
+    aiPendingBox: { marginTop: 6 },
     aiPendingText: { color: colors.textMuted, fontSize: 9, fontWeight: "800" },
-    aiProgressTrack: { height: 4, borderRadius: 999, overflow: "hidden", backgroundColor: colors.card },
-    aiProgressFill: { width: "62%", height: "100%", borderRadius: 999, backgroundColor: colors.primary },
-    tagRow: { marginTop: 4, backgroundColor: "rgba(34,197,94,0.12)", borderRadius: 6, paddingHorizontal: 4, paddingVertical: 2 },
-    aiTagText: { color: "#22c55e", fontSize: 9, fontWeight: "800" },
-    colorDots: { flexDirection: "row", gap: 3, marginTop: 4 },
+    tagRow: { alignSelf: "flex-start", marginTop: 6, backgroundColor: colorWithAlpha(colors.success, 0.14), borderRadius: 6, paddingHorizontal: 5, paddingVertical: 2 },
+    aiTagText: { color: colors.success, fontSize: 9, fontWeight: "800" },
+    colorDots: { flexDirection: "row", gap: 3, flexShrink: 0 },
     colorDot: { width: 8, height: 8, borderRadius: 4, borderWidth: 1, borderColor: colors.border },
     fab: {
       position: "absolute",
