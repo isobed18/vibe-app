@@ -1,0 +1,28 @@
+# ─── Horizontal scale-out override for the AI service ────────────────────────
+#
+# The ai-service is stateless per-request (auth via shared JWT secret, wardrobe
+# data fetched from user-service, recommendation cache shared via Redis), so it
+# can run as N identical replicas. The nginx gateway proxies to the compose DNS
+# name `ai-service`, which Docker's embedded DNS resolves to ALL replica IPs;
+# nginx re-resolves every 5s (resolver ... valid=5s) and round-robins across
+# them — no config change needed when scaling up or down.
+#
+# Usage:
+#   docker compose -f docker-compose.yml -f docker-compose.scale.yml up -d --build
+#   docker compose -f docker-compose.yml -f docker-compose.scale.yml up -d --scale ai-service=4
+#
+# Verify distribution (each replica reports its container hostname):
+#   for i in 1 2 3 4; do curl -s localhost:8000/ai/wardrobe/styles -o /dev/null; done
+#   curl -s localhost:8004/health   # not available here — host port is removed
+#   docker compose logs ai-service | grep instance
+services:
+  ai-service:
+    # Replicas cannot share one host port — drop the direct host binding.
+    # All traffic goes through the gateway (which is the production posture
+    # anyway: internal services should not be exposed).
+    ports: !reset []
+    deploy:
+      replicas: 3
+      resources:
+        limits:
+          memory: 2G

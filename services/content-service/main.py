@@ -9,6 +9,7 @@ from content_svc.config import CORS_ORIGINS, UPLOAD_DIR
 from content_svc.database import init_db
 from content_svc.routers import vibes, posts, ratings, likes, comments
 from content_svc.core.middleware import LoggingMiddleware, add_exception_handlers
+from content_svc.core.metrics import setup_metrics
 
 logging.basicConfig(
     level=logging.INFO,
@@ -43,6 +44,7 @@ app.add_middleware(
     expose_headers=["X-Request-ID"],
 )
 app.add_middleware(LoggingMiddleware)
+setup_metrics(app, "content-service")
 
 add_exception_handlers(app)
 

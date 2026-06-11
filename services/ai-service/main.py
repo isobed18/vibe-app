@@ -14,6 +14,7 @@ from ai_svc.config import CORS_ORIGINS
 from ai_svc.database import init_db, SessionLocal
 from ai_svc.routers import swipe, ai, vibe_check, wardrobe
 from ai_svc.core.middleware import LoggingMiddleware, add_exception_handlers
+from ai_svc.core.metrics import setup_metrics
 
 logging.basicConfig(
     level=logging.INFO,
@@ -157,6 +158,7 @@ app.add_middleware(
     expose_headers=["X-Request-ID"],
 )
 app.add_middleware(LoggingMiddleware)
+setup_metrics(app, "ai-service")
 
 add_exception_handlers(app)
 
@@ -183,10 +185,19 @@ app.include_router(wardrobe.router)
 def health():
     from ai_svc.database import engine
     from sqlalchemy import text
+    from ai_svc.core.http_client import circuit_states
+    from ai_svc.core.cache import cache_status
     try:
         with engine.connect() as conn:
             conn.execute(text("SELECT 1"))
         db_status = "ok"
     except Exception:
         db_status = "error"
-    return {"status": "ok", "service": "ai-service", "db": db_status}
+    return {
+        "status": "ok",
+        "service": "ai-service",
+        "instance": os.environ.get("HOSTNAME", "local"),
+        "db": db_status,
+        "cache": cache_status(),
+        "circuits": circuit_states(),
+    }

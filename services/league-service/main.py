@@ -10,6 +10,7 @@ from league_svc.config import CORS_ORIGINS
 from league_svc.database import init_db, SessionLocal
 from league_svc.routers import leagues, seasons, battles, websocket, internal
 from league_svc.core.middleware import LoggingMiddleware, add_exception_handlers
+from league_svc.core.metrics import setup_metrics
 
 logging.basicConfig(
     level=logging.INFO,
@@ -76,6 +77,7 @@ app.add_middleware(
     expose_headers=["X-Request-ID"],
 )
 app.add_middleware(LoggingMiddleware)
+setup_metrics(app, "league-service")
 
 add_exception_handlers(app)
 

@@ -1,0 +1,25 @@
+# Prometheus scrape config for the Vibe microservices.
+# Run with the observability profile:
+#   docker compose --profile observability up -d
+global:
+  scrape_interval: 10s
+  evaluation_interval: 10s
+
+scrape_configs:
+  - job_name: vibe-core-services
+    metrics_path: /metrics
+    static_configs:
+      - targets:
+          - user-service:8001
+          - content-service:8002
+          - league-service:8003
+
+  # ai-service is horizontally scalable (docker compose --scale ai-service=N).
+  # DNS service discovery resolves ALL replica IPs behind the compose DNS name,
+  # so each replica is scraped individually.
+  - job_name: vibe-ai-service
+    metrics_path: /metrics
+    dns_sd_configs:
+      - names: ["ai-service"]
+        type: A
+        port: 8004
