@@ -34,20 +34,44 @@ export function normalizeMediaUrl(url: string | null | undefined) {
   return `${API_URL}${path}`;
 }
 
-export const COLORS = {
-  bg: "#0a0a0a",
-  surface: "#141414",
-  card: "#1e1e1e",
-  border: "#2a2a2a",
-  primary: "#a855f7",      // purple — the brand color
-  primaryDark: "#7c3aed",
-  accent: "#f472b6",       // pink
-  text: "#f5f5f5",
-  textMuted: "#888",
-  star: "#f59e0b",
-  success: "#22c55e",
-  danger: "#ef4444",
+export const LIGHT_COLORS = {
+  bg: "#F8F4F0",
+  surface: "#FAF6F0",
+  card: "#F2EDE6",
+  border: "#E2D8CE",
+  primary: "#E27A5F",
+  primaryDark: "#C9654B",
+  accent: "#A8B5A2",
+  accentAlt: "#D8A7B5",
+  gold: "#E8C39E",
+  text: "#2C2C2C",
+  textMuted: "#6B6B6B",
+  star: "#D99B35",
+  success: "#5E9B67",
+  danger: "#D45D5D",
+  overlay: "rgba(44,44,44,0.72)",
 };
+
+export const DARK_COLORS = {
+  bg: "#1C1917",
+  surface: "#2A2724",
+  card: "#34302C",
+  border: "#49423C",
+  primary: "#FF8A65",
+  primaryDark: "#E27A5F",
+  accent: "#B7C5B0",
+  accentAlt: "#E1B1C0",
+  gold: "#F1C98F",
+  text: "#F8F4F0",
+  textMuted: "#B6ADA5",
+  star: "#F2B64B",
+  success: "#79B982",
+  danger: "#F07171",
+  overlay: "rgba(28,25,23,0.76)",
+};
+
+export const COLORS = LIGHT_COLORS;
+export type AppColors = typeof LIGHT_COLORS;
 
 export const FONTS = {
   heading: { fontWeight: "700" as const },
