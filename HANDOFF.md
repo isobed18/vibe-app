@@ -1,12 +1,12 @@
 # HANDOFF.md
 
 ## Current State
-- **Branch**: `fix/dependabot-remaining-bumps`
-- **Base**: current `main` after wardrobe PR #57 and Dependabot PRs #44-#47 were merged.
-- **Focus**: cleaning up the remaining Dependabot dependency PRs by applying their non-conflicting version bumps on a fresh branch from current main.
-- **Scope**: requirements-only dependency maintenance across ai/content/league/user services. No application behavior changes.
-- **PR**: Opened as https://github.com/isobed18/vibe-app/pull/58.
-- **GitHub audit on 2026-06-11**: PR #57 is merged. Dependabot PRs #44-#47 were squash-merged directly because they were clean and CI-green. PR #48 conflicted after #45, so remaining PRs #48-#56 are being superseded by this manual combined dependency branch.
+- **Branch**: `fix/dependabot-catch-up-bumps`
+- **Base**: current `main` after PR #58 was merged.
+- **Focus**: applying final catch-up dependency versions shown by Dependabot PR metadata after #58.
+- **Scope**: requirements-only dependency maintenance for ai-service and content-service. No application behavior changes.
+- **PR**: Opened as https://github.com/isobed18/vibe-app/pull/59.
+- **GitHub audit on 2026-06-11**: PR #57 is merged. Dependabot PRs #44-#47 were squash-merged directly. PR #58 merged the remaining dependency bumps from current main. The old Dependabot PRs #48-#56 were closed as superseded by #58, but some closed PR titles had advanced target versions, so this catch-up branch applies those last versions.
 
 ## Dependabot Cleanup 2026-06-11
 - Merged clean Dependabot PRs:
@@ -29,6 +29,12 @@
   - `docker compose up -d --build` -> passed; services healthy.
   - `pytest tests/test_gateway_routes.py tests/test_auth_flow.py tests/test_battle_flow.py tests/test_production.py tests/test_wardrobe_ranking.py -v --tb=short` -> `80 passed`.
   - `python -m pip_audit -r ...` for all four service requirements files -> no known vulnerabilities.
+- Catch-up branch `fix/dependabot-catch-up-bumps`:
+  - ai-service `python-multipart 0.0.30 -> 0.0.32`
+  - ai-service `boto3 1.43.20 -> 1.43.27`
+  - content-service `uvicorn[standard] 0.48.0 -> 0.49.0`
+  - content-service `python-multipart 0.0.30 -> 0.0.32`
+  - Verification: ruff passed, `python -m pip_audit -r` for ai/content requirements passed, `docker compose up -d --build` passed, and the same pytest regression suite returned `80 passed`.
 
 ## Completed In This Branch
 1. Original vs processed image split:
