@@ -5,8 +5,10 @@
 - **Base**: current `origin/main` at `afd40db`.
 - **Focus**: frontend UI foundation refresh after feed UX PR.
 - **Scope**: light-first/dark-ready theme tokens, shared toast feedback, small shared RN UI primitives, and auth/upload/settings feedback cleanup.
-- **Related PR**: feed discovery/rating UX work was pushed separately as PR #61 from `feature/feed-discovery-ux`. This branch is separate and does not include feed PR changes.
-- **Current status**: implementation completed locally; ready to commit, push, and open PR after final status check.
+- **Related PRs**:
+  - Feed discovery/rating UX work was pushed separately as PR #61 from `feature/feed-discovery-ux`.
+  - UI foundation refresh is open as PR #62 from `feature/ui-foundation-refresh`.
+- **Current status**: implementation committed and pushed; waiting for GitHub Actions/manual Expo smoke.
 
 ## Completed In Current Session
 1. Feed discovery/rating UX branch completed and opened as PR #61:
@@ -30,8 +32,7 @@
 - `ruff check services/user-service/user_svc/ services/content-service/content_svc/ services/league-service/league_svc/ services/ai-service/ai_svc/ services/user-service/main.py services/content-service/main.py services/league-service/main.py services/ai-service/main.py --select E,F,W --ignore E501` -> passed.
 
 ## Next Steps
-- Commit/push `feature/ui-foundation-refresh`.
-- Open PR for UI foundation refresh.
+- Watch PR #62 CI.
 - Manual Expo smoke:
   - open login/register and confirm light theme + toast behavior;
   - try upload without selecting video and confirm toast;
