@@ -29,6 +29,7 @@ import {
   ActivityIndicator,
 } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
+import LottieView from "lottie-react-native";
 import { streakApi } from "../services/api";
 import { useFocusEffect } from "expo-router";
 import { useSettings } from "../context/SettingsContext";
@@ -151,7 +152,16 @@ export function WeekStreakBar({ autoFetch = true, data: externalData, onData }: 
       {/* Header row */}
       <View style={styles.header}>
         <View style={styles.streakPill}>
-          <Text style={styles.fireEmoji}>🔥</Text>
+          {data.post_streak > 0 ? (
+            <LottieView
+              source={require("../../assets/lottie/streakflame_orange.json")}
+              autoPlay
+              loop
+              style={styles.fireLottie}
+            />
+          ) : (
+            <Text style={styles.fireEmoji}>🔥</Text>
+          )}
           <Text style={styles.streakCount}>{data.post_streak}</Text>
           <Text style={[styles.streakLabel, { color: colors.textMuted }]}> günlük seri</Text>
         </View>
@@ -223,6 +233,7 @@ const styles = StyleSheet.create({
     alignItems: "center",
   },
   fireEmoji: { fontSize: 18 },
+  fireLottie: { width: 34, height: 34, marginRight: -2 },
   streakCount: {
     color: "#f97316",
     fontWeight: "800",

@@ -3,6 +3,7 @@ import { AuthProvider, useAuth } from "../src/context/AuthContext";
 import { NotificationsProvider } from "../src/context/NotificationsContext";
 import { SettingsProvider, useSettings } from "../src/context/SettingsContext";
 import { ToastProvider } from "../src/context/ToastContext";
+import { CelebrationProvider } from "../src/context/CelebrationContext";
 import { useEffect } from "react";
 import { useRouter, useSegments } from "expo-router";
 import { View, ActivityIndicator, Text, TouchableOpacity } from "react-native";
@@ -77,11 +78,13 @@ export default function RootLayout() {
     <GestureHandlerRootView style={{ flex: 1 }}>
       <SettingsProvider>
         <ToastProvider>
-          <AuthProvider>
-            <NotificationsProvider>
-              <RootGuard />
-            </NotificationsProvider>
-          </AuthProvider>
+          <CelebrationProvider>
+            <AuthProvider>
+              <NotificationsProvider>
+                <RootGuard />
+              </NotificationsProvider>
+            </AuthProvider>
+          </CelebrationProvider>
         </ToastProvider>
       </SettingsProvider>
     </GestureHandlerRootView>

@@ -10,6 +10,7 @@ import {
   ActivityIndicator,
 } from "react-native";
 import { VideoView, useVideoPlayer } from "expo-video";
+import LottieView from "lottie-react-native";
 import * as Haptics from "expo-haptics";
 import { Ionicons } from "@expo/vector-icons";
 import { COLORS, normalizeMediaUrl } from "../constants/config";
@@ -169,9 +170,14 @@ export default function VSMatchAnimation({
               </Animated.View>
             </View>
 
-            {/* VS Circle overlay */}
-            <Animated.View style={[s.vsCircle, { transform: [{ scale: vsScale }] }]}>
-              <Text style={s.vsText}>VS</Text>
+            {/* VS overlay — animated Lottie badge */}
+            <Animated.View style={[s.vsLottieWrap, { transform: [{ scale: vsScale }] }]} pointerEvents="none">
+              <LottieView
+                source={require("../../assets/lottie/versus.json")}
+                autoPlay
+                loop
+                style={s.vsLottie}
+              />
             </Animated.View>
 
             {/* Bottom action button */}
@@ -326,6 +332,19 @@ const s = StyleSheet.create({
     fontSize: 24,
     fontStyle: "italic",
   },
+  vsLottieWrap: {
+    position: "absolute",
+    left: "50%",
+    top: "50%",
+    marginLeft: -80,
+    marginTop: -80,
+    width: 160,
+    height: 160,
+    alignItems: "center",
+    justifyContent: "center",
+    zIndex: 25,
+  },
+  vsLottie: { width: 160, height: 160 },
   bottomBar: {
     position: "absolute",
     bottom: 50,

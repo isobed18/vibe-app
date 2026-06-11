@@ -12,6 +12,7 @@ import { useFocusEffect, useRouter } from "expo-router";
 import { useAuth } from "../../src/context/AuthContext";
 import { useNotifications } from "../../src/context/NotificationsContext";
 import { useSettings } from "../../src/context/SettingsContext";
+import { useCelebration } from "../../src/context/CelebrationContext";
 import * as Haptics from "expo-haptics";
 
 const { height: SCREEN_HEIGHT } = Dimensions.get("window");
@@ -258,6 +259,7 @@ function PostCard({
   onFollowUser?: (post: Post) => Promise<void> | void;
 }) {
   const { colors } = useSettings();
+  const { celebrate } = useCelebration();
   const pc = getStylesPc(colors, cardHeight);
   const [avgRating, setAvgRating] = useState(post.avg_rating);
   const [ratingCount, setRatingCount] = useState(post.rating_count);
@@ -285,10 +287,12 @@ function PostCard({
   };
 
   const toggleLike = async () => {
+    const wasLiked = liked;
     try {
       const { data } = await likesApi.toggle(post.id);
       setLiked(data.liked);
       setLikeCount(data.like_count);
+      if (data.liked && !wasLiked) celebrate({ kind: "like" });
     } catch {}
   };
 

@@ -258,7 +258,7 @@ async def create_post(
     # Register the daily outfit post: advances the post streak, awards
     # streak-scaled XP, bumps the lifetime post counter, evaluates badges, and
     # emits streak notifications. Fire-and-forget — never blocks creation.
-    register_post_streak(current_user_id)
+    engagement = register_post_streak(current_user_id)
 
     # Also register battle streak if this is a battle post
     if visibility == PostVisibility.public or league_id:
@@ -278,7 +278,10 @@ async def create_post(
         )
 
     profiles = fetch_user_profiles([current_user_id])
-    return _build_post_out(post, db, current_user_id, profiles)
+    out = _build_post_out(post, db, current_user_id, profiles)
+    # Surface streak/XP/badge rewards so the client can celebrate instantly.
+    out.engagement = engagement or None
+    return out
 
 
 @router.get("/feed", response_model=PostFeedPage)

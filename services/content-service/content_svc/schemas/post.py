@@ -33,6 +33,9 @@ class PostOut(BaseModel):
     user_liked: bool = False
     comment_count: int = 0
     is_following: Optional[bool] = None
+    # Instant-feedback payload returned ONLY on post creation: streak/XP/badge
+    # rewards from user-service so the client can celebrate immediately.
+    engagement: Optional[dict] = None
 
     model_config = {"from_attributes": True}
 

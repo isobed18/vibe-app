@@ -23,6 +23,8 @@ import { COLORS, normalizeMediaUrl } from "../../src/constants/config";
 import { battlesApi, ratingsApi } from "../../src/services/api";
 import { useLeagueSocket } from "../../src/context/SocketContext";
 import { useSettings } from "../../src/context/SettingsContext";
+import { useAuth } from "../../src/context/AuthContext";
+import { useCelebration } from "../../src/context/CelebrationContext";
 
 const { width: SW } = Dimensions.get("window");
 
@@ -274,6 +276,8 @@ export default function BattleFeedScreen() {
 
   // Subscribe to live matchup resolution events
   const { lastEvent } = useLeagueSocket("all");
+  const { user } = useAuth();
+  const { celebrate } = useCelebration();
 
   const loadBattles = useCallback(
     async (pageNum = 1, isRefresh = false) => {
@@ -319,6 +323,18 @@ export default function BattleFeedScreen() {
       if (lastEvent.type === "match_found") {
         setShowMatchFound(true);
         setTimeout(() => setShowMatchFound(false), 4000);
+      }
+      // My battle resolved → instant win/defeat moment.
+      if (lastEvent.type === "matchup_resolved" && user?.id) {
+        const d = lastEvent.data;
+        const mine = d.challenger_id === user.id || d.opponent_id === user.id;
+        if (mine && d.winner_id) {
+          if (d.winner_id === user.id) {
+            celebrate({ kind: "win", title: "Düelloyu kazandın! 🏆", subtitle: "RP ve XP hesabına eklendi." });
+          } else {
+            celebrate({ kind: "defeat", title: "Bu sefer olmadı 😔", subtitle: "Bir sonraki düelloda görüşürüz." });
+          }
+        }
       }
       loadBattles(1, true);
     }

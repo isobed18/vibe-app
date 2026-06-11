@@ -18,6 +18,7 @@ import VSMatchAnimation from "../../src/components/VSMatchAnimation";
 import { MotionAccent } from "../../src/components/ui/MotionAccent";
 import { useSettings } from "../../src/context/SettingsContext";
 import { useToast } from "../../src/context/ToastContext";
+import { useCelebration } from "../../src/context/CelebrationContext";
 
 type Vibe = { id: string; prompt_text: string; emoji: string | null; hours_remaining: number | null };
 type League = { id: string; name: string };
@@ -58,7 +59,9 @@ export default function UploadScreen() {
   const router = useRouter();
   const { colors } = useSettings();
   const { showToast } = useToast();
+  const { celebrate } = useCelebration();
   const s = getStyles(colors);
+  const [engagement, setEngagement] = useState<any>(null);
 
   const [vibe, setVibe] = useState<Vibe | null>(null);
   const [myLeagues, setMyLeagues] = useState<League[]>([]);
@@ -188,6 +191,32 @@ export default function UploadScreen() {
       setVideoUri(null);
       setCaption("");
 
+      // Instant feedback: celebrate the share, the XP, and any badge unlocks.
+      const eng = post.engagement ?? null;
+      setEngagement(eng);
+      celebrate({ kind: "post", title: "Kombin paylaşıldı! ✨", subtitle: "Postun yayında." });
+      if (eng?.counted_today && eng?.xp_awarded > 0) {
+        celebrate({
+          kind: "xp",
+          title: `+${eng.xp_awarded} XP`,
+          subtitle: eng.post_streak > 1 ? `🔥 ${eng.post_streak} günlük seri` : undefined,
+        });
+      }
+      if (eng?.counted_today && eng?.saves_used_now > 0) {
+        celebrate({
+          kind: "streak",
+          title: "Serin kurtarıldı! 🧊",
+          subtitle: `Bu hafta ${eng.saves_remaining} jokerin kaldı.`,
+        });
+      }
+      for (const ach of eng?.achievements_unlocked ?? []) {
+        celebrate({
+          kind: "badge",
+          title: `${ach.emoji ?? "🏅"} ${ach.title ?? "Yeni rozet!"}`,
+          subtitle: ach.xp_reward ? `Rozet açıldı · +${ach.xp_reward} XP` : "Rozet açıldı",
+        });
+      }
+
       if (matchedMatchupId) {
         setVsMatchupId(matchedMatchupId);
         setShowVsAnimation(true);
@@ -246,6 +275,16 @@ export default function UploadScreen() {
               {lastUploadedIsRanked ? "⚡ Ranked Battle (Queueing)" : "Standard Post"}
             </Text>
           </View>
+
+          {engagement?.counted_today && engagement?.xp_awarded > 0 && (
+            <View style={s.overviewRow}>
+              <Text style={s.overviewLabel}>Ödüller:</Text>
+              <Text style={s.overviewValue}>
+                +{engagement.xp_awarded} XP
+                {engagement.post_streak > 0 ? ` · 🔥 ${engagement.post_streak} günlük seri` : ""}
+              </Text>
+            </View>
+          )}
         </View>
 
         <View style={s.feedbackCard}>
