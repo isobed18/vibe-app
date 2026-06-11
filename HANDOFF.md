@@ -1,14 +1,33 @@
 # HANDOFF.md
 
 ## Current State
-- **Branch**: `feature/app-motion-polish`
-- **Base**: current `origin/main` after PR #64 theme polish was squash-merged.
-- **Focus**: finish rebasing and merging app motion polish.
-- **Scope**: Expo-compatible Lottie runtime, local motion assets, and a shared motion component with minimal screen usage.
-- **Related PRs**:
-  - #64 `feature/app-theme-polish` was merged first.
-  - #65 `feature/app-motion-polish` is being rebased onto updated main, then merged.
-- **Working tree**: expected rebase conflicts resolved in `HANDOFF.md` and `achievements.tsx`.
+- **Branch**: `feature/wardrobe-card-polish`
+- **Base**: current `origin/main` after #64 theme polish and #65 motion polish were squash-merged.
+- **Focus**: narrow wardrobe grid/card presentation polish.
+- **Scope**: frontend-only product-card layout in `vibe-app/app/(tabs)/wardrobe.tsx`; no AI, backend, upload, recommendation, or storage logic changes.
+- **Working tree**: wardrobe card polish implemented locally; commit/PR pending.
+
+## Wardrobe Card Polish 2026-06-11
+- Updated wardrobe grid cards to present the user-facing original/display media inside a dedicated image stage.
+- Added compact per-card AI state badges:
+  - `Analiz` badge and bottom progress strip while `ai_status === "pending"`.
+  - compact `AI` badge once metadata/embedding/style info is ready.
+- Moved dominant color dots into the card metadata row to reduce vertical clutter.
+- Kept item name as the primary card text and allowed two lines to avoid ugly truncation.
+- Replaced the remaining hardcoded green style-tag color in this card area with theme `colors.success`.
+- Kept this branch visual-only so it can be repeated as a pattern in later screens.
+
+## Wardrobe Card Polish Verification
+- `npx tsc --noEmit` in `vibe-app/` -> passed.
+- `ruff check services/user-service/user_svc/ services/content-service/content_svc/ services/league-service/league_svc/ services/ai-service/ai_svc/ services/user-service/main.py services/content-service/main.py services/league-service/main.py services/ai-service/main.py --select E,F,W --ignore E501` -> passed.
+
+## Wardrobe Card Polish Next Steps
+- Stage only `vibe-app/app/(tabs)/wardrobe.tsx` and `HANDOFF.md`.
+- Commit, push, open PR, wait for CI.
+- Manual Expo check after PR/merge:
+  - wardrobe grid cards still show user-facing original/display images;
+  - pending AI items show a visible per-card analysis state;
+  - ready items show compact AI/style/color metadata without crowding the card.
 
 ## App Theme Polish 2026-06-11
 - Added `colorWithAlpha(color, alpha)` helper to `vibe-app/src/constants/config.ts`.
