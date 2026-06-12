@@ -22,7 +22,6 @@ import csv
 import json
 import os
 import random
-import shutil
 import subprocess
 import textwrap
 import uuid
@@ -329,24 +328,18 @@ def seed_wardrobe(client: httpx.Client, person: dict, polyvore_dir: Path, per_sl
 
 def seed_user_service_wardrobe(user_id: str, items: list[dict]) -> None:
     """Mirror demo items into user-service's wardrobe table, which the app reads."""
-    upload_dir = ROOT / "services" / "ai-service" / "data" / "wardrobe_uploads" / user_id
-    if upload_dir.exists():
-        shutil.rmtree(upload_dir)
-    upload_dir.mkdir(parents=True, exist_ok=True)
-
     rows = []
     for item in items:
         item_id = str(uuid.uuid4())
-        dst = upload_dir / f"{item_id}.jpg"
-        shutil.copyfile(item["source_image"], dst)
+        object_key = f"{user_id}/{item_id}.jpg"
         rows.append(
             {
                 "id": item_id,
                 "user_id": user_id,
                 "label": item["label"],
                 "name": item["name"],
-                "image_url": f"/ai/wardrobe-uploads/{user_id}/{item_id}.jpg",
-                "thumbnail_url": f"/ai/wardrobe-uploads/{user_id}/{item_id}.jpg",
+                "image_b64": item["image_b64"],
+                "object_key": object_key,
                 "dominant_colors": [],
                 "style_tags": item["style_tags"],
                 "source": "polyvore_demo",
@@ -354,29 +347,43 @@ def seed_user_service_wardrobe(user_id: str, items: list[dict]) -> None:
         )
 
     rows_json = json.dumps(rows)
-    code = f"""
+    code = """
+import base64
 import json
+import sys
 from user_svc.database import SessionLocal
+from user_svc.core.minio_client import S3_BUCKET_NAME, get_s3_client, upload_to_s3
 from user_svc.models.wardrobe import WardrobeItem
 
-rows = json.loads(r'''{rows_json}''')
+rows = json.loads(sys.stdin.read())
 db = SessionLocal()
 try:
+    s3_client = get_s3_client()
+    try:
+        s3_client.head_bucket(Bucket=S3_BUCKET_NAME)
+    except Exception:
+        s3_client.create_bucket(Bucket=S3_BUCKET_NAME)
+
     if rows:
         user_id = rows[0]["user_id"]
         db.query(WardrobeItem).filter(WardrobeItem.user_id == user_id).delete(synchronize_session=False)
     for row in rows:
+        image_bytes = base64.b64decode(row["image_b64"])
+        image_url = upload_to_s3(image_bytes, row["object_key"], "image/jpeg")
+        if not image_url:
+            raise RuntimeError(f"Could not upload wardrobe seed image {row['object_key']}")
         db.add(WardrobeItem(
             id=row["id"],
             user_id=row["user_id"],
             label=row["label"],
             name=row["name"],
-            image_url=row["image_url"],
-            thumbnail_url=row["thumbnail_url"],
+            image_url=image_url,
+            thumbnail_url=image_url,
             dominant_colors=json.dumps(row["dominant_colors"]),
             style_tags=json.dumps(row["style_tags"]),
             source=row["source"],
             ai_status="completed",
+            s3_object_key=row["object_key"],
         ))
     db.commit()
 finally:
@@ -386,6 +393,8 @@ finally:
         ["docker", "compose", "exec", "-T", "user-service", "python3", "-c", textwrap.dedent(code)],
         cwd=ROOT,
         check=False,
+        input=rows_json,
+        text=True,
     )
     if result.returncode != 0:
         raise RuntimeError(f"Could not seed user-service wardrobe for {user_id}")

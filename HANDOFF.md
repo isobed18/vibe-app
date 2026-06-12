@@ -1,5 +1,59 @@
 # HANDOFF.md
 
+## Expo Sound Fix + Presentation Seed Reset 2026-06-12
+
+### Current State
+- **Branch**: `codex/wardrobe-recommendation-fix`
+- **Focus**: Fix Expo bundling failure, reset local Docker data, and repair presentation demo wardrobe seeding for Polyvore-based recommendations.
+- **Working tree**:
+  - `.gitignore` modified to allow tracking `vibe-app/src/utils/sounds.ts`.
+  - `vibe-app/src/utils/sounds.ts` added.
+  - `scripts/seed_presentation_demo.py` modified.
+- **Docker state**: `docker compose down -v` was run; service containers are stopped and app data volumes were removed.
+
+### Completed
+- Fixed Metro bundling error from `src/context/CelebrationContext.tsx` by adding `vibe-app/src/utils/sounds.ts`.
+- Implemented sound effect playback with `expo-audio` and existing assets under `vibe-app/assets/sounds/`.
+- Added `.gitignore` exception for `vibe-app/src/utils/sounds.ts` because the repo ignores `*.ts` for video segment artifacts.
+- Investigated `scripts/seed_presentation_demo.py` wardrobe seeding.
+- Fixed user-service wardrobe mirror for seeded Polyvore demo items:
+  - no longer stores `/ai/wardrobe-uploads/...` as the canonical user-service image path;
+  - uploads seeded item images into MinIO via user-service `upload_to_s3`;
+  - stores `s3_object_key` so user-facing media and AI model media both resolve through `/users/wardrobe/media/...`.
+- This aligns seeded demo wardrobe items with the current MinIO + user-service wardrobe architecture, so AI recommendation endpoints can read item images through the same internal route used for normal uploads.
+- Reset local Docker DB/object-storage volumes using `docker compose down -v`.
+- Fixed Windows `WinError 206` during presentation seeding by sending large seed payloads to the user-service container through stdin instead of embedding base64 images in the `python -c` command line.
+- Fixed reset MinIO state during presentation seeding by ensuring the `vibe-wardrobe` bucket exists before uploading seeded wardrobe item images.
+- Re-ran presentation seed successfully with `--reset-db`:
+  - female demo users received 24 wardrobe items each;
+  - male demo users received 20 wardrobe items each;
+  - active vibe: `Old Money Library Fit`;
+  - demo password: `vibe1234`.
+- Smoke checked seeded media:
+  - `aylin.demo@example.com` login works;
+  - `/users/wardrobe/items` returns 24 items;
+  - seeded item media URL returns `200 image/jpeg`.
+
+### Verification
+- `npx tsc --noEmit` in `vibe-app/` -> passed.
+- `ruff check scripts/seed_presentation_demo.py --select E,F,W --ignore E501` -> passed.
+- `python -m py_compile scripts/seed_presentation_demo.py` -> passed.
+- `/ai/wardrobe/recommend` smoke timed out at 30s during this session; likely host ML helper is not running or the model is cold. Re-test after starting `scripts/ml_backend.py`.
+
+### Next Steps
+- Rebuild clean stack:
+  - `docker compose up -d --build`
+- If needed, start host ML helper:
+  - `C:\Users\Yusuf\anaconda3\envs\fc_clean_env\python.exe scripts\ml_backend.py --host 0.0.0.0 --port 8010`
+- Seed demo data:
+  - `python scripts\seed_presentation_demo.py --polyvore-dir C:\Users\Yusuf\Desktop\projects\WardrobeAware\data\polyvore_outfits --per-slot 4`
+- Current clean seed has already been applied once; use `--reset-db` only if you want to wipe/recreate it again.
+- Then test in Expo:
+  - `cd vibe-app`
+  - `$env:EXPO_PUBLIC_API_URL="http://192.168.1.5:8000"`
+  - `npx expo start --clear`
+- Check that seeded users can open wardrobe, select seeded Polyvore items, and get wardrobe/catalog recommendations without `Ürün görselleri okunamadı`.
+
 ## Presentation Cleanup 2026-06-12
 
 ### Current State
