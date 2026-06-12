@@ -16,6 +16,7 @@ import { useSettings } from "../../src/context/SettingsContext";
 import LottieView from "lottie-react-native";
 import * as Haptics from "expo-haptics";
 import { RankAvatar } from "../../src/components/RankAvatar";
+import { useCelebration } from "../../src/context/CelebrationContext";
 
 const { height: SCREEN_HEIGHT } = Dimensions.get("window");
 
@@ -89,6 +90,7 @@ function StarRating({
   onRated: (s: number) => void;
 }) {
   const { colors } = useSettings();
+  const { celebrate } = useCelebration();
   const [selected, setSelected] = useState(current);
   const [submitting, setSubmitting] = useState(false);
 
@@ -98,6 +100,7 @@ function StarRating({
       setSubmitting(true);
       await ratingsApi.rate(postId, score);
       setSelected(score);
+      celebrate({ kind: "stars", count: score });
       onRated(score);
     } catch {}
     finally { setSubmitting(false); }
@@ -551,6 +554,7 @@ function SplitStarRating({
   onRated: (s: number) => void;
 }) {
   const { colors } = useSettings();
+  const { celebrate } = useCelebration();
   const [selected, setSelected] = useState(current);
   const [submitting, setSubmitting] = useState(false);
 
@@ -560,6 +564,7 @@ function SplitStarRating({
       setSubmitting(true);
       await ratingsApi.rate(postId, score);
       setSelected(score);
+      celebrate({ kind: "stars", count: score });
       onRated(score);
     } catch {}
     finally { setSubmitting(false); }

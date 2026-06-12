@@ -5,7 +5,7 @@ import {
 } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 import { useRouter } from "expo-router";
-import { wardrobeApi } from "../src/services/api";
+import { swipeApi, wardrobeApi } from "../src/services/api";
 import { colorWithAlpha, normalizeMediaUrl } from "../src/constants/config";
 import { useSettings } from "../src/context/SettingsContext";
 
@@ -55,17 +55,37 @@ export default function CreateOutfitScreen() {
   const [name, setName] = useState("");
   const [aiSuggest, setAiSuggest] = useState<Record<string, Item[]>>({});
   const [polySuggest, setPolySuggest] = useState<Record<string, any[]>>({});
+  const [savedItems, setSavedItems] = useState<Item[]>([]);
 
   const thumb = (u?: string | null) => (u ? normalizeMediaUrl(u) ?? u : undefined);
   const itemImage = (item?: Partial<Item> | null) =>
     thumb(item?.display_image_url || item?.thumbnail_url || item?.image_url);
 
+  // Saved swipe items use Polyvore slot names — map them onto our taxonomy
+  // so they can be offered inside the matching slot picker.
+  const SAVED_SLOT_LABEL: Record<string, string> = {
+    tops: "top", bottoms: "pants", shoes: "feet", outerwear: "jacket",
+    bags: "bag", "all-body": "dress", accessories: "hat",
+  };
+
   useEffect(() => {
     wardrobeApi.list().then(({ data }) => setItems((data.items ?? []).map((item: Item) => ({ ...item, source: "wardrobe" })))).catch(() => {});
+    swipeApi.saved().then(({ data }) => {
+      setSavedItems((data.items ?? []).map((it: any) => ({
+        id: it.id,
+        label: SAVED_SLOT_LABEL[it.category] ?? it.category ?? "top",
+        name: it.name ?? "Kaydedilen parça",
+        image_url: it.image_url,
+        source: "catalog" as const,
+      })));
+    }).catch(() => {});
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   const chosen = SLOTS.map((sl) => selected[sl.key]).filter(Boolean) as Item[];
   const itemsForSlot = (sl: typeof SLOTS[number]) => items.filter((i) => (sl.labels as readonly string[]).includes(i.label));
+  const savedForSlot = (sl: typeof SLOTS[number]) =>
+    savedItems.filter((i) => (sl.labels as readonly string[]).includes(i.label));
 
   const pick = (slot: SlotKey, item: Item | null) => {
     setSelected((p) => ({ ...p, [slot]: item }));
@@ -187,6 +207,7 @@ export default function CreateOutfitScreen() {
         {SLOTS.map((sl) => {
           const sel = selected[sl.key];
           const opts = itemsForSlot(sl);
+          const savedOpts = savedForSlot(sl);
           const aiItems = aiSuggest[sl.key] ?? [];
           const polys = polySuggest[sl.key] ?? [];
           return (
@@ -225,11 +246,17 @@ export default function CreateOutfitScreen() {
               {/* Inline picker */}
               {openSlot === sl.key && (
                 <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ marginTop: 8 }}>
-                  {opts.length === 0 && aiItems.length === 0 && polys.length === 0 && <Text style={s.muted}>Bu kategoride parça yok.</Text>}
+                  {opts.length === 0 && savedOpts.length === 0 && aiItems.length === 0 && polys.length === 0 && <Text style={s.muted}>Bu kategoride parça yok.</Text>}
                   {opts.map((it) => (
                     <TouchableOpacity key={it.id} style={s.pickCard} onPress={() => pick(sl.key, it)}>
                       <Image source={{ uri: itemImage(it) }} style={s.pickImg} />
                       <Text style={s.wardrobeBadge}>Dolap</Text>
+                    </TouchableOpacity>
+                  ))}
+                  {savedOpts.map((it) => (
+                    <TouchableOpacity key={`saved-${it.id}`} style={[s.pickCard, { borderColor: "#a78bfa" }]} onPress={() => pick(sl.key, it)}>
+                      <Image source={{ uri: itemImage(it) }} style={s.pickImg} />
+                      <Text style={s.savedBadge}>Kaydedilen</Text>
                     </TouchableOpacity>
                   ))}
                   {aiItems.map((it) => (
@@ -307,6 +334,7 @@ function getStyles(colors: any) {
     pickCard: { marginRight: 8, borderWidth: 2, borderColor: "transparent", borderRadius: 10 },
     pickImg: { width: 56, height: 56, borderRadius: 8, backgroundColor: colors.surface },
     wardrobeBadge: { position: "absolute", top: 2, left: 2, backgroundColor: "rgba(15,23,42,0.75)", color: "#fff", fontSize: 8, fontWeight: "800", paddingHorizontal: 3, borderRadius: 4 },
+    savedBadge: { position: "absolute", top: 2, left: 2, backgroundColor: "rgba(167,139,250,0.85)", color: "#fff", fontSize: 8, fontWeight: "800", paddingHorizontal: 3, borderRadius: 4 },
     aiBadge: { position: "absolute", top: 2, left: 2, backgroundColor: colorWithAlpha(colors.primary, 0.92), color: "#fff", fontSize: 8, fontWeight: "800", paddingHorizontal: 3, borderRadius: 4 },
     polyBadge: { position: "absolute", top: 2, left: 2, backgroundColor: "rgba(56,189,248,0.9)", color: "#02111f", fontSize: 8, fontWeight: "800", paddingHorizontal: 3, borderRadius: 4 },
     polyScore: { position: "absolute", bottom: 2, right: 2, backgroundColor: "rgba(0,0,0,0.65)", color: "#fff", fontSize: 9, paddingHorizontal: 3, borderRadius: 4 },

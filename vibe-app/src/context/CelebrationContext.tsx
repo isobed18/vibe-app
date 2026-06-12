@@ -19,16 +19,20 @@ import React, { createContext, useCallback, useContext, useEffect, useRef, useSt
 import { Pressable, StyleSheet, Text, View } from "react-native";
 import LottieView from "lottie-react-native";
 import * as Haptics from "expo-haptics";
+import { Ionicons } from "@expo/vector-icons";
+import { playSound, type SoundKind } from "../utils/sounds";
 import { useSettings } from "./SettingsContext";
 
 export type CelebrationKind =
-  | "post" | "xp" | "levelup" | "badge" | "streak" | "win" | "defeat" | "like";
+  | "post" | "xp" | "levelup" | "badge" | "streak" | "win" | "defeat" | "like" | "stars";
 
 export type Celebration = {
   kind: CelebrationKind;
   title?: string;
   subtitle?: string;
   durationMs?: number;
+  /** Only for kind "stars": how many big stars to show (the given rating). */
+  count?: number;
 };
 
 const SOURCES: Record<CelebrationKind, any> = {
@@ -40,7 +44,10 @@ const SOURCES: Record<CelebrationKind, any> = {
   win: require("../../assets/lottie/trophy_win.json"),
   defeat: require("../../assets/lottie/defeat.json"),
   like: require("../../assets/lottie/heartlike_burst.json"),
+  stars: null, // rendered as a custom star row with light effects
 };
+
+const LIGHT_EFFECT = require("../../assets/lottie/lighteffect.json");
 
 const CONFETTI = require("../../assets/lottie/confetti.json");
 const FIREWORKS = require("../../assets/lottie/fireworkburst_win.json");
@@ -54,6 +61,7 @@ const DEFAULT_DURATION: Record<CelebrationKind, number> = {
   win: 3000,
   defeat: 2400,
   like: 900,
+  stars: 1600,
 };
 
 // Full-screen backdrop layer behind the main animation, per kind.
@@ -73,6 +81,19 @@ const HAPTIC: Record<CelebrationKind, () => void> = {
   win: () => Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success),
   defeat: () => Haptics.notificationAsync(Haptics.NotificationFeedbackType.Warning),
   like: () => Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light),
+  stars: () => Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium),
+};
+
+const SOUND: Record<CelebrationKind, SoundKind> = {
+  post: "success",
+  xp: "xp",
+  levelup: "badge",
+  badge: "badge",
+  streak: "streak",
+  win: "win",
+  defeat: "defeat",
+  like: "like",
+  stars: "star",
 };
 
 type Ctx = { celebrate: (c: Celebration) => void };
@@ -97,12 +118,13 @@ export function CelebrationProvider({ children }: { children: React.ReactNode })
     setCurrent(next);
     if (next) {
       HAPTIC[next.kind]?.();
+      playSound(SOUND[next.kind]);
       timer.current = setTimeout(playNext, next.durationMs ?? DEFAULT_DURATION[next.kind]);
     }
   }, []);
 
   const celebrate = useCallback((c: Celebration) => {
-    if (c.kind !== "like") {
+    if (c.kind !== "like" && c.kind !== "stars") {
       const key = `${c.kind}|${c.title ?? ""}`;
       const now = Date.now();
       const last = recent.current.get(key);
@@ -114,6 +136,7 @@ export function CelebrationProvider({ children }: { children: React.ReactNode })
       if (cur) return cur; // already playing — queued
       const next = queue.current.shift()!;
       HAPTIC[next.kind]?.();
+      playSound(SOUND[next.kind]);
       timer.current = setTimeout(playNext, next.durationMs ?? DEFAULT_DURATION[next.kind]);
       return next;
     });
@@ -126,7 +149,7 @@ export function CelebrationProvider({ children }: { children: React.ReactNode })
 
   useEffect(() => () => { if (timer.current) clearTimeout(timer.current); }, []);
 
-  const quick = current?.kind === "like";
+  const quick = current?.kind === "like" || current?.kind === "stars";
   const backdrop = current ? BACKDROP[current.kind] : null;
 
   return (
@@ -144,13 +167,30 @@ export function CelebrationProvider({ children }: { children: React.ReactNode })
                 <LottieView source={backdrop} autoPlay loop={false} style={StyleSheet.absoluteFill} />
               </View>
             )}
-            <LottieView
-              key={`${current.kind}-${current.title ?? ""}`}
-              source={SOURCES[current.kind]}
-              autoPlay
-              loop={false}
-              style={quick ? s.lottieSmall : s.lottie}
-            />
+            {current.kind === "stars" ? (
+              // The given rating, BIG: one star per point, light burst behind each.
+              <View style={s.starRow}>
+                {Array.from({ length: Math.max(1, Math.min(current.count ?? 1, 5)) }).map((_, i) => (
+                  <View key={i} style={s.starCell}>
+                    <LottieView
+                      source={LIGHT_EFFECT}
+                      autoPlay
+                      loop={false}
+                      style={s.starLight}
+                    />
+                    <Ionicons name="star" size={56} color="#fbbf24" style={s.starIcon} />
+                  </View>
+                ))}
+              </View>
+            ) : (
+              <LottieView
+                key={`${current.kind}-${current.title ?? ""}`}
+                source={SOURCES[current.kind]}
+                autoPlay
+                loop={false}
+                style={quick ? s.lottieSmall : s.lottie}
+              />
+            )}
             {!quick && !!current.title && (
               <Text style={[s.title, { color: "#fff" }]}>{current.title}</Text>
             )}
@@ -179,6 +219,14 @@ const s = StyleSheet.create({
   backdrop: { ...StyleSheet.absoluteFillObject },
   lottie: { width: 220, height: 220 },
   lottieSmall: { width: 160, height: 160 },
+  starRow: { flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 2 },
+  starCell: { width: 68, height: 68, alignItems: "center", justifyContent: "center" },
+  starLight: { position: "absolute", width: 120, height: 120 },
+  starIcon: {
+    textShadowColor: "rgba(0,0,0,0.55)",
+    textShadowOffset: { width: 0, height: 2 },
+    textShadowRadius: 6,
+  },
   title: { fontSize: 22, fontWeight: "900", marginTop: 6, textAlign: "center", paddingHorizontal: 24 },
   subtitle: { fontSize: 14, fontWeight: "600", marginTop: 6, textAlign: "center", paddingHorizontal: 32 },
   dismissHint: {

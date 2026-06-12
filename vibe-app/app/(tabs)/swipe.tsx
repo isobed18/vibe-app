@@ -88,6 +88,8 @@ export default function StyleSwipeScreen() {
   const [currentIndex, setCurrentIndex] = useState(0);
   const [loading, setLoading] = useState(true);
   const [remaining, setRemaining] = useState(0);
+  const [dailyRemaining, setDailyRemaining] = useState<number | null>(null);
+  const [dailyLimit, setDailyLimit] = useState(40);
   const [stats, setStats] = useState({ likes: 0, total: 0 });
 
   const translateX = useSharedValue(0);
@@ -96,10 +98,12 @@ export default function StyleSwipeScreen() {
   const nopeOpacity = useSharedValue(0);
   const saveOpacity = useSharedValue(0);
 
+  // 10-item batches; the deck is deterministic server-side (already-swiped
+  // items never reappear), so refetching CONTINUES from where the user left.
   const fetchItems = async (reset = false) => {
     try {
-      setLoading(true);
-      const { data } = await swipeApi.feed(30);
+      if (reset) setLoading(true);
+      const { data } = await swipeApi.feed(10);
       if (reset) {
         setItems(data.items);
         setCurrentIndex(0);
@@ -111,6 +115,8 @@ export default function StyleSwipeScreen() {
         });
       }
       setRemaining(data.remaining);
+      if (typeof data.daily_remaining === "number") setDailyRemaining(data.daily_remaining);
+      if (typeof data.daily_limit === "number") setDailyLimit(data.daily_limit);
     } catch (error) {
       console.error("Swipe feed error:", error);
     } finally {
@@ -129,8 +135,11 @@ export default function StyleSwipeScreen() {
 
   useFocusEffect(
     useCallback(() => {
-      fetchItems(true);
+      // Continue from where we left off — only do a full load when the deck
+      // is empty (first open). No reshuffle on every focus.
+      if (items.length === 0) fetchItems(true);
       fetchStats();
+      // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [])
   );
 
@@ -157,7 +166,9 @@ export default function StyleSwipeScreen() {
         total: prev.total + 1,
         likes: action === "like" ? prev.likes + 1 : prev.likes,
       }));
-    } catch (error) {
+      setDailyRemaining((d) => (d === null ? d : Math.max(0, d - 1)));
+    } catch (error: any) {
+      if (error?.response?.status === 429) setDailyRemaining(0);
       console.error("Swipe action error:", error);
     }
 
@@ -258,6 +269,19 @@ export default function StyleSwipeScreen() {
       <View style={s.center}>
         <ActivityIndicator size="large" color={colors.primary} />
         <Text style={s.loadingText}>Loading style cards...</Text>
+      </View>
+    );
+  }
+
+  // Daily budget reached → calm stop screen, come back tomorrow.
+  if (dailyRemaining !== null && dailyRemaining <= 0) {
+    return (
+      <View style={s.center}>
+        <Ionicons name="moon" size={64} color={colors.primary} />
+        <Text style={s.emptyTitle}>Günlük swipe limitin doldu</Text>
+        <Text style={s.emptySubtitle}>
+          Bugün {dailyLimit} parça değerlendirdin — stil profilin güncellendi. Yarın yeni parçalarla devam!
+        </Text>
       </View>
     );
   }
@@ -375,7 +399,9 @@ export default function StyleSwipeScreen() {
         </TouchableOpacity>
       </View>
 
-      <Text style={s.remainingText}>{remaining} styles left · aşağı kaydır = kaydet</Text>
+      <Text style={s.remainingText}>
+        {dailyRemaining !== null ? `Bugün ${dailyRemaining}/${dailyLimit} hak` : `${remaining} styles left`} · aşağı kaydır = kaydet
+      </Text>
     </GestureHandlerRootView>
   );
 }

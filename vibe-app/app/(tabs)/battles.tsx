@@ -106,6 +106,7 @@ function StarRating({
   onRated: (postId: string, score: number, newAvg: number, count: number) => void;
 }) {
   const { colors } = useSettings();
+  const { celebrate } = useCelebration();
   const [selected, setSelected] = useState<number | null>(initialRating);
   const [submitting, setSubmitting] = useState(false);
 
@@ -116,6 +117,7 @@ function StarRating({
     Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
     try {
       await ratingsApi.rate(postId, score);
+      celebrate({ kind: "stars", count: score });
       Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
       onRated(postId, score, 0, 0);
     } catch {

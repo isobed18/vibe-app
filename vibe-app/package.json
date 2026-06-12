@@ -11,6 +11,7 @@
     "@expo/vector-icons": "^15.0.2",
     "axios": "^1.7.9",
     "expo": "~55.0.26",
+    "expo-audio": "~55.0.14",
     "expo-constants": "^55.0.15",
     "expo-font": "~55.0.8",
     "expo-haptics": "~55.0.14",
