@@ -6,7 +6,8 @@ from hashlib import sha256
 from typing import Dict, List, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query, UploadFile, File, Form
-from sqlalchemy import func
+from pydantic import BaseModel
+from sqlalchemy import func, or_
 from sqlalchemy.orm import Session, joinedload
 from datetime import datetime, timezone
 
@@ -112,6 +113,7 @@ def _build_post_outs(
             user_liked=post.id in liked_ids,
             comment_count=comment_counts.get(post.id, 0),
             is_following=None if post.user_id == current_user_id else follow_statuses.get(post.user_id, False),
+            is_ranked=bool(post.is_ranked),
         ))
     return out
 
@@ -221,11 +223,21 @@ async def create_post(
     league_id: Optional[str] = Form(None),
     caption: Optional[str] = Form(None),
     visibility: PostVisibility = Form(PostVisibility.public),
+    is_ranked: bool = Form(False),
     video: UploadFile = File(...),
     thumbnail: Optional[UploadFile] = File(None),
     current_user_id: str = Depends(get_current_user_id),
     db: Session = Depends(get_db),
 ):
+    """
+    Create a post in one of two modes:
+    - **Ranked** (`is_ranked=true`): entry into the weekly-vibe global ladder.
+      The post is created QUEUED (hidden from every feed) and becomes public
+      automatically when an opponent is matched. One ranked entry per vibe.
+      Its visibility can never be changed afterwards.
+    - **Normal**: a regular share with caption + chosen visibility
+      (public / followers / private). Earns XP from engagement, never RP.
+    """
     vibe = db.query(Vibe).filter(Vibe.id == vibe_id).first()
     if not vibe:
         raise HTTPException(status_code=404, detail="Vibe not found")
@@ -235,9 +247,21 @@ async def create_post(
     if now > vibe_end:
         raise HTTPException(status_code=400, detail="Submission window for this vibe has closed")
 
-    existing = db.query(Post).filter(Post.user_id == current_user_id, Post.vibe_id == vibe_id).first()
-    if existing:
-        raise HTTPException(status_code=409, detail="You already submitted for this vibe")
+    if is_ranked:
+        if (vibe.kind or "weekly") != "weekly":
+            raise HTTPException(status_code=400, detail="Ranked girişler sadece haftanın vibe'ı ile yapılabilir")
+        existing = db.query(Post).filter(
+            Post.user_id == current_user_id,
+            Post.vibe_id == vibe_id,
+            Post.is_ranked.is_(True),
+            Post.is_active.is_(True),
+        ).first()
+        if existing:
+            raise HTTPException(status_code=409, detail="Bu vibe için zaten ranked girişin var")
+        # Hidden until an opponent is found.
+        visibility = PostVisibility.queued
+    elif visibility == PostVisibility.queued:
+        raise HTTPException(status_code=400, detail="queued görünürlüğü sadece ranked postlar içindir")
 
     video_url = await save_video(video)
     thumbnail_url = await save_image(thumbnail) if thumbnail else None
@@ -250,6 +274,7 @@ async def create_post(
         thumbnail_url=thumbnail_url,
         caption=caption,
         visibility=visibility,
+        is_ranked=is_ranked,
     )
     db.add(post)
     db.commit()
@@ -260,13 +285,12 @@ async def create_post(
     # emits streak notifications. Fire-and-forget — never blocks creation.
     engagement = register_post_streak(current_user_id)
 
-    # Also register battle streak if this is a battle post
-    if visibility == PostVisibility.public or league_id:
+    ranked_result = None
+    if is_ranked:
         register_battle_streak(current_user_id)
-
-    # Always auto-enter ranked queue for this vibe (league-service deduplicates)
-    if visibility == PostVisibility.public:
-        enter_ranked_queue(current_user_id, vibe_id, post.id)
+        # Enter the global ranked queue; if an opponent is already waiting the
+        # match is created immediately and both posts go public server-side.
+        ranked_result = enter_ranked_queue(current_user_id, vibe_id, post.id)
 
     # Also attach to a specific league matchup if league_id was provided
     if league_id:
@@ -277,11 +301,34 @@ async def create_post(
             post_id=post.id,
         )
 
+    db.refresh(post)  # ranked match may have published the post already
     profiles = fetch_user_profiles([current_user_id])
     out = _build_post_out(post, db, current_user_id, profiles)
     # Surface streak/XP/badge rewards so the client can celebrate instantly.
     out.engagement = engagement or None
+    out.ranked = ranked_result or None
     return out
+
+
+class PublishPostsRequest(BaseModel):
+    post_ids: List[str]
+
+
+@router.post("/internal/publish")
+def publish_ranked_posts(body: PublishPostsRequest, db: Session = Depends(get_db)):
+    """Internal: flip queued ranked posts public once a match is found.
+
+    Called by league-service when a ranked matchup is created. Not reachable
+    through the gateway (internal routes are blocked there).
+    """
+    published = []
+    for post_id in body.post_ids:
+        post = db.query(Post).filter(Post.id == post_id).first()
+        if post and post.visibility == PostVisibility.queued:
+            post.visibility = PostVisibility.public
+            published.append(post_id)
+    db.commit()
+    return {"published": published}
 
 
 @router.get("/feed", response_model=PostFeedPage)
@@ -300,13 +347,20 @@ def get_feed(
     q = db.query(Post).options(joinedload(Post.vibe)).filter(Post.is_active.is_(True))
 
     if following:
-        # Fetch the IDs of users the current user follows
+        # Fetch the IDs of users the current user follows. Followers-only posts
+        # are visible here; queued/private never leak.
         followed_ids = fetch_followed_ids(current_user_id)
         if not followed_ids:
             return PostFeedPage(posts=[], total=0, page=page, has_more=False)
-        q = q.filter(Post.user_id.in_(followed_ids))
+        q = q.filter(
+            Post.user_id.in_(followed_ids),
+            Post.visibility.in_([PostVisibility.public, PostVisibility.followers]),
+        )
     elif league_id:
-        q = q.filter(Post.league_id == league_id)
+        q = q.filter(
+            Post.league_id == league_id,
+            Post.visibility.notin_([PostVisibility.queued, PostVisibility.private]),
+        )
     else:
         q = q.filter(Post.visibility == PostVisibility.public)
 
@@ -379,6 +433,9 @@ def get_post(
     post = db.query(Post).filter(Post.id == post_id, Post.is_active.is_(True)).first()
     if not post:
         raise HTTPException(status_code=404, detail="Post not found")
+    # Privacy: queued/private posts are only visible to their owner.
+    if post.user_id != current_user_id and post.visibility in (PostVisibility.queued, PostVisibility.private):
+        raise HTTPException(status_code=404, detail="Post not found")
     profiles = fetch_user_profiles([post.user_id])
     return _build_post_out(post, db, current_user_id, profiles)
 
@@ -395,6 +452,12 @@ def toggle_visibility(
         raise HTTPException(status_code=404, detail="Post not found")
     if post.user_id != current_user_id:
         raise HTTPException(status_code=403, detail="Not your post")
+    # Ranked ladder posts are immutable: always public once matched, never
+    # hideable — the battle's audience must be able to see both sides.
+    if post.is_ranked:
+        raise HTTPException(status_code=400, detail="Ranked postların görünürlüğü değiştirilemez")
+    if visibility == PostVisibility.queued:
+        raise HTTPException(status_code=400, detail="queued görünürlüğü manuel seçilemez")
     post.visibility = visibility
     db.commit()
     db.refresh(post)

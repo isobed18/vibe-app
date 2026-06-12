@@ -18,15 +18,22 @@ import { MotionAccent } from "../../src/components/ui/MotionAccent";
 import { useCelebration } from "../../src/context/CelebrationContext";
 import { useSettings } from "../../src/context/SettingsContext";
 import { useToast } from "../../src/context/ToastContext";
-import { battlesApi, postsApi, vibesApi } from "../../src/services/api";
+import { postsApi, vibesApi } from "../../src/services/api";
 
 type Vibe = { id: string; prompt_text: string; emoji: string | null; hours_remaining: number | null };
 type PostMode = "none" | "custom" | "ranked";
+type PostVisibility = "public" | "followers" | "private";
 
 const MODES: Array<{ key: PostMode; title: string; subtitle: string; icon: keyof typeof Ionicons.glyphMap }> = [
-  { key: "none", title: "None", subtitle: "Normal feed post", icon: "albums-outline" },
-  { key: "custom", title: "Custom challenge", subtitle: "Duel a friend after posting", icon: "people-outline" },
-  { key: "ranked", title: "Global ranked", subtitle: "Queue for RP", icon: "trophy-outline" },
+  { key: "none", title: "Normal", subtitle: "Feed postu — XP kazan", icon: "albums-outline" },
+  { key: "custom", title: "Custom challenge", subtitle: "Arkadaşınla düello", icon: "people-outline" },
+  { key: "ranked", title: "Global Ranked", subtitle: "Haftanın vibe'ı · RP kazan", icon: "trophy-outline" },
+];
+
+const VISIBILITIES: Array<{ key: PostVisibility; title: string; icon: keyof typeof Ionicons.glyphMap }> = [
+  { key: "public", title: "Herkese açık", icon: "globe-outline" },
+  { key: "followers", title: "Sadece takipçiler", icon: "people-outline" },
+  { key: "private", title: "Gizli", icon: "lock-closed-outline" },
 ];
 
 function SelectedMedia({ uri, onRemove }: { uri: string; onRemove: () => void }) {
@@ -66,6 +73,9 @@ export default function UploadScreen() {
   const [videoUri, setVideoUri] = useState<string | null>(null);
   const [caption, setCaption] = useState("");
   const [postMode, setPostMode] = useState<PostMode>("none");
+  const [visibility, setVisibility] = useState<PostVisibility>("public");
+  const [attachVibe, setAttachVibe] = useState(false);
+  const [rankedWaiting, setRankedWaiting] = useState(false);
   const [uploading, setUploading] = useState(false);
   const [done, setDone] = useState(false);
   const [engagement, setEngagement] = useState<any>(null);
@@ -118,37 +128,41 @@ export default function UploadScreen() {
       showToast({ message: "Pick or record a video first.", variant: "info" });
       return;
     }
-    if (!vibe) {
-      showToast({ message: "No active vibe this week.", variant: "info" });
+    const isRanked = postMode === "ranked";
+    if (isRanked && !vibe) {
+      showToast({ message: "Ranked için aktif haftalık vibe gerekli.", variant: "info" });
       return;
     }
 
     try {
       setUploading(true);
       const formData = new FormData();
-      formData.append("vibe_id", vibe.id);
+      // Ranked entries ALWAYS ride the weekly vibe; normal posts may tag it
+      // optionally, otherwise they land in the FREESTYLE bucket.
+      const useVibe = isRanked || postMode === "custom" || attachVibe;
+      formData.append("vibe_id", useVibe && vibe ? vibe.id : "FREESTYLE");
       formData.append("caption", caption);
-      formData.append("visibility", "public");
+      formData.append("visibility", isRanked ? "public" : visibility);
+      formData.append("is_ranked", isRanked ? "true" : "false");
       appendVideo(formData, videoUri);
       const { data: post } = await postsApi.create(formData);
 
-      let matchedMatchupId: string | null = null;
-      if (postMode === "ranked") {
-        try {
-          const { data } = await battlesApi.rankedEnter(vibe.id, post.id);
-          if (data?.status === "matched" && data.matchup_id) matchedMatchupId = data.matchup_id;
-        } catch (err) {
-          console.warn("Failed to enter ranked queue:", err);
-        }
-      }
+      // Ranked queue is entered server-side during post creation.
+      const ranked = post.ranked ?? null;
+      const matchedMatchupId = ranked?.status === "matched" ? ranked.matchup_id ?? null : null;
 
       Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
       setLastCaption(caption);
       setLastMode(postMode);
       setEngagement(post.engagement ?? null);
+      setRankedWaiting(isRanked && !matchedMatchupId);
       setVideoUri(null);
       setCaption("");
-      celebrate({ kind: "post", title: "Outfit shared!", subtitle: "Your post is live." });
+      if (isRanked && !matchedMatchupId) {
+        celebrate({ kind: "post", title: "Sıraya girdin! ⚔️", subtitle: "Rakip bulununca postun yayınlanacak." });
+      } else {
+        celebrate({ kind: "post", title: "Outfit shared!", subtitle: "Your post is live." });
+      }
       if (post.engagement?.xp_awarded > 0) {
         celebrate({ kind: "xp", title: `+${post.engagement.xp_awarded} XP`, subtitle: "Style progress updated." });
       }
@@ -182,10 +196,14 @@ export default function UploadScreen() {
       <ScrollView style={s.container} contentContainerStyle={s.doneContent}>
         <View style={s.successMotion}>
           <MotionAccent preset="sparkle" size={128} loop={false} />
-          <Ionicons name="checkmark-circle" size={76} color={colors.success} style={s.successIcon} />
+          <Ionicons name={rankedWaiting ? "hourglass" : "checkmark-circle"} size={76} color={colors.success} style={s.successIcon} />
         </View>
-        <Text style={s.doneTitle}>Outfit shared</Text>
-        <Text style={s.doneSub}>Your post is live and ready for voting.</Text>
+        <Text style={s.doneTitle}>{rankedWaiting ? "Rakip aranıyor…" : "Outfit shared"}</Text>
+        <Text style={s.doneSub}>
+          {rankedWaiting
+            ? "Postun eşleşme bulunana kadar gizli kalacak. Rakip bulununca bildirim ve VS ekranı gelecek!"
+            : "Your post is live and ready for voting."}
+        </Text>
         <View style={s.overviewCard}>
           <Text style={s.overviewHeader}>Post details</Text>
           <Text style={s.overviewLine}>{vibe?.emoji} {vibe?.prompt_text}</Text>
@@ -270,12 +288,45 @@ export default function UploadScreen() {
             </TouchableOpacity>
           ))}
         </View>
+        {postMode === "ranked" && (
+          <Text style={s.modeHint}>
+            ⚔️ Ranked post eşleşme bulunana kadar gizli kalır, eşleşince otomatik herkese açılır ve bir daha değiştirilemez.
+          </Text>
+        )}
       </View>
 
+      {postMode === "none" && (
+        <View style={s.section}>
+          <Text style={s.label}>Görünürlük</Text>
+          <View style={{ flexDirection: "row", gap: 8 }}>
+            {VISIBILITIES.map((v) => (
+              <TouchableOpacity
+                key={v.key}
+                style={[s.visChip, visibility === v.key && s.modeChipActive]}
+                onPress={() => setVisibility(v.key)}
+              >
+                <Ionicons name={v.icon} size={16} color={visibility === v.key ? colors.primary : colors.textMuted} />
+                <Text style={[s.visChipText, visibility === v.key && { color: colors.primary }]}>{v.title}</Text>
+              </TouchableOpacity>
+            ))}
+          </View>
+          {vibe && (
+            <TouchableOpacity style={s.attachVibeRow} onPress={() => setAttachVibe((a) => !a)}>
+              <Ionicons
+                name={attachVibe ? "checkbox" : "square-outline"}
+                size={20}
+                color={attachVibe ? colors.primary : colors.textMuted}
+              />
+              <Text style={s.attachVibeText}>Haftanın vibe'ı ile etiketle ({vibe.emoji} {vibe.prompt_text})</Text>
+            </TouchableOpacity>
+          )}
+        </View>
+      )}
+
       <TouchableOpacity
-        style={[s.btn, (!videoUri || !vibe || uploading) && { opacity: 0.5 }]}
+        style={[s.btn, (!videoUri || uploading || (postMode === "ranked" && !vibe)) && { opacity: 0.5 }]}
         onPress={submit}
-        disabled={!videoUri || !vibe || uploading}
+        disabled={!videoUri || uploading || (postMode === "ranked" && !vibe)}
       >
         {uploading ? (
           <ActivityIndicator color="#fff" />
@@ -319,6 +370,14 @@ const styles = (colors: any) => StyleSheet.create({
   modeChipActive: { borderColor: colors.primary, backgroundColor: `${colors.primary}14` },
   modeTitle: { color: colors.text, fontWeight: "900", fontSize: 14, marginTop: 6 },
   modeSub: { color: colors.textMuted, fontSize: 12, marginTop: 2 },
+  modeHint: { color: colors.textMuted, fontSize: 12, marginTop: 10, lineHeight: 17 },
+  visChip: {
+    flex: 1, alignItems: "center", gap: 4, backgroundColor: colors.surface,
+    borderRadius: 12, paddingVertical: 12, borderWidth: 1, borderColor: colors.border,
+  },
+  visChipText: { color: colors.textMuted, fontSize: 11, fontWeight: "800" },
+  attachVibeRow: { flexDirection: "row", alignItems: "center", gap: 8, marginTop: 14 },
+  attachVibeText: { color: colors.text, fontSize: 13, fontWeight: "600", flex: 1 },
   btn: { flexDirection: "row", backgroundColor: colors.primary, margin: 16, marginTop: 24, borderRadius: 10, padding: 16, justifyContent: "center", alignItems: "center" },
   btnText: { color: "#fff", fontWeight: "900", fontSize: 16 },
   doneContent: { flexGrow: 1, alignItems: "center", justifyContent: "center", padding: 20 },

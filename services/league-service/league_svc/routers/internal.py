@@ -126,6 +126,64 @@ def _touch_rank_and_get_rp(user_id: str) -> int:
     return _fetch_user_rank_points(user_id)
 
 
+def _fetch_promo_active(user_id: str) -> bool:
+    """Is the user's next ranked match a promotion (rank-up) match?"""
+    try:
+        r = httpx.get(f"{USER_SERVICE_URL}/internal/users", params={"ids": user_id}, timeout=3.0)
+        if r.status_code == 200:
+            return bool((r.json().get(user_id) or {}).get("promo_active"))
+    except Exception as exc:
+        logger.warning("_fetch_promo_active failed for %s: %s", user_id, exc)
+    return False
+
+
+def _publish_posts(post_ids: list[str]) -> None:
+    """Tell content-service to flip queued ranked posts public (match found)."""
+    from league_svc.config import CONTENT_SERVICE_URL
+    try:
+        httpx.post(
+            f"{CONTENT_SERVICE_URL}/posts/internal/publish",
+            json={"post_ids": [pid for pid in post_ids if pid]},
+            timeout=5.0,
+        )
+    except Exception as exc:
+        logger.warning("_publish_posts failed for %s: %s", post_ids, exc)
+
+
+def _ws_match_found(matchup) -> None:
+    """Push the match_found event to both players over the live socket.
+
+    Sync endpoints run in a worker thread; the sockets live on the server's
+    event loop, so the coroutine is scheduled onto that loop thread-safely.
+    """
+    import asyncio
+    from league_svc.routers.websocket import manager
+
+    event = {
+        "type": "match_found",
+        "data": {
+            "matchup_id": matchup.id,
+            "vibe_id": matchup.vibe_id,
+            "challenger_id": matchup.challenger_id,
+            "opponent_id": matchup.opponent_id,
+        },
+    }
+
+    async def _send():
+        await manager.send_to_user(matchup.challenger_id, event)
+        await manager.send_to_user(matchup.opponent_id, event)
+        await manager.broadcast_to_league("all", event)
+
+    loop = getattr(manager, "loop", None)
+    if loop is None:
+        logger.warning("_ws_match_found: no event loop captured yet; skipping WS push")
+        return
+    try:
+        asyncio.run_coroutine_threadsafe(_send(), loop)
+    except Exception as exc:
+        logger.warning("_ws_match_found failed: %s", exc)
+
+
 def _notify_user(user_id: str, notif_type: str, title: str, body: str, related_id: Optional[str] = None):
     """Fire-and-forget: create notification + push via user-service."""
     try:
@@ -142,6 +200,24 @@ def _notify_user(user_id: str, notif_type: str, title: str, body: str, related_i
         )
     except Exception as exc:
         logger.warning("_notify_user failed for %s: %s", user_id, exc)
+
+
+@router.get("/matchups/involves")
+def matchup_involves(user_id: str, post_id: str, db: Session = Depends(get_db)):
+    """Is this post part of a matchup the user is fighting in?
+
+    content-service asks before accepting a star rating: players can never
+    rate the posts of their OWN battle (neither side).
+    """
+    m = (
+        db.query(Matchup)
+        .filter(
+            or_(Matchup.challenger_post_id == post_id, Matchup.opponent_post_id == post_id),
+            or_(Matchup.challenger_id == user_id, Matchup.opponent_id == user_id),
+        )
+        .first()
+    )
+    return {"involved": m is not None, "matchup_id": m.id if m else None}
 
 
 @router.post("/ranked/enter")
@@ -191,19 +267,40 @@ def internal_enter_ranked_queue(
     # Fetch user's RP for matchmaking, applying inactivity decay on entry.
     user_rp = _touch_rank_and_get_rp(user_id)
 
-    # Find an opponent waiting for the same vibe in RP range
-    opponent = (
-        db.query(RankedQueueEntry)
-        .filter(
-            RankedQueueEntry.vibe_id == vibe_id,
-            RankedQueueEntry.status == QueueStatus.waiting,
-            RankedQueueEntry.user_id != user_id,
-            RankedQueueEntry.rank_points >= user_rp - 300,
-            RankedQueueEntry.rank_points <= user_rp + 300,
+    # MMR: a promotion (rank-up) match prefers an opponent from ABOVE — you
+    # must beat the tier you're entering. Falls back to the normal window.
+    opponent = None
+    if _fetch_promo_active(user_id):
+        opponent = (
+            db.query(RankedQueueEntry)
+            .filter(
+                RankedQueueEntry.vibe_id == vibe_id,
+                RankedQueueEntry.status == QueueStatus.waiting,
+                RankedQueueEntry.user_id != user_id,
+                RankedQueueEntry.rank_points > user_rp,
+                RankedQueueEntry.rank_points <= user_rp + 600,
+            )
+            .order_by(RankedQueueEntry.rank_points.asc())  # closest above first
+            .first()
         )
-        .order_by(RankedQueueEntry.joined_at.asc())  # oldest waiter first
-        .first()
-    )
+        if opponent:
+            logger.info("Promo match: %s (RP=%d) vs higher-ranked %s (RP=%d)",
+                        user_id, user_rp, opponent.user_id, opponent.rank_points)
+
+    # Standard window: ±300 RP, oldest waiter first.
+    if opponent is None:
+        opponent = (
+            db.query(RankedQueueEntry)
+            .filter(
+                RankedQueueEntry.vibe_id == vibe_id,
+                RankedQueueEntry.status == QueueStatus.waiting,
+                RankedQueueEntry.user_id != user_id,
+                RankedQueueEntry.rank_points >= user_rp - 300,
+                RankedQueueEntry.rank_points <= user_rp + 300,
+            )
+            .order_by(RankedQueueEntry.joined_at.asc())  # oldest waiter first
+            .first()
+        )
 
     if opponent:
         # Ensure RANKED_GLOBAL league exists
@@ -248,7 +345,11 @@ def internal_enter_ranked_queue(
             opponent.user_id, user_id, vibe_id, matchup.id,
         )
 
-        # Notify both players
+        # Both queued ranked posts go public the moment the match exists.
+        _publish_posts([matchup.challenger_post_id, matchup.opponent_post_id])
+
+        # Live WS event (instant VS screen) + push/in-app notification.
+        _ws_match_found(matchup)
         _notify_user(
             opponent.user_id,
             "battle_matched",

@@ -34,6 +34,25 @@ def get_db():
         db.close()
 
 
+def _apply_migrations():
+    """Idempotent SQLite column adds for iterative dev."""
+    if not DATABASE_URL.startswith("sqlite"):
+        return
+    from sqlalchemy import text
+    migrations = [
+        ("vibes", "kind", "VARCHAR(10) DEFAULT 'weekly'"),
+        ("posts", "is_ranked", "INTEGER DEFAULT 0"),
+    ]
+    with engine.connect() as conn:
+        for table, col, col_type in migrations:
+            try:
+                conn.execute(text(f"ALTER TABLE {table} ADD COLUMN {col} {col_type}"))
+                conn.commit()
+            except Exception:
+                pass  # already exists
+
+
 def init_db():
     from content_svc.models import post, rating, vibe, like, comment  # noqa: F401
     Base.metadata.create_all(bind=engine)
+    _apply_migrations()

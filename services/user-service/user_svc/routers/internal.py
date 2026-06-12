@@ -71,7 +71,10 @@ def internal_batch_users(
             "avatar_url": u.avatar_url,
             "rank_tier": u.rank_tier.value if hasattr(u.rank_tier, "value") else u.rank_tier,
             "rank_points": u.rank_points,
+            "level": u.level,
             "gender": u.gender,
+            "is_admin": bool(u.is_admin),
+            "promo_active": bool(getattr(u, "promo_active", False)),
         }
         for u in users
     }

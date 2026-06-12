@@ -65,6 +65,7 @@ export const vibesApi = {
     description: string;
     start_at: string;
     end_at: string;
+    kind?: "weekly" | "custom";
   }) => api.post("/vibes", data),
 };
 

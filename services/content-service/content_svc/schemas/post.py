@@ -36,6 +36,10 @@ class PostOut(BaseModel):
     # Instant-feedback payload returned ONLY on post creation: streak/XP/badge
     # rewards from user-service so the client can celebrate immediately.
     engagement: Optional[dict] = None
+    # Ranked ladder entry flag + the queue result returned on creation
+    # ({status: matched|waiting, matchup_id?}) so the client can react instantly.
+    is_ranked: bool = False
+    ranked: Optional[dict] = None
 
     model_config = {"from_attributes": True}
 

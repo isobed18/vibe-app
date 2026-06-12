@@ -133,6 +133,7 @@ export default function FriendsScreen() {
         description: "Özel Düello / Custom Battle",
         start_at: now.toISOString(),
         end_at: end.toISOString(),
+        kind: "custom", // never touches the weekly ranked vibe
       });
 
       // 2. Create the matchup in league-service

@@ -15,6 +15,7 @@ import { useNotifications } from "../../src/context/NotificationsContext";
 import { useSettings } from "../../src/context/SettingsContext";
 import LottieView from "lottie-react-native";
 import * as Haptics from "expo-haptics";
+import { RankAvatar } from "../../src/components/RankAvatar";
 
 const { height: SCREEN_HEIGHT } = Dimensions.get("window");
 
@@ -532,6 +533,10 @@ type Battle = {
   status: string;
   challenger_post: BattlePost | null;
   opponent_post: BattlePost | null;
+  challenger_rank?: string | null;
+  opponent_rank?: string | null;
+  challenger_avatar?: string | null;
+  opponent_avatar?: string | null;
   winner_id: string | null;
   resolved_at: string | null;
 };
@@ -604,22 +609,25 @@ function FeedBattleCard({
   const { colors } = useSettings();
   const fbc = getStylesFbc(colors, cardHeight);
   const isResolved = battle.status === "resolved";
-  const [activePostId, setActivePostId] = useState<string | null>(
-    battle.challenger_post?.id ?? battle.opponent_post?.id ?? null
-  );
 
   const [challenger, setChallenger] = useState(battle.challenger_post);
   const [opponent, setOpponent] = useState(battle.opponent_post);
   const [introDone, setIntroDone] = useState(false);
+  const [fullscreenUri, setFullscreenUri] = useState<string | null>(null);
   const intro = useRef(new Animated.Value(0)).current;
+
+  // The viewer can never rate a battle they are fighting in (either side).
+  const isMyBattle =
+    !!currentUserId &&
+    (challenger?.user_id === currentUserId || opponent?.user_id === currentUserId);
 
   useEffect(() => {
     if (!isVisible || introDone || !challenger || !opponent) return;
     intro.setValue(0);
     Animated.sequence([
-      Animated.timing(intro, { toValue: 1, duration: 520, useNativeDriver: true }),
-      Animated.delay(520),
-      Animated.timing(intro, { toValue: 2, duration: 360, useNativeDriver: true }),
+      Animated.timing(intro, { toValue: 1, duration: 700, useNativeDriver: true }),
+      Animated.delay(1100),
+      Animated.timing(intro, { toValue: 2, duration: 520, useNativeDriver: true }),
     ]).start(() => setIntroDone(true));
   }, [isVisible, introDone, challenger, opponent, intro]);
 
@@ -643,6 +651,64 @@ function FeedBattleCard({
     }
   };
 
+  const renderSide = (post: BattlePost | null, rankTier?: string | null) => {
+    if (!post) {
+      return (
+        <View style={fbc.noPost}>
+          <Text style={fbc.noPostText}>Bekleniyor...</Text>
+        </View>
+      );
+    }
+    const uri = normalizeMediaUrl(post.video_url) ?? post.video_url;
+    return (
+      <View style={{ flex: 1 }}>
+        <View style={fbc.videoWrap}>
+          {/* Both sides play simultaneously while the card is on screen. */}
+          {isVisible ? (
+            <AutoVideo uri={uri} />
+          ) : (
+            <View style={fbc.videoPlaceholder}>
+              <Ionicons name="play-circle-outline" size={40} color="rgba(255,255,255,0.7)" />
+            </View>
+          )}
+          <TouchableOpacity style={fbc.fullscreenBtn} onPress={() => setFullscreenUri(uri)} hitSlop={8}>
+            <Ionicons name="expand-outline" size={16} color="#fff" />
+          </TouchableOpacity>
+          {isResolved && battle.winner_id === post.user_id && <SplitWinnerBadge />}
+        </View>
+
+        <View style={fbc.infoOverlay}>
+          <View style={fbc.userRow}>
+            {/* Static (last-frame) rank badge after the intro animation. */}
+            {introDone && (
+              <RankAvatar
+                tier={rankTier}
+                avatarUrl={post.avatar_url ? normalizeMediaUrl(post.avatar_url) ?? post.avatar_url : null}
+                username={post.username}
+                size={44}
+                animated={false}
+              />
+            )}
+            <Text style={fbc.username}>@{post.username}</Text>
+          </View>
+          <Text style={fbc.ratingText}>
+            ★ {post.avg_rating > 0 ? post.avg_rating.toFixed(1) : "—"} · {post.rating_count} oy
+          </Text>
+
+          {isMyBattle ? (
+            <Text style={fbc.myPostText}>
+              {post.user_id === currentUserId ? "Senin Kombinin" : "Kendi karşılaşman — oy veremezsin"}
+            </Text>
+          ) : post.user_rating === null ? (
+            <SplitStarRating postId={post.id} current={null} onRated={(score) => handleRate(post.id, score)} />
+          ) : (
+            <Text style={fbc.ratedText}>Puanın: {post.user_rating} ★</Text>
+          )}
+        </View>
+      </View>
+    );
+  };
+
   return (
     <View style={fbc.container}>
       {/* Top vibe details overlay */}
@@ -656,87 +722,8 @@ function FeedBattleCard({
 
       {/* Main split screen layout */}
       <View style={fbc.splitLayout}>
-        {/* Left side: Challenger */}
-        <View style={fbc.side}>
-          {challenger ? (
-            <View style={{ flex: 1 }}>
-              <TouchableOpacity
-                style={fbc.videoWrap}
-                activeOpacity={0.9}
-                onPress={() => setActivePostId(challenger.id)}
-              >
-                {isVisible && activePostId === challenger.id ? (
-                  <AutoVideo uri={normalizeMediaUrl(challenger.video_url) ?? challenger.video_url} />
-                ) : (
-                  <View style={fbc.videoPlaceholder}>
-                    <Ionicons name="play-circle-outline" size={40} color="rgba(255,255,255,0.7)" />
-                  </View>
-                )}
-                {isResolved && battle.winner_id === challenger.user_id && <SplitWinnerBadge />}
-              </TouchableOpacity>
-              
-              <View style={fbc.infoOverlay}>
-                <Text style={fbc.username}>@{challenger.username}</Text>
-                <Text style={fbc.ratingText}>
-                  ★ {challenger.avg_rating > 0 ? challenger.avg_rating.toFixed(1) : "—"} · {challenger.rating_count} oy
-                </Text>
-                
-                {challenger.user_id === currentUserId ? (
-                  <Text style={fbc.myPostText}>Senin Kombinin</Text>
-                ) : challenger.user_rating === null ? (
-                  <SplitStarRating postId={challenger.id} current={null} onRated={(score) => handleRate(challenger.id, score)} />
-                ) : (
-                  <Text style={fbc.ratedText}>Puanın: {challenger.user_rating} ★</Text>
-                )}
-              </View>
-            </View>
-          ) : (
-            <View style={fbc.noPost}>
-              <Text style={fbc.noPostText}>Bekleniyor...</Text>
-            </View>
-          )}
-        </View>
-
-        {/* Right side: Opponent */}
-        <View style={fbc.side}>
-          {opponent ? (
-            <View style={{ flex: 1 }}>
-              <TouchableOpacity
-                style={fbc.videoWrap}
-                activeOpacity={0.9}
-                onPress={() => setActivePostId(opponent.id)}
-              >
-                {isVisible && activePostId === opponent.id ? (
-                  <AutoVideo uri={normalizeMediaUrl(opponent.video_url) ?? opponent.video_url} />
-                ) : (
-                  <View style={fbc.videoPlaceholder}>
-                    <Ionicons name="play-circle-outline" size={40} color="rgba(255,255,255,0.7)" />
-                  </View>
-                )}
-                {isResolved && battle.winner_id === opponent.user_id && <SplitWinnerBadge />}
-              </TouchableOpacity>
-              
-              <View style={fbc.infoOverlay}>
-                <Text style={fbc.username}>@{opponent.username}</Text>
-                <Text style={fbc.ratingText}>
-                  ★ {opponent.avg_rating > 0 ? opponent.avg_rating.toFixed(1) : "—"} · {opponent.rating_count} oy
-                </Text>
-                
-                {opponent.user_id === currentUserId ? (
-                  <Text style={fbc.myPostText}>Senin Kombinin</Text>
-                ) : opponent.user_rating === null ? (
-                  <SplitStarRating postId={opponent.id} current={null} onRated={(score) => handleRate(opponent.id, score)} />
-                ) : (
-                  <Text style={fbc.ratedText}>Puanın: {opponent.user_rating} ★</Text>
-                )}
-              </View>
-            </View>
-          ) : (
-            <View style={fbc.noPost}>
-              <Text style={fbc.noPostText}>Bekleniyor...</Text>
-            </View>
-          )}
-        </View>
+        <View style={fbc.side}>{renderSide(challenger, battle.challenger_rank)}</View>
+        <View style={fbc.side}>{renderSide(opponent, battle.opponent_rank)}</View>
 
         {/* VS Floating Badge */}
         <View style={fbc.vsOverlay}>
@@ -744,51 +731,75 @@ function FeedBattleCard({
         </View>
       </View>
 
+      {/* Fullscreen viewer */}
+      <Modal visible={!!fullscreenUri} animationType="fade" onRequestClose={() => setFullscreenUri(null)}>
+        <View style={fbc.fullscreenWrap}>
+          {fullscreenUri && <AutoVideo uri={fullscreenUri} />}
+          <TouchableOpacity style={fbc.fullscreenClose} onPress={() => setFullscreenUri(null)} hitSlop={10}>
+            <Ionicons name="close" size={28} color="#fff" />
+          </TouchableOpacity>
+        </View>
+      </Modal>
+
+      {/* First-view intro: animated rank rings (profile photo inside) + VS
+          lottie appear BIG in the center, then shrink toward each side's
+          avatar position. After it finishes, ranks render as still frames. */}
       {!introDone && isVisible && challenger && opponent && (
         <Animated.View
           pointerEvents="none"
           style={[
             fbc.introOverlay,
             {
-              opacity: intro.interpolate({ inputRange: [0, 1, 2], outputRange: [0, 1, 0] }),
+              opacity: intro.interpolate({ inputRange: [0, 0.18, 1, 1.85, 2], outputRange: [0, 1, 1, 1, 0] }),
             },
           ]}
         >
           <Animated.View
-            style={[
-              fbc.introAvatar,
-              {
-                transform: [
-                  { scale: intro.interpolate({ inputRange: [0, 1, 2], outputRange: [1.6, 1.25, 0.45] }) },
-                  { translateX: intro.interpolate({ inputRange: [0, 1, 2], outputRange: [-40, -76, -126] }) },
-                  { translateY: intro.interpolate({ inputRange: [0, 1, 2], outputRange: [0, 0, -190] }) },
-                ],
-              },
-            ]}
+            style={{
+              transform: [
+                { translateX: intro.interpolate({ inputRange: [0, 1, 2], outputRange: [-70, -90, -SCREEN_HEIGHT * 0.105] }) },
+                { translateY: intro.interpolate({ inputRange: [0, 1, 2], outputRange: [0, 0, cardHeight * 0.30] }) },
+                { scale: intro.interpolate({ inputRange: [0, 1, 2], outputRange: [1.45, 1.2, 0.3] }) },
+              ],
+            }}
           >
-            <Text style={fbc.introAvatarText}>{challenger.username[0]?.toUpperCase()}</Text>
+            <RankAvatar
+              tier={battle.challenger_rank}
+              avatarUrl={challenger.avatar_url ? normalizeMediaUrl(challenger.avatar_url) ?? challenger.avatar_url : null}
+              username={challenger.username}
+              size={150}
+              animated
+            />
           </Animated.View>
           <Animated.View
             style={[
               fbc.introVs,
-              { transform: [{ scale: intro.interpolate({ inputRange: [0, 1, 2], outputRange: [0.4, 1.2, 0.55] }) }] },
+              { transform: [{ scale: intro.interpolate({ inputRange: [0, 1, 2], outputRange: [0.3, 1.15, 0.4] }) }] },
             ]}
           >
-            <Text style={fbc.introVsText}>VS</Text>
+            <LottieView
+              source={require("../../assets/lottie/versus.json")}
+              autoPlay
+              loop
+              style={{ width: 150, height: 150 }}
+            />
           </Animated.View>
           <Animated.View
-            style={[
-              fbc.introAvatar,
-              {
-                transform: [
-                  { scale: intro.interpolate({ inputRange: [0, 1, 2], outputRange: [1.6, 1.25, 0.45] }) },
-                  { translateX: intro.interpolate({ inputRange: [0, 1, 2], outputRange: [40, 76, 126] }) },
-                  { translateY: intro.interpolate({ inputRange: [0, 1, 2], outputRange: [0, 0, -190] }) },
-                ],
-              },
-            ]}
+            style={{
+              transform: [
+                { translateX: intro.interpolate({ inputRange: [0, 1, 2], outputRange: [70, 90, SCREEN_HEIGHT * 0.105] }) },
+                { translateY: intro.interpolate({ inputRange: [0, 1, 2], outputRange: [0, 0, cardHeight * 0.30] }) },
+                { scale: intro.interpolate({ inputRange: [0, 1, 2], outputRange: [1.45, 1.2, 0.3] }) },
+              ],
+            }}
           >
-            <Text style={fbc.introAvatarText}>{opponent.username[0]?.toUpperCase()}</Text>
+            <RankAvatar
+              tier={battle.opponent_rank}
+              avatarUrl={opponent.avatar_url ? normalizeMediaUrl(opponent.avatar_url) ?? opponent.avatar_url : null}
+              username={opponent.username}
+              size={150}
+              animated
+            />
           </Animated.View>
         </Animated.View>
       )}
@@ -962,14 +973,39 @@ const getStylesFbc = (colors: any, cardHeight = SCREEN_HEIGHT) => StyleSheet.cre
   },
   introAvatarText: { color: "#fff", fontSize: 26, fontWeight: "900" },
   introVs: {
-    width: 56,
-    height: 56,
-    borderRadius: 28,
-    backgroundColor: "#fff",
+    width: 150,
+    height: 150,
     alignItems: "center",
     justifyContent: "center",
   },
   introVsText: { color: "#050505", fontSize: 18, fontWeight: "900" },
+  userRow: { flexDirection: "row", alignItems: "center", gap: 6 },
+  fullscreenBtn: {
+    position: "absolute",
+    top: 175,
+    right: 8,
+    width: 30,
+    height: 30,
+    borderRadius: 15,
+    alignItems: "center",
+    justifyContent: "center",
+    backgroundColor: "rgba(0,0,0,0.5)",
+    borderWidth: 1,
+    borderColor: "rgba(255,255,255,0.25)",
+    zIndex: 6,
+  },
+  fullscreenWrap: { flex: 1, backgroundColor: "#000" },
+  fullscreenClose: {
+    position: "absolute",
+    top: 54,
+    right: 18,
+    width: 40,
+    height: 40,
+    borderRadius: 20,
+    alignItems: "center",
+    justifyContent: "center",
+    backgroundColor: "rgba(0,0,0,0.55)",
+  },
 });
 
 const getStylesPc = (colors: any, cardHeight = SCREEN_HEIGHT) => StyleSheet.create({

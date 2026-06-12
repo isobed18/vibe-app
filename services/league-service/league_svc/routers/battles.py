@@ -39,9 +39,15 @@ def _fetch_post(post_id: str, rater_id: str) -> Optional[dict]:
 
 
 def _build_battle(matchup: Matchup, current_user_id: str) -> dict:
+    from league_svc.core.services import fetch_usernames
+
     c_post = _fetch_post(matchup.challenger_post_id, current_user_id) if matchup.challenger_post_id else None
     o_post = _fetch_post(matchup.opponent_post_id, current_user_id) if matchup.opponent_post_id else None
     status_val = matchup.status.value if hasattr(matchup.status, 'value') else matchup.status
+    # Rank tiers + avatars for both fighters — powers the VS rank animations.
+    profiles = fetch_usernames([matchup.challenger_id, matchup.opponent_id])
+    c_prof = profiles.get(matchup.challenger_id, {})
+    o_prof = profiles.get(matchup.opponent_id, {})
     return {
         "matchup_id": matchup.id,
         "league_id": matchup.league_id,
@@ -51,6 +57,12 @@ def _build_battle(matchup: Matchup, current_user_id: str) -> dict:
         "opponent_id": matchup.opponent_id,
         "challenger_post": c_post,
         "opponent_post": o_post,
+        "challenger_rank": c_prof.get("rank_tier"),
+        "opponent_rank": o_prof.get("rank_tier"),
+        "challenger_avatar": c_prof.get("avatar_url"),
+        "opponent_avatar": o_prof.get("avatar_url"),
+        "challenger_username": c_prof.get("username"),
+        "opponent_username": o_prof.get("username"),
         "winner_id": matchup.winner_id,
         "created_at": matchup.created_at,
         "resolved_at": matchup.resolved_at,
@@ -127,70 +139,19 @@ def enter_ranked_queue(
     user_id: str = Depends(get_current_user_id),
     db: Session = Depends(get_db),
 ):
-    # Vibe is optional: a missing vibe enters the freestyle bucket.
-    vibe_id = req.vibe_id or FREESTYLE_VIBE
+    """
+    Enter the ranked queue. Delegates to the same matchmaking core the
+    internal (post-creation) path uses, so promo-aware opponent selection,
+    post publishing, notifications and the live match_found event behave
+    identically no matter how the queue was entered.
+    """
+    from league_svc.routers.internal import RankedEnterInternal, internal_enter_ranked_queue
 
-    # Check if already in queue
-    existing = db.query(RankedQueueEntry).filter(
-        RankedQueueEntry.user_id == user_id,
-        RankedQueueEntry.status == QueueStatus.waiting
-    ).first()
+    return internal_enter_ranked_queue(
+        RankedEnterInternal(user_id=user_id, vibe_id=req.vibe_id, post_id=req.post_id),
+        db=db,
+    )
 
-    if existing:
-        return {"status": "waiting", "message": "Already in queue"}
-
-    # Get user's RP via user-service
-    user_rp = 1000 # default fallback
-    try:
-        r = httpx.get(f"{CONTENT_SERVICE_URL.replace('content', 'user')}/users/{user_id}")
-        if r.status_code == 200:
-            user_rp = r.json().get("rank_points", 1000)
-    except Exception:
-        pass
-
-    # Find opponent in the same vibe bucket (freestyle matches freestyle).
-    opponent = db.query(RankedQueueEntry).filter(
-        RankedQueueEntry.vibe_id == vibe_id,
-        RankedQueueEntry.status == QueueStatus.waiting,
-        RankedQueueEntry.user_id != user_id,
-        RankedQueueEntry.rank_points >= user_rp - 300,
-        RankedQueueEntry.rank_points <= user_rp + 300
-    ).first()
-
-    if opponent:
-        global_league_id = "RANKED_GLOBAL"
-        gl = db.query(League).filter(League.id == global_league_id).first()
-        if not gl:
-            gl = League(id=global_league_id, name="Global Ranked", creator_id="system", league_type=LeagueType.public, is_rank_league=True)
-            db.add(gl)
-            db.commit()
-
-        matchup = Matchup(
-            league_id=global_league_id,
-            vibe_id=vibe_id,
-            challenger_id=opponent.user_id,
-            opponent_id=user_id,
-            challenger_post_id=opponent.post_id,
-            opponent_post_id=req.post_id,
-            status=MatchupStatus.active
-        )
-        db.add(matchup)
-        opponent.status = QueueStatus.matched
-
-        db.commit()
-        db.refresh(matchup)
-        return {"status": "matched", "matchup_id": matchup.id}
-    else:
-        entry = RankedQueueEntry(
-            user_id=user_id,
-            vibe_id=vibe_id,
-            post_id=req.post_id,
-            rank_points=user_rp,
-            status=QueueStatus.waiting
-        )
-        db.add(entry)
-        db.commit()
-        return {"status": "waiting"}
 
 @router.get("/battles/ranked/status")
 def ranked_queue_status(

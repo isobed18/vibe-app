@@ -9,6 +9,9 @@ from content_svc.database import Base
 class PostVisibility(str, enum.Enum):
     public = "public"
     league_only = "league_only"
+    followers = "followers"   # visible only to the author's followers
+    private = "private"       # visible only to the author
+    queued = "queued"         # ranked post waiting for a match — hidden everywhere
 
 
 class Post(Base):
@@ -24,6 +27,9 @@ class Post(Base):
     thumbnail_url = Column(String(500), nullable=True)
     caption = Column(String(300), nullable=True)
     visibility = Column(Enum(PostVisibility), default=PostVisibility.public, nullable=False)
+    # Ranked (weekly-vibe ladder) posts are special: queued until matched, then
+    # forced public forever — their visibility can never be changed by the user.
+    is_ranked = Column(Boolean, default=False, nullable=False)
     avg_rating = Column(Float, default=0.0, nullable=False)
     rating_count = Column(Float, default=0, nullable=False)
     vibe_match_score = Column(Float, nullable=True)  # AI score 0-100

@@ -27,6 +27,7 @@ import { useSettings } from "../../src/context/SettingsContext";
 import { useAuth } from "../../src/context/AuthContext";
 import { useCelebration } from "../../src/context/CelebrationContext";
 import { RankAvatar, rankLabel } from "../../src/components/RankAvatar";
+import LottieView from "lottie-react-native";
 
 const { width: SW } = Dimensions.get("window");
 
@@ -155,11 +156,13 @@ function PostCard({
   isWinner,
   isLoser,
   onRated,
+  ratingDisabledReason,
 }: {
   post: BattlePost;
   isWinner: boolean;
   isLoser: boolean;
   onRated: (postId: string, score: number, newAvg: number, count: number) => void;
+  ratingDisabledReason?: string | null;
 }) {
   const { colors } = useSettings();
   const styles = getStyles(colors);
@@ -198,7 +201,13 @@ function PostCard({
         ) : null}
 
         <View style={{ marginTop: 8 }}>
-          <StarRating postId={post.id} initialRating={post.user_rating} onRated={onRated} />
+          {ratingDisabledReason ? (
+            <Text style={{ color: colors.textMuted, fontSize: 11, fontWeight: "700", textAlign: "center" }}>
+              {ratingDisabledReason}
+            </Text>
+          ) : (
+            <StarRating postId={post.id} initialRating={post.user_rating} onRated={onRated} />
+          )}
         </View>
       </View>
     </View>
@@ -210,15 +219,27 @@ function PostCard({
 function BattleCard({
   battle,
   onRated,
+  currentUserId,
 }: {
   battle: Battle;
   onRated: (matchupId: string, postId: string, rating: number) => void;
+  currentUserId?: string;
 }) {
   const { colors } = useSettings();
   const styles = getStyles(colors);
   const cWinner = battle.winner_id === battle.challenger_post?.user_id;
   const oWinner = battle.winner_id === battle.opponent_post?.user_id;
   const isResolved = battle.status === "resolved";
+  // Fighters can't rate their own battle — neither their side nor the opponent.
+  const isMyBattle =
+    !!currentUserId &&
+    (battle.challenger_post?.user_id === currentUserId || battle.opponent_post?.user_id === currentUserId);
+  const disabledReason = (post: BattlePost | null) =>
+    !isMyBattle || !post
+      ? null
+      : post.user_id === currentUserId
+        ? "Senin kombinin"
+        : "Kendi karşılaşman — oy veremezsin";
 
   const handlePostRated = (postId: string, rating: number) => {
     onRated(battle.matchup_id, postId, rating);
@@ -250,6 +271,7 @@ function BattleCard({
             isWinner={isResolved && cWinner}
             isLoser={isResolved && !cWinner}
             onRated={handlePostRated}
+            ratingDisabledReason={disabledReason(battle.challenger_post)}
           />
         ) : (
           <View style={styles.noPostCard}>
@@ -268,6 +290,7 @@ function BattleCard({
             isWinner={isResolved && oWinner}
             isLoser={isResolved && !oWinner}
             onRated={handlePostRated}
+            ratingDisabledReason={disabledReason(battle.opponent_post)}
           />
         ) : (
           <View style={styles.noPostCard}>
@@ -292,6 +315,26 @@ export default function BattleFeedScreen() {
   const [hasMore, setHasMore] = useState(true);
   const [showMatchFound, setShowMatchFound] = useState(false);
   const [globalRank, setGlobalRank] = useState<number | null>(null);
+  // One-time arena entry splash (versus lottie) per app session.
+  const [showEntrySplash, setShowEntrySplash] = useState(false);
+  const entrySplashShown = useRef(false);
+  const entryFade = useRef(new Animated.Value(1)).current;
+
+  useFocusEffect(
+    useCallback(() => {
+      if (entrySplashShown.current) return;
+      entrySplashShown.current = true;
+      setShowEntrySplash(true);
+      entryFade.setValue(1);
+      Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium).catch(() => {});
+      const t = setTimeout(() => {
+        Animated.timing(entryFade, { toValue: 0, duration: 420, useNativeDriver: true }).start(() =>
+          setShowEntrySplash(false)
+        );
+      }, 1400);
+      return () => clearTimeout(t);
+    }, [entryFade])
+  );
 
   // Subscribe to live matchup resolution events
   const { lastEvent } = useLeagueSocket("all");
@@ -401,6 +444,17 @@ export default function BattleFeedScreen() {
 
   return (
     <View style={{ flex: 1 }}>
+      {showEntrySplash && (
+        <Animated.View pointerEvents="none" style={[styles.entrySplash, { opacity: entryFade }]}>
+          <LottieView
+            source={require("../../assets/lottie/versus.json")}
+            autoPlay
+            loop={false}
+            style={{ width: 230, height: 230 }}
+          />
+          <Text style={styles.entrySplashText}>BATTLE ARENA</Text>
+        </Animated.View>
+      )}
       {showMatchFound && (
         <View style={styles.matchFoundBanner}>
           <Text style={styles.matchFoundText}>⚔️ YENİ DÜELLO EŞLEŞMESİ BULUNDU! ⚔️</Text>
@@ -463,6 +517,7 @@ export default function BattleFeedScreen() {
             key={battle.matchup_id}
             battle={battle}
             onRated={handleRated}
+            currentUserId={user?.id}
           />
         ))}
 
@@ -622,6 +677,20 @@ const getStyles = (colors: any) => StyleSheet.create({
   emptyText: { color: colors.textMuted, fontSize: 14, textAlign: "center" },
 
   // Match found banner
+  entrySplash: {
+    ...StyleSheet.absoluteFillObject,
+    zIndex: 90,
+    backgroundColor: "rgba(0,0,0,0.88)",
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  entrySplashText: {
+    color: "#fff",
+    fontSize: 22,
+    fontWeight: "900",
+    letterSpacing: 4,
+    marginTop: -16,
+  },
   matchFoundBanner: {
     position: "absolute",
     top: 0,
