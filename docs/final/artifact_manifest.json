@@ -1,0 +1,26 @@
+{
+  "deliverables": {
+    "report_docx": "C:\\Users\\Yusuf\\Desktop\\vibe-app\\docs\\final\\CENG442_Sub2_Implementation_Report.docx",
+    "report_pdf": "C:\\Users\\Yusuf\\Desktop\\vibe-app\\docs\\final\\CENG442_Sub2_Implementation_Report.pdf",
+    "presentation_pptx": "C:\\Users\\Yusuf\\Desktop\\vibe-app\\docs\\final\\CENG442_Sub2_Presentation.pptx",
+    "presentation_pdf": "C:\\Users\\Yusuf\\Desktop\\vibe-app\\docs\\final\\CENG442_Sub2_Presentation.pdf",
+    "study_docx": "C:\\Users\\Yusuf\\Desktop\\vibe-app\\docs\\final\\CENG442_Sub2_Study_Guide.docx",
+    "study_pdf": "C:\\Users\\Yusuf\\Desktop\\vibe-app\\docs\\final\\CENG442_Sub2_Study_Guide.pdf"
+  },
+  "qa": {
+    "presentation_contact_sheet": "C:\\Users\\Yusuf\\Desktop\\vibe-app\\docs\\final\\qa\\presentation_contact_sheet.png"
+  },
+  "assets": {
+    "architecture": "C:\\Users\\Yusuf\\Desktop\\vibe-app\\docs\\final\\assets\\architecture_map.png",
+    "loop": "C:\\Users\\Yusuf\\Desktop\\vibe-app\\docs\\final\\assets\\product_loop.png",
+    "services": "C:\\Users\\Yusuf\\Desktop\\vibe-app\\docs\\final\\assets\\service_grid.png",
+    "battle": "C:\\Users\\Yusuf\\Desktop\\vibe-app\\docs\\final\\assets\\battle_flow.png",
+    "wardrobe_ai": "C:\\Users\\Yusuf\\Desktop\\vibe-app\\docs\\final\\assets\\wardrobe_ai_flow.png",
+    "polyvore": "C:\\Users\\Yusuf\\Desktop\\vibe-app\\docs\\final\\assets\\polyvore_catalog_board.png",
+    "data": "C:\\Users\\Yusuf\\Desktop\\vibe-app\\docs\\final\\assets\\data_ownership.png",
+    "ops": "C:\\Users\\Yusuf\\Desktop\\vibe-app\\docs\\final\\assets\\observability_security.png",
+    "mobile": "C:\\Users\\Yusuf\\Desktop\\vibe-app\\docs\\final\\assets\\mobile_demo_placeholders.png",
+    "tests": "C:\\Users\\Yusuf\\Desktop\\vibe-app\\docs\\final\\assets\\test_evidence_panel.png",
+    "layers": "C:\\Users\\Yusuf\\Desktop\\vibe-app\\docs\\final\\assets\\architecture_layers.png"
+  }
+}

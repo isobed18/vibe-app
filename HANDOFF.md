@@ -1,5 +1,121 @@
 # HANDOFF.md
 
+## Presentation Cleanup 2026-06-12
+
+### Current State
+- Cleaned Yusuf's downloaded presentation file, not the repo-generated PPTX.
+- Source file: `CENG442_Sub2_Presentation_Redesigned.pptx`
+- Output file: `CENG442_Sub2_Presentation_Redesigned_Cleaned.pptx`
+- 10-slide output file: `CENG442_Sub2_Presentation_Redesigned_10Slides.pptx`
+
+### Completed
+- Removed slide 13 `DEMO` because it repeated the live demo sequence instead of explaining the project.
+- Removed slide 14 `VERIFICATION` because test evidence belongs in the report/Q&A, not the main project presentation flow.
+- Kept architecture, services, deployment, communication, battle, wardrobe AI, recommender, data ownership, operations, challenges, and future work slides.
+- Renumbered remaining slides from `01` to `14`.
+- Created a 10-slide version:
+  - Removed separate `OVERVIEW` slide because product loop is covered by product/architecture narrative.
+  - Merged `RECOMMENDER` content into `WARDROBE AI`.
+  - Removed separate `DATA` slide because ownership is already covered by architecture/services.
+  - Removed separate `OPERATIONS` slide because deployment/gateway points already cover it.
+  - Renumbered remaining slides from `01` to `10`.
+
+### Verification
+- Opened the cleaned PPTX with `python-pptx`.
+- Confirmed final slide count: `14`.
+- Confirmed no extra slides were added.
+- Opened the 10-slide PPTX with `python-pptx`.
+- Confirmed final slide count: `10`.
+
+## CENG442 Submission 2 Final Report Package 2026-06-12
+
+### Current State
+- **Branch**: `codex/wardrobe-recommendation-fix`
+- **Focus**: Revised final CENG442 Submission 2 implementation report, presentation, and team study guide.
+- **Working tree**: Generated documentation artifacts are uncommitted:
+  - `docs/final/CENG442_Sub2_Implementation_Report.docx`
+  - `docs/final/CENG442_Sub2_Implementation_Report.pdf`
+  - `docs/final/CENG442_Sub2_Presentation.pptx`
+  - `docs/final/CENG442_Sub2_Presentation.pdf`
+  - `docs/final/CENG442_Sub2_Study_Guide.docx`
+  - `docs/final/CENG442_Sub2_Study_Guide.pdf`
+  - `docs/final/assets/*.png`
+  - `docs/final/qa/*.png`
+  - `scripts/generate_ceng442_sub2_artifacts.py`
+
+### Completed
+- Read and followed `CENG442-Sub2-ImplementationReport.pdf` required report sections:
+  1. Introduction
+  2. Final System Architecture
+  3. Microservice Descriptions
+  4. Inter-Service Communication
+  5. Challenges and Solutions
+  6. Demo Screenshots / Test Results
+  7. Conclusion and Future Work
+- Cross-checked the current codebase and docs:
+  - `vibe_project_report (1).pdf`
+  - `MICROSERVICES.md`
+  - `PROJECT_OVERVIEW.md`
+  - `docs/WARDROBE_AI_RUNTIME.md`
+  - `docs/reports/*`
+  - `docker-compose.yml`
+  - `docker-compose.scale.yml`
+  - `services/gateway/nginx.conf`
+  - service routers/models/tests.
+- Used public/browser references for wardrobe AI context:
+  - Polyvore Outfits Dataset
+  - ACM MM 2017 Polyvore dataset notes
+  - OutfitTransformer WACV 2023 paper
+- Generated a polished English implementation report:
+  - 12-page PDF
+  - matching DOCX
+  - no branch, commit, or local file-path metadata appears in the report.
+  - explains actual implemented system, proposal deviations, service boundaries, inter-service flows, Docker/infra, AI runtime, testing, challenges, and future work.
+- Generated a 16-slide English presentation deck:
+  - PPTX + PDF
+  - no speaker/contributor split
+  - no branch, commit, or local file-path metadata appears in the slides.
+  - presents 4 business microservices + gateway + infrastructure using visual diagrams, Polyvore catalog examples, and mobile screenshot slots.
+- Generated an additional English study guide:
+  - `CENG442_Sub2_Study_Guide.docx`
+  - `CENG442_Sub2_Study_Guide.pdf`
+  - covers service roles, data ownership, key flows, AI details, architecture talking points, and likely Q&A.
+- Generated supporting diagram assets:
+  - final architecture map
+  - product loop
+  - service decomposition
+  - battle flow sequence
+  - wardrobe AI pipeline
+  - Polyvore-style catalog board
+  - data ownership diagram
+  - security/observability/scaling diagram
+  - mobile demo screenshot slots
+  - verification summary
+
+### Verification
+- `ruff check scripts/generate_ceng442_sub2_artifacts.py --select E,F,W --ignore E501` -> passed.
+- `python -m py_compile scripts/generate_ceng442_sub2_artifacts.py` -> passed.
+- Full service lint was run before artifact generation and passed:
+  - `ruff check services/... main.py --select E,F,W --ignore E501`
+- Docker stack was built and started successfully:
+  - `docker compose up -d --build`
+  - gateway, user-service, content-service, league-service, ai-service, Redis, and MinIO reported healthy/running.
+- Test evidence included in the report:
+  - core regression subset -> `84 passed`
+  - complete test sweep -> `116 passed / 3 known non-demo gaps`
+- Content cleanliness QA:
+  - no `codex`, branch, commit, Windows absolute path, `docs/final`, or `scripts/` text appears in the generated report, slides, or study guide.
+- Visual QA:
+  - presentation slide preview contact sheet generated under `docs/final/qa/`.
+  - report, presentation PDF, and study guide PDF contact sheets generated under `docs/final/qa/`.
+  - DOCX render via Documents skill could not run because LibreOffice/soffice is not available in the environment; generated PDFs were rendered and visually checked instead.
+
+### Next Steps
+- If final phone screenshots are available before submission, replace the generated mobile screenshot slot visual with real phone screenshots and regenerate the DOCX/PDF/PPTX.
+- Review final wording once manually in Word/PowerPoint before submission.
+- Optional before final submission: fix the three known test gaps or leave them as documented non-demo gaps.
+- Commit/push only after Yusuf confirms the generated final package is accepted.
+
 ## Current State
 - **Branch**: `feature/wardrobe-card-polish` (No branch changes made)
 - **Base**: current `origin/main`
