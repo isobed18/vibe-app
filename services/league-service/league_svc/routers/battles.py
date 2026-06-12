@@ -6,12 +6,13 @@ import httpx
 from datetime import datetime, timedelta
 from fastapi import APIRouter, Depends, HTTPException, Query
 from jose import jwt
+from sqlalchemy import and_, or_
 from sqlalchemy.orm import Session
 from typing import List, Optional
 
 from league_svc.database import get_db
 from league_svc.core.auth import get_current_user_id
-from league_svc.models.league import Matchup, MatchupStatus, LeagueMember, RankedQueueEntry, QueueStatus, League, LeagueType
+from league_svc.models.league import Matchup, MatchupStatus, LeagueMember, RankedQueueEntry, League, LeagueType
 from pydantic import BaseModel
 from league_svc.config import ALGORITHM, CONTENT_SERVICE_URL, SECRET_KEY, FREESTYLE_VIBE
 
@@ -48,6 +49,13 @@ def _build_battle(matchup: Matchup, current_user_id: str) -> dict:
     profiles = fetch_usernames([matchup.challenger_id, matchup.opponent_id])
     c_prof = profiles.get(matchup.challenger_id, {})
     o_prof = profiles.get(matchup.opponent_id, {})
+    # While the duel awaits approval nobody may see the opponent's video:
+    # participants see only their own side, spectators see neither.
+    if status_val == "pending":
+        if current_user_id != matchup.challenger_id:
+            c_post = None
+        if current_user_id != matchup.opponent_id:
+            o_post = None
     return {
         "matchup_id": matchup.id,
         "league_id": matchup.league_id,
@@ -64,6 +72,8 @@ def _build_battle(matchup: Matchup, current_user_id: str) -> dict:
         "challenger_username": c_prof.get("username"),
         "opponent_username": o_prof.get("username"),
         "winner_id": matchup.winner_id,
+        "challenger_approved": bool(matchup.challenger_approved),
+        "opponent_approved": bool(matchup.opponent_approved),
         "created_at": matchup.created_at,
         "resolved_at": matchup.resolved_at,
     }
@@ -85,7 +95,14 @@ def battle_feed(
 
     q = db.query(Matchup).filter(
         Matchup.league_id.in_(my_league_ids),
-        Matchup.status != MatchupStatus.resolved,
+        or_(
+            Matchup.status == MatchupStatus.active,
+            # Pending approvals are only the fighters' business.
+            and_(
+                Matchup.status == MatchupStatus.pending,
+                or_(Matchup.challenger_id == user_id, Matchup.opponent_id == user_id),
+            ),
+        ),
     )
     if league_id:
         q = q.filter(Matchup.league_id == league_id)
@@ -151,6 +168,130 @@ def enter_ranked_queue(
         RankedEnterInternal(user_id=user_id, vibe_id=req.vibe_id, post_id=req.post_id),
         db=db,
     )
+
+
+@router.post("/battles/{matchup_id}/approve")
+def approve_battle(
+    matchup_id: str,
+    user_id: str = Depends(get_current_user_id),
+    db: Session = Depends(get_db),
+):
+    """Approve a pending VS. When BOTH sides approve, the duel goes public:
+    posts are published, voting opens, and both players are notified."""
+    from league_svc.routers.internal import _notify_user, _publish_posts
+
+    matchup = db.query(Matchup).filter(Matchup.id == matchup_id).first()
+    if not matchup:
+        raise HTTPException(404, "Battle bulunamadı")
+    if user_id not in (matchup.challenger_id, matchup.opponent_id):
+        raise HTTPException(403, "Bu düellonun tarafı değilsin")
+    status_val = matchup.status.value if hasattr(matchup.status, "value") else matchup.status
+    if status_val != "pending":
+        raise HTTPException(400, "Bu düello onay aşamasında değil")
+
+    if user_id == matchup.challenger_id:
+        matchup.challenger_approved = True
+    else:
+        matchup.opponent_approved = True
+
+    both = bool(matchup.challenger_approved and matchup.opponent_approved)
+    if both:
+        matchup.status = MatchupStatus.active
+        _publish_posts([matchup.challenger_post_id, matchup.opponent_post_id])
+        for uid in (matchup.challenger_id, matchup.opponent_id):
+            _notify_user(
+                uid, "battle_live",
+                "Düello yayında! ⚔️",
+                "İki taraf da onayladı — oylama başladı. Bol şans!",
+                related_id=matchup.id,
+            )
+    else:
+        other = matchup.opponent_id if user_id == matchup.challenger_id else matchup.challenger_id
+        _notify_user(
+            other, "battle_approval",
+            "Rakibin düelloyu onayladı ✅",
+            "Senin onayın bekleniyor — onaylayınca oylama başlar.",
+            related_id=matchup.id,
+        )
+
+    db.commit()
+    return {"status": "active" if both else "pending",
+            "challenger_approved": bool(matchup.challenger_approved),
+            "opponent_approved": bool(matchup.opponent_approved)}
+
+
+@router.post("/battles/{matchup_id}/decline")
+def decline_battle(
+    matchup_id: str,
+    user_id: str = Depends(get_current_user_id),
+    db: Session = Depends(get_db),
+):
+    """Decline a pending VS (MMR dodge rules):
+
+    - the innocent side is automatically re-queued with the same post
+    - the decliner's ranked post is withdrawn so they can submit a new one
+    - repeated declines carry an ESCALATING RP penalty (first 3 are free),
+      tracked and decayed by user-service like a matchmaking dodge timer
+    """
+    from league_svc.routers.internal import (
+        RankedEnterInternal,
+        _notify_user,
+        internal_enter_ranked_queue,
+    )
+    from league_svc.config import USER_SERVICE_URL, CONTENT_SERVICE_URL
+
+    matchup = db.query(Matchup).filter(Matchup.id == matchup_id).first()
+    if not matchup:
+        raise HTTPException(404, "Battle bulunamadı")
+    if user_id not in (matchup.challenger_id, matchup.opponent_id):
+        raise HTTPException(403, "Bu düellonun tarafı değilsin")
+    status_val = matchup.status.value if hasattr(matchup.status, "value") else matchup.status
+    if status_val != "pending":
+        raise HTTPException(400, "Bu düello onay aşamasında değil")
+
+    matchup.status = MatchupStatus.declined
+    decliner_is_challenger = user_id == matchup.challenger_id
+    innocent_id = matchup.opponent_id if decliner_is_challenger else matchup.challenger_id
+    innocent_post = matchup.opponent_post_id if decliner_is_challenger else matchup.challenger_post_id
+    decliner_post = matchup.challenger_post_id if decliner_is_challenger else matchup.opponent_post_id
+    db.commit()
+
+    # Escalating dodge penalty via user-service (it owns the RP ledger).
+    penalty = {}
+    try:
+        r = httpx.post(f"{USER_SERVICE_URL}/internal/users/{user_id}/register-decline", timeout=5.0)
+        if r.status_code == 200:
+            penalty = r.json()
+    except Exception:
+        pass
+
+    # Withdraw the decliner's ranked post so they can re-shoot and re-enter.
+    if decliner_post:
+        try:
+            httpx.post(f"{CONTENT_SERVICE_URL}/posts/internal/deactivate",
+                       json={"post_id": decliner_post}, timeout=5.0)
+        except Exception:
+            pass
+
+    # Auto re-queue the innocent side with the same post.
+    requeue = {}
+    if innocent_post:
+        try:
+            requeue = internal_enter_ranked_queue(
+                RankedEnterInternal(user_id=innocent_id, vibe_id=matchup.vibe_id, post_id=innocent_post),
+                db=db,
+            )
+        except Exception:
+            requeue = {"status": "requeue_failed"}
+
+    _notify_user(
+        innocent_id, "battle_declined",
+        "Rakibin düelloyu reddetti 😕",
+        "Sorun değil — aynı postunla otomatik olarak tekrar sıraya alındın.",
+        related_id=matchup.id,
+    )
+
+    return {"status": "declined", "penalty": penalty, "innocent_requeue": requeue}
 
 
 @router.get("/battles/ranked/status")

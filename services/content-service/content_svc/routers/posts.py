@@ -7,7 +7,7 @@ from typing import Dict, List, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query, UploadFile, File, Form
 from pydantic import BaseModel
-from sqlalchemy import func, or_
+from sqlalchemy import func
 from sqlalchemy.orm import Session, joinedload
 from datetime import datetime, timezone
 
@@ -314,6 +314,10 @@ class PublishPostsRequest(BaseModel):
     post_ids: List[str]
 
 
+class DeactivatePostRequest(BaseModel):
+    post_id: str
+
+
 @router.post("/internal/publish")
 def publish_ranked_posts(body: PublishPostsRequest, db: Session = Depends(get_db)):
     """Internal: flip queued ranked posts public once a match is found.
@@ -329,6 +333,24 @@ def publish_ranked_posts(body: PublishPostsRequest, db: Session = Depends(get_db
             published.append(post_id)
     db.commit()
     return {"published": published}
+
+
+@router.post("/internal/deactivate")
+def deactivate_ranked_post(body: DeactivatePostRequest, db: Session = Depends(get_db)):
+    """Internal: withdraw a queued ranked post after a VS decline.
+
+    The owner can submit a replacement; the withdrawn video stays out of every
+    feed because it is no longer active.
+    """
+    post = db.query(Post).filter(Post.id == body.post_id).first()
+    if not post:
+        return {"deactivated": False, "reason": "not_found"}
+    if not post.is_ranked:
+        return {"deactivated": False, "reason": "not_ranked"}
+    post.is_active = False
+    post.visibility = PostVisibility.private
+    db.commit()
+    return {"deactivated": True, "post_id": body.post_id}
 
 
 @router.get("/feed", response_model=PostFeedPage)

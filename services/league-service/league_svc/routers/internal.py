@@ -247,7 +247,7 @@ def internal_enter_ranked_queue(
     # Also skip if there's already an active matchup for this user+vibe
     active_matchup = db.query(Matchup).filter(
         Matchup.vibe_id == vibe_id,
-        Matchup.status != MatchupStatus.resolved,
+        Matchup.status.in_([MatchupStatus.pending, MatchupStatus.active]),
         or_(
             Matchup.challenger_id == user_id,
             Matchup.opponent_id == user_id,
@@ -259,8 +259,6 @@ def internal_enter_ranked_queue(
             active_matchup.challenger_post_id = post_id
         elif active_matchup.opponent_id == user_id and not active_matchup.opponent_post_id:
             active_matchup.opponent_post_id = post_id
-        if active_matchup.challenger_post_id and active_matchup.opponent_post_id:
-            active_matchup.status = MatchupStatus.active
         db.commit()
         return {"status": "attached_to_existing", "matchup_id": active_matchup.id}
 
@@ -333,7 +331,8 @@ def internal_enter_ranked_queue(
             opponent_id=user_id,
             challenger_post_id=opponent.post_id,
             opponent_post_id=post_id,
-            status=MatchupStatus.active,
+            # Dual-approval: the VS goes live only after both sides confirm.
+            status=MatchupStatus.pending,
         )
         db.add(matchup)
         opponent.status = QueueStatus.matched
@@ -345,25 +344,18 @@ def internal_enter_ranked_queue(
             opponent.user_id, user_id, vibe_id, matchup.id,
         )
 
-        # Both queued ranked posts go public the moment the match exists.
-        _publish_posts([matchup.challenger_post_id, matchup.opponent_post_id])
-
+        # Posts stay hidden (queued) until BOTH players approve the duel.
         # Live WS event (instant VS screen) + push/in-app notification.
         _ws_match_found(matchup)
-        _notify_user(
-            opponent.user_id,
-            "battle_matched",
-            "Rakip bulundu! ⚔️",
-            "Ranked karşılaşman başladı. Oylamayı takip et!",
-            related_id=matchup.id,
-        )
-        _notify_user(
-            user_id,
-            "battle_matched",
-            "Rakip bulundu! ⚔️",
-            "Ranked karşılaşman başladı. Oylamayı takip et!",
-            related_id=matchup.id,
-        )
+        for uid in (opponent.user_id, user_id):
+            _notify_user(
+                uid,
+                "battle_matched",
+                "Rakip bulundu! ⚔️",
+                "Düelloyu onayla — iki taraf da onaylayınca oylama başlar. "
+                "Onaydan önce videonu değiştirebilirsin.",
+                related_id=matchup.id,
+            )
 
         return {"status": "matched", "matchup_id": matchup.id}
     else:

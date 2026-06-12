@@ -47,6 +47,11 @@ class User(Base):
     # the number of post-promotion games protected from demotion.
     promo_active = Column(Boolean, default=False, nullable=False)
     rank_shield = Column(Integer, default=0, nullable=False)
+    # MMR dodge tracking: consecutive ranked-duel declines + when the last one
+    # happened. Escalating RP penalties; the counter decays after a clean
+    # streak whose length scales with how badly the user has been dodging.
+    ranked_declines = Column(Integer, default=0, nullable=False)
+    last_decline_at = Column(DateTime(timezone=True), nullable=True)
 
     # Social graph counts (denormalized for fast reads)
     followers_count = Column(Integer, default=0, nullable=False)

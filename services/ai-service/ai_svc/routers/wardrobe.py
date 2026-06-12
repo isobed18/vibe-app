@@ -1784,6 +1784,40 @@ class WardrobeSeedRequest(BaseModel):
     clear_existing: bool = True
 
 
+@router.get("/items", tags=["dev"])
+def list_ai_wardrobe_items(
+    user_id: str = Depends(get_current_user_id),
+    db: Session = Depends(get_db),
+):
+    """List AI-service wardrobe rows.
+
+    The mobile app reads canonical wardrobe rows from user-service, but this
+    dev/test endpoint pairs with /items/seed and is used by try-on tests.
+    """
+    rows = (
+        db.query(WardrobeItem)
+        .filter(WardrobeItem.user_id == user_id)
+        .order_by(WardrobeItem.created_at.desc())
+        .all()
+    )
+    return {
+        "items": [
+            {
+                "id": item.id,
+                "label": item.label,
+                "name": item.name,
+                "image_url": item.image_url,
+                "thumbnail_url": item.thumbnail_url,
+                "dominant_colors": json.loads(item.dominant_colors or "[]"),
+                "style_tags": json.loads(item.style_tags or "[]"),
+                "source": item.source,
+            }
+            for item in rows
+        ],
+        "count": len(rows),
+    }
+
+
 @router.post("/items/seed", tags=["dev"])
 def seed_wardrobe_items(
     body: WardrobeSeedRequest,

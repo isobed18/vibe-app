@@ -11,6 +11,7 @@ It intentionally does NOT create posts, so the feed stays clean for a live demo.
 
 Usage:
     python scripts/seed_presentation_demo.py
+    python scripts/seed_presentation_demo.py --reset-db
     python scripts/seed_presentation_demo.py --polyvore-dir D:\\projects\\polyvore_outfits --per-slot 4
 """
 from __future__ import annotations
@@ -41,12 +42,12 @@ DEMO_USERS = [
         "gender": "female",
         "bio": "Clean silhouettes, polished details, weekly vibe hunter.",
         "avatar_url": "https://i.pravatar.cc/256?img=47",
-        "rank_points": 1180,
-        "rank_tier": "bronze",
-        "xp": 780,
-        "level": 6,
+        "rank_points": 420,
+        "rank_tier": "iron",
+        "xp": 280,
+        "level": 3,
         "post_streak": 5,
-        "battle_streak": 3,
+        "battle_streak": 1,
     },
     {
         "username": "defne_demo",
@@ -54,7 +55,7 @@ DEMO_USERS = [
         "gender": "female",
         "bio": "Soft glam, smart casual and very serious shoe opinions.",
         "avatar_url": "https://i.pravatar.cc/256?img=32",
-        "rank_points": 1210,
+        "rank_points": 1110,
         "rank_tier": "bronze",
         "xp": 840,
         "level": 6,
@@ -67,10 +68,10 @@ DEMO_USERS = [
         "gender": "male",
         "bio": "Menswear basics, good coats, no lazy fits.",
         "avatar_url": "https://i.pravatar.cc/256?img=12",
-        "rank_points": 1195,
-        "rank_tier": "bronze",
-        "xp": 810,
-        "level": 6,
+        "rank_points": 1285,
+        "rank_tier": "silver",
+        "xp": 1320,
+        "level": 9,
         "post_streak": 6,
         "battle_streak": 3,
     },
@@ -80,12 +81,64 @@ DEMO_USERS = [
         "gender": "male",
         "bio": "Street prep, sneakers, and ranked battles.",
         "avatar_url": "https://i.pravatar.cc/256?img=59",
-        "rank_points": 1225,
-        "rank_tier": "bronze",
-        "xp": 860,
-        "level": 6,
-        "post_streak": 5,
+        "rank_points": 1520,
+        "rank_tier": "gold",
+        "xp": 2150,
+        "level": 13,
+        "post_streak": 7,
         "battle_streak": 4,
+    },
+    {
+        "username": "zeynep_demo",
+        "email": "zeynep.demo@example.com",
+        "gender": "female",
+        "bio": "Editorial polish, crisp layers and confident color restraint.",
+        "avatar_url": "https://i.pravatar.cc/256?img=44",
+        "rank_points": 1780,
+        "rank_tier": "platinum",
+        "xp": 3250,
+        "level": 18,
+        "post_streak": 11,
+        "battle_streak": 5,
+    },
+    {
+        "username": "emre_demo",
+        "email": "emre.demo@example.com",
+        "gender": "male",
+        "bio": "Quiet luxury coats, denim discipline and sneaker timing.",
+        "avatar_url": "https://i.pravatar.cc/256?img=68",
+        "rank_points": 2040,
+        "rank_tier": "diamond",
+        "xp": 4380,
+        "level": 22,
+        "post_streak": 14,
+        "battle_streak": 7,
+    },
+    {
+        "username": "selin_demo",
+        "email": "selin.demo@example.com",
+        "gender": "female",
+        "bio": "High-low styling, strong accessories and ruthless fit checks.",
+        "avatar_url": "https://i.pravatar.cc/256?img=25",
+        "rank_points": 2260,
+        "rank_tier": "master",
+        "xp": 5900,
+        "level": 28,
+        "post_streak": 19,
+        "battle_streak": 9,
+    },
+    {
+        "username": "baran_demo",
+        "email": "baran.demo@example.com",
+        "gender": "male",
+        "bio": "Tailoring, sportswear references and finals-level ranked energy.",
+        "avatar_url": "https://i.pravatar.cc/256?img=11",
+        "rank_points": 2475,
+        "rank_tier": "grandmaster",
+        "xp": 7600,
+        "level": 34,
+        "post_streak": 24,
+        "battle_streak": 12,
     },
 ]
 
@@ -157,15 +210,66 @@ def seed_vibe(client: httpx.Client, headers: dict) -> dict:
         "prompt_text": "Old Money Library Fit",
         "emoji": "📚",
         "description": "Tailored, polished, quiet luxury outfits for a ranked weekly vibe check.",
+        "kind": "weekly",
         "start_at": (now - timedelta(hours=2)).isoformat(),
         "end_at": (now + timedelta(days=6)).isoformat(),
     }
     current = client.get("/vibes/current", headers=headers)
     if current.status_code == 200:
         return current.json()
-    resp = client.post("/vibes", headers=headers, json=body)
-    resp.raise_for_status()
-    return resp.json()
+    payload_json = json.dumps(body)
+    code = f"""
+import json
+from datetime import datetime, timezone
+from content_svc.database import SessionLocal
+from content_svc.models.comment import Comment  # noqa: F401
+from content_svc.models.like import Like  # noqa: F401
+from content_svc.models.post import Post  # noqa: F401
+from content_svc.models.rating import Rating  # noqa: F401
+from content_svc.models.vibe import Vibe
+
+payload = json.loads(r'''{payload_json}''')
+db = SessionLocal()
+try:
+    vibe = Vibe(
+        week_number=payload["week_number"],
+        prompt_text=payload["prompt_text"],
+        emoji=payload["emoji"],
+        description=payload["description"],
+        kind="weekly",
+        start_at=datetime.fromisoformat(payload["start_at"]),
+        end_at=datetime.fromisoformat(payload["end_at"]),
+    )
+    db.add(vibe)
+    db.commit()
+    db.refresh(vibe)
+    end = vibe.end_at.replace(tzinfo=timezone.utc) if vibe.end_at.tzinfo is None else vibe.end_at
+    hours = max(0, (end - datetime.now(timezone.utc)).total_seconds() / 3600)
+    print(json.dumps({{
+        "id": vibe.id,
+        "week_number": vibe.week_number,
+        "prompt_text": vibe.prompt_text,
+        "emoji": vibe.emoji,
+        "description": vibe.description,
+        "kind": vibe.kind,
+        "start_at": vibe.start_at.isoformat(),
+        "end_at": vibe.end_at.isoformat(),
+        "is_active": True,
+        "hours_remaining": round(hours, 1),
+    }}))
+finally:
+    db.close()
+"""
+    result = subprocess.run(
+        ["docker", "compose", "exec", "-T", "content-service", "python3", "-c", textwrap.dedent(code)],
+        cwd=ROOT,
+        check=False,
+        capture_output=True,
+        text=True,
+    )
+    if result.returncode != 0:
+        raise RuntimeError(f"Could not seed weekly vibe: {result.stderr}")
+    return json.loads(result.stdout.strip().splitlines()[-1])
 
 
 def mutual_follow(client: httpx.Client, people: list[dict]) -> None:
@@ -364,11 +468,89 @@ finally:
         raise RuntimeError("Could not clear content posts inside content-service")
 
 
+def reset_demo_databases() -> None:
+    """Hard reset app demo data across service-owned SQLite databases."""
+    user_code = """
+from user_svc.models import user, follow, notification, achievement, wardrobe  # noqa
+from user_svc.database import SessionLocal
+from user_svc.models.achievement import UserAchievement
+from user_svc.models.follow import UserFollow
+from user_svc.models.notification import Notification
+from user_svc.models.user import User
+from user_svc.models.wardrobe import WardrobeItem
+
+db = SessionLocal()
+try:
+    counts = {
+        "wardrobe": db.query(WardrobeItem).delete(synchronize_session=False),
+        "achievements": db.query(UserAchievement).delete(synchronize_session=False),
+        "notifications": db.query(Notification).delete(synchronize_session=False),
+        "follows": db.query(UserFollow).delete(synchronize_session=False),
+        "users": db.query(User).delete(synchronize_session=False),
+    }
+    db.commit()
+    print(counts)
+finally:
+    db.close()
+"""
+    content_code = """
+from content_svc.database import SessionLocal
+from content_svc.models.comment import Comment
+from content_svc.models.like import Like
+from content_svc.models.post import Post
+from content_svc.models.rating import Rating
+from content_svc.models.vibe import Vibe
+
+db = SessionLocal()
+try:
+    counts = {
+        "comments": db.query(Comment).delete(synchronize_session=False),
+        "likes": db.query(Like).delete(synchronize_session=False),
+        "ratings": db.query(Rating).delete(synchronize_session=False),
+        "posts": db.query(Post).delete(synchronize_session=False),
+        "vibes": db.query(Vibe).delete(synchronize_session=False),
+    }
+    db.commit()
+    print(counts)
+finally:
+    db.close()
+"""
+    league_code = """
+from league_svc.database import SessionLocal
+from league_svc.models.league import LeagueMember, Matchup, RankedQueueEntry
+
+db = SessionLocal()
+try:
+    counts = {
+        "queue": db.query(RankedQueueEntry).delete(synchronize_session=False),
+        "matchups": db.query(Matchup).delete(synchronize_session=False),
+        "members": db.query(LeagueMember).delete(synchronize_session=False),
+    }
+    db.commit()
+    print(counts)
+finally:
+    db.close()
+"""
+    for service, code in (
+        ("user-service", user_code),
+        ("content-service", content_code),
+        ("league-service", league_code),
+    ):
+        result = subprocess.run(
+            ["docker", "compose", "exec", "-T", service, "python3", "-c", textwrap.dedent(code)],
+            cwd=ROOT,
+            check=False,
+        )
+        if result.returncode != 0:
+            raise RuntimeError(f"Could not reset {service}")
+
+
 def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--gateway", default=GATEWAY)
     parser.add_argument("--polyvore-dir", default=str(default_polyvore_dir()))
     parser.add_argument("--per-slot", type=int, default=4)
+    parser.add_argument("--reset-db", action="store_true", help="delete users, posts, vibes, queue and battles before seeding")
     parser.add_argument("--keep-posts", action="store_true", help="do not clear posts/ratings/likes/comments")
     args = parser.parse_args()
 
@@ -377,6 +559,8 @@ def main() -> None:
         raise SystemExit(f"Polyvore dataset not found: {polyvore_dir}")
 
     with httpx.Client(base_url=args.gateway, timeout=30) as client:
+        if args.reset_db:
+            reset_demo_databases()
         if not args.keep_posts:
             clear_content_posts()
         people = [login_or_register(client, spec) for spec in DEMO_USERS]

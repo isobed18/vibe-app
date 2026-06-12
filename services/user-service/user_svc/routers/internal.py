@@ -318,6 +318,62 @@ def internal_apply_rank_decay(
     }
 
 
+@router.post("/users/{user_id}/register-decline")
+def internal_register_decline(
+    user_id: str,
+    db: Session = Depends(get_db),
+):
+    """Register a ranked-duel decline and apply escalating dodge penalties.
+
+    First three declines are a warning buffer. After that, RP penalties grow
+    exponentially. The counter decays only after a clean period whose length
+    increases with the user's current decline streak.
+    """
+    from datetime import datetime, timedelta, timezone
+
+    user = db.query(User).filter(User.id == user_id).first()
+    if not user:
+        raise HTTPException(status_code=404, detail="User not found")
+
+    now = datetime.now(timezone.utc)
+    last = user.last_decline_at
+    streak = user.ranked_declines or 0
+    if last is not None:
+        if last.tzinfo is None:
+            last = last.replace(tzinfo=timezone.utc)
+        clean_days_needed = min(30, 3 + max(0, streak - 3) * 2)
+        if now - last >= timedelta(days=clean_days_needed):
+            streak = 0
+
+    streak += 1
+    user.ranked_declines = streak
+    user.last_decline_at = now
+
+    penalty = 0
+    if streak > 3:
+        penalty = min(80, 5 * (2 ** (streak - 4)))
+        award_rank_points(db, user_id, -penalty)
+
+    if penalty > 0:
+        create_notification(
+            db,
+            user_id,
+            type="ranked_decline_penalty",
+            title=f"Ranked iptal cezası: -{penalty} RP",
+            body="İlk üç red ücretsizdir; sık reddetmek ceza süresini ve RP kaybını artırır.",
+        )
+
+    db.commit()
+    db.refresh(user)
+    return {
+        "user_id": user_id,
+        "decline_streak": user.ranked_declines or 0,
+        "penalty_rp": penalty,
+        "rank_points": user.rank_points,
+        "next_free_after_days": min(30, 3 + max(0, (user.ranked_declines or 0) - 3) * 2),
+    }
+
+
 @router.post("/users/{user_id}/register-post")
 def internal_register_post(
     user_id: str,

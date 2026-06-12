@@ -34,6 +34,25 @@ def get_db():
         db.close()
 
 
+def _apply_migrations():
+    """Idempotent SQLite column adds for iterative dev."""
+    if not DATABASE_URL.startswith("sqlite"):
+        return
+    from sqlalchemy import text
+    migrations = [
+        ("matchups", "challenger_approved", "INTEGER DEFAULT 0"),
+        ("matchups", "opponent_approved", "INTEGER DEFAULT 0"),
+    ]
+    with engine.connect() as conn:
+        for table, col, col_type in migrations:
+            try:
+                conn.execute(text(f"ALTER TABLE {table} ADD COLUMN {col} {col_type}"))
+                conn.commit()
+            except Exception:
+                pass  # already exists
+
+
 def init_db():
     from league_svc.models import league  # noqa: F401
     Base.metadata.create_all(bind=engine)
+    _apply_migrations()

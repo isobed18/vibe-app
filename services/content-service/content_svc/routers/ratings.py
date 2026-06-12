@@ -7,7 +7,7 @@ from content_svc.models.vibe import Vibe
 from content_svc.schemas.rating import RatingCreate, RatingOut
 from content_svc.core.auth import get_current_user_id
 from content_svc.core.points import recalculate_post_points
-from content_svc.core.services import award_xp, notify_post_interaction
+from content_svc.core.services import award_xp
 from content_svc.core.economy import rating_received_xp, RATING_GIVEN_XP
 from datetime import datetime, timezone
 import logging
