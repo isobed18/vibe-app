@@ -28,6 +28,8 @@ type Friend = {
   is_following?: boolean;
 };
 
+type FriendsTab = "followers" | "following" | "search";
+
 export default function FriendsScreen() {
   const router = useRouter();
   const { user } = useAuth();
@@ -35,10 +37,11 @@ export default function FriendsScreen() {
   const { showToast } = useToast();
   const s = getStyles(colors);
   const params = useLocalSearchParams();
-  const initialTab = (params.tab as "followers" | "following") || "followers";
+  const initialTab = (params.tab as FriendsTab) || "followers";
 
-  const [activeTab, setActiveTab] = useState<"followers" | "following">(initialTab);
+  const [activeTab, setActiveTab] = useState<FriendsTab>(initialTab);
   const [items, setItems] = useState<Friend[]>([]);
+  const [searchQuery, setSearchQuery] = useState("");
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
 
@@ -50,6 +53,15 @@ export default function FriendsScreen() {
   const loadFriends = useCallback(async () => {
     if (!user) return;
     try {
+      if (activeTab === "search") {
+        if (!searchQuery.trim()) {
+          setItems([]);
+          return;
+        }
+        const { data } = await followsApi.search(searchQuery.trim());
+        setItems(data);
+        return;
+      }
       if (activeTab === "followers") {
         const { data } = await followsApi.followers(user.id);
         setItems(data);
@@ -62,7 +74,7 @@ export default function FriendsScreen() {
     } finally {
       setLoading(false);
     }
-  }, [user, activeTab]);
+  }, [user, activeTab, searchQuery]);
 
   useEffect(() => {
     setLoading(true);
@@ -83,6 +95,22 @@ export default function FriendsScreen() {
       Haptics.notificationAsync(Haptics.NotificationFeedbackType.Warning);
     } catch (err) {
       showToast({ title: "Error", message: "Failed to unfollow", variant: "error" });
+    }
+  };
+
+  const handleToggleFollow = async (target: Friend) => {
+    if (target.id === user?.id) return;
+    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
+    try {
+      if (target.is_following) {
+        await followsApi.unfollow(target.id);
+        setItems((prev) => prev.map((f) => (f.id === target.id ? { ...f, is_following: false } : f)));
+      } else {
+        await followsApi.follow(target.id);
+        setItems((prev) => prev.map((f) => (f.id === target.id ? { ...f, is_following: true } : f)));
+      }
+    } catch {
+      showToast({ title: "Error", message: "Follow action failed", variant: "error" });
     }
   };
 
@@ -161,7 +189,29 @@ export default function FriendsScreen() {
             {t("following")}
           </Text>
         </TouchableOpacity>
+        <TouchableOpacity
+          style={[s.tab, activeTab === "search" && s.tabActive]}
+          onPress={() => setActiveTab("search")}
+        >
+          <Text style={[s.tabText, activeTab === "search" && s.tabTextActive]}>
+            Search
+          </Text>
+        </TouchableOpacity>
       </View>
+
+      {activeTab === "search" && (
+        <View style={s.searchBox}>
+          <Ionicons name="search" size={18} color={colors.textMuted} />
+          <TextInput
+            value={searchQuery}
+            onChangeText={setSearchQuery}
+            placeholder="Search people by username"
+            placeholderTextColor={colors.textMuted}
+            autoCapitalize="none"
+            style={s.searchInput}
+          />
+        </View>
+      )}
 
       {loading ? (
         <ActivityIndicator color={colors.primary} style={{ marginTop: 60 }} />
@@ -210,6 +260,19 @@ export default function FriendsScreen() {
                   onPress={() => handleUnfollow(item.id)}
                 >
                   <Ionicons name="person-remove-outline" size={18} color={colors.textMuted} />
+                </TouchableOpacity>
+              )}
+              {activeTab === "search" && item.id !== user?.id && (
+                <TouchableOpacity
+                  style={[s.followBtn, item.is_following && s.followBtnDone]}
+                  onPress={() => handleToggleFollow(item)}
+                >
+                  <Ionicons
+                    name={item.is_following ? "checkmark" : "person-add-outline"}
+                    size={16}
+                    color="#fff"
+                  />
+                  <Text style={s.followBtnText}>{item.is_following ? "Following" : "Follow"}</Text>
                 </TouchableOpacity>
               )}
             </View>
@@ -308,6 +371,24 @@ const getStyles = (colors: any) => StyleSheet.create({
   tabTextActive: {
     color: colors.primary,
   },
+  searchBox: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 8,
+    margin: 16,
+    marginBottom: 4,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    borderRadius: 14,
+    backgroundColor: colors.card,
+    borderWidth: 1,
+    borderColor: colors.border,
+  },
+  searchInput: {
+    flex: 1,
+    color: colors.text,
+    fontWeight: "600",
+  },
   row: {
     flexDirection: "row",
     alignItems: "center",
@@ -360,6 +441,25 @@ const getStyles = (colors: any) => StyleSheet.create({
     backgroundColor: colors.surface,
     borderWidth: 1,
     borderColor: colors.border,
+  },
+  followBtn: {
+    minWidth: 98,
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 6,
+    backgroundColor: colors.primary,
+    paddingHorizontal: 12,
+    paddingVertical: 9,
+    borderRadius: 18,
+  },
+  followBtnDone: {
+    backgroundColor: colors.success,
+  },
+  followBtnText: {
+    color: "#fff",
+    fontWeight: "800",
+    fontSize: 12,
   },
   empty: {
     alignItems: "center",

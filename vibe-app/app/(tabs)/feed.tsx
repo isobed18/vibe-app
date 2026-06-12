@@ -3,6 +3,7 @@ import {
   View, Text, FlatList, StyleSheet, Dimensions,
   ActivityIndicator, TouchableOpacity, RefreshControl,
   TextInput, KeyboardAvoidingView, Platform, Modal, ScrollView,
+  Animated,
 } from "react-native";
 import { useVideoPlayer, VideoView } from "expo-video";
 import { postsApi, ratingsApi, vibesApi, likesApi, commentsApi, battlesApi, followsApi } from "../../src/services/api";
@@ -334,11 +335,20 @@ function PostCard({
   };
 
   const handleFollow = async () => {
-    if (!onFollowUser || followLoading || following) return;
+    if (followLoading) return;
     setFollowLoading(true);
     try {
-      await onFollowUser(post);
-      setFollowing(true);
+      if (following) {
+        await followsApi.unfollow(post.user_id);
+        setFollowing(false);
+        Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
+      } else if (onFollowUser) {
+        await onFollowUser(post);
+        setFollowing(true);
+      } else {
+        await followsApi.follow(post.user_id);
+        setFollowing(true);
+      }
     } catch {
     } finally {
       setFollowLoading(false);
@@ -438,7 +448,7 @@ function PostCard({
             <TouchableOpacity
               style={[pc.followBtn, following && pc.followBtnDone]}
               onPress={handleFollow}
-              disabled={following || followLoading}
+              disabled={followLoading}
               activeOpacity={0.85}
             >
               {followLoading ? (
@@ -600,6 +610,18 @@ function FeedBattleCard({
 
   const [challenger, setChallenger] = useState(battle.challenger_post);
   const [opponent, setOpponent] = useState(battle.opponent_post);
+  const [introDone, setIntroDone] = useState(false);
+  const intro = useRef(new Animated.Value(0)).current;
+
+  useEffect(() => {
+    if (!isVisible || introDone || !challenger || !opponent) return;
+    intro.setValue(0);
+    Animated.sequence([
+      Animated.timing(intro, { toValue: 1, duration: 520, useNativeDriver: true }),
+      Animated.delay(520),
+      Animated.timing(intro, { toValue: 2, duration: 360, useNativeDriver: true }),
+    ]).start(() => setIntroDone(true));
+  }, [isVisible, introDone, challenger, opponent, intro]);
 
   const handleRate = async (postId: string, score: number) => {
     Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
@@ -721,6 +743,55 @@ function FeedBattleCard({
           <Text style={fbc.vsText}>VS</Text>
         </View>
       </View>
+
+      {!introDone && isVisible && challenger && opponent && (
+        <Animated.View
+          pointerEvents="none"
+          style={[
+            fbc.introOverlay,
+            {
+              opacity: intro.interpolate({ inputRange: [0, 1, 2], outputRange: [0, 1, 0] }),
+            },
+          ]}
+        >
+          <Animated.View
+            style={[
+              fbc.introAvatar,
+              {
+                transform: [
+                  { scale: intro.interpolate({ inputRange: [0, 1, 2], outputRange: [1.6, 1.25, 0.45] }) },
+                  { translateX: intro.interpolate({ inputRange: [0, 1, 2], outputRange: [-40, -76, -126] }) },
+                  { translateY: intro.interpolate({ inputRange: [0, 1, 2], outputRange: [0, 0, -190] }) },
+                ],
+              },
+            ]}
+          >
+            <Text style={fbc.introAvatarText}>{challenger.username[0]?.toUpperCase()}</Text>
+          </Animated.View>
+          <Animated.View
+            style={[
+              fbc.introVs,
+              { transform: [{ scale: intro.interpolate({ inputRange: [0, 1, 2], outputRange: [0.4, 1.2, 0.55] }) }] },
+            ]}
+          >
+            <Text style={fbc.introVsText}>VS</Text>
+          </Animated.View>
+          <Animated.View
+            style={[
+              fbc.introAvatar,
+              {
+                transform: [
+                  { scale: intro.interpolate({ inputRange: [0, 1, 2], outputRange: [1.6, 1.25, 0.45] }) },
+                  { translateX: intro.interpolate({ inputRange: [0, 1, 2], outputRange: [40, 76, 126] }) },
+                  { translateY: intro.interpolate({ inputRange: [0, 1, 2], outputRange: [0, 0, -190] }) },
+                ],
+              },
+            ]}
+          >
+            <Text style={fbc.introAvatarText}>{opponent.username[0]?.toUpperCase()}</Text>
+          </Animated.View>
+        </Animated.View>
+      )}
     </View>
   );
 }
@@ -870,6 +941,35 @@ const getStylesFbc = (colors: any, cardHeight = SCREEN_HEIGHT) => StyleSheet.cre
     color: colors.textMuted,
     fontSize: 13,
   },
+  introOverlay: {
+    ...StyleSheet.absoluteFillObject,
+    zIndex: 40,
+    backgroundColor: "rgba(0,0,0,0.68)",
+    alignItems: "center",
+    justifyContent: "center",
+    flexDirection: "row",
+    gap: 18,
+  },
+  introAvatar: {
+    width: 72,
+    height: 72,
+    borderRadius: 36,
+    backgroundColor: colors.primary,
+    borderWidth: 3,
+    borderColor: "#fff",
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  introAvatarText: { color: "#fff", fontSize: 26, fontWeight: "900" },
+  introVs: {
+    width: 56,
+    height: 56,
+    borderRadius: 28,
+    backgroundColor: "#fff",
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  introVsText: { color: "#050505", fontSize: 18, fontWeight: "900" },
 });
 
 const getStylesPc = (colors: any, cardHeight = SCREEN_HEIGHT) => StyleSheet.create({
@@ -1058,10 +1158,12 @@ export default function FeedScreen() {
       const newPosts = postsRes.data.posts || [];
       let mixedItems: FeedItem[] = newPosts.map((post: any) => ({ type: "post" as const, data: post }));
       
-      if (tab === "discover" && p === 1) {
+      if (tab === "discover" && p === 1 && newPosts.length > 0) {
         try {
           const battlesRes = await battlesApi.feed({ page: 1, limit: 3 });
-          const activeBattles = battlesRes.data || [];
+          const activeBattles = (battlesRes.data || []).filter(
+            (battle: Battle) => battle.challenger_post && battle.opponent_post
+          );
           
           let battleIndex = 0;
           const temp: FeedItem[] = [];
@@ -1143,20 +1245,6 @@ export default function FeedScreen() {
 
   return (
     <View style={s.container}>
-      {/* Notification bell with unread badge */}
-      <TouchableOpacity
-        style={s.bell}
-        onPress={() => router.push("/notifications")}
-        hitSlop={10}
-      >
-        <Ionicons name="notifications-outline" size={24} color="#fff" />
-        {unreadCount > 0 && (
-          <View style={s.bellBadge}>
-            <Text style={s.bellBadgeText}>{unreadCount > 99 ? "99+" : unreadCount}</Text>
-          </View>
-        )}
-      </TouchableOpacity>
-
       {/* Feed tabs */}
       <View style={s.tabBar}>
         <TouchableOpacity
@@ -1170,6 +1258,18 @@ export default function FeedScreen() {
           onPress={() => switchTab("following")}
         >
           <Text style={[s.tabText, feedTab === "following" && s.tabTextActive]}>Takip Edilenler</Text>
+        </TouchableOpacity>
+        <TouchableOpacity
+          style={s.notificationTab}
+          onPress={() => router.push("/notifications")}
+          hitSlop={10}
+        >
+          <Ionicons name="notifications-outline" size={22} color={colors.text} />
+          {unreadCount > 0 && (
+            <View style={s.bellBadge}>
+              <Text style={s.bellBadgeText}>{unreadCount > 99 ? "99+" : unreadCount}</Text>
+            </View>
+          )}
         </TouchableOpacity>
       </View>
 
@@ -1263,11 +1363,13 @@ export default function FeedScreen() {
 const getStylesS = (colors: any) => StyleSheet.create({
   container: { flex: 1, backgroundColor: colors.bg },
   feedViewport: { flex: 1, backgroundColor: "#000" },
-  bell: {
-    position: "absolute", top: 56, right: 14, zIndex: 20,
-    width: 40, height: 40, borderRadius: 20,
-    justifyContent: "center", alignItems: "center",
-    backgroundColor: "rgba(0,0,0,0.35)",
+  notificationTab: {
+    width: 52,
+    paddingVertical: 12,
+    alignItems: "center",
+    justifyContent: "center",
+    borderLeftWidth: 1,
+    borderLeftColor: colors.border,
   },
   bellBadge: {
     position: "absolute", top: 2, right: 2, minWidth: 18, height: 18,

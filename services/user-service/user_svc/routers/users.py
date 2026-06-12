@@ -114,6 +114,61 @@ def leaderboard(
     }
 
 
+@router.get("/search", response_model=list[PublicProfileOut])
+def search_users(
+    q: str = Query(..., min_length=1, max_length=40),
+    limit: int = Query(20, ge=1, le=50),
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """Search active users by username for the follow flow."""
+    needle = f"%{q.strip()}%"
+    users = (
+        db.query(User)
+        .filter(
+            User.is_active.is_(True),
+            User.username.ilike(needle),
+        )
+        .order_by(User.followers_count.desc(), User.created_at.asc())
+        .limit(limit)
+        .all()
+    )
+    ids = [u.id for u in users if u.id != current_user.id]
+    followed = set(
+        row[0]
+        for row in db.query(UserFollow.following_id)
+        .filter(
+            UserFollow.follower_id == current_user.id,
+            UserFollow.following_id.in_(ids),
+        )
+        .all()
+    ) if ids else set()
+
+    def _public(user: User) -> dict:
+        tier = user.rank_tier.value if hasattr(user.rank_tier, "value") else user.rank_tier
+        return {
+            "id": user.id,
+            "username": user.username,
+            "avatar_url": user.avatar_url,
+            "bio": user.bio,
+            "total_points": user.total_points,
+            "xp": user.xp,
+            "level": user.level,
+            "rank_tier": tier,
+            "rank_points": user.rank_points,
+            "followers_count": user.followers_count,
+            "following_count": user.following_count,
+            "post_streak": user.post_streak or 0,
+            "longest_post_streak": user.longest_post_streak or 0,
+            "battle_streak": user.battle_streak or 0,
+            "longest_battle_streak": user.longest_battle_streak or 0,
+            "is_following": user.id in followed if user.id != current_user.id else None,
+            "created_at": user.created_at,
+        }
+
+    return [_public(user) for user in users]
+
+
 @router.get("/{user_id}", response_model=PublicProfileOut)
 def get_user(
     user_id: str,

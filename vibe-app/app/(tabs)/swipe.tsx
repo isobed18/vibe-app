@@ -184,18 +184,21 @@ export default function StyleSwipeScreen() {
     .onEnd((event) => {
       const vertical = event.translationY > Math.abs(event.translationX);
       if (vertical && event.translationY > SWIPE_THRESHOLD) {
-        translateY.value = withTiming(SCREEN_HEIGHT, { duration: 260 });
-        runOnJS(onSwipeComplete)("down");
+        translateY.value = withTiming(SCREEN_HEIGHT, { duration: 260 }, (finished) => {
+          if (finished) runOnJS(onSwipeComplete)("down");
+        });
         return;
       }
       if (event.translationX > SWIPE_THRESHOLD) {
-        translateX.value = withTiming(SCREEN_WIDTH * 1.5, { duration: 260 });
-        runOnJS(onSwipeComplete)("right");
+        translateX.value = withTiming(SCREEN_WIDTH * 1.5, { duration: 260 }, (finished) => {
+          if (finished) runOnJS(onSwipeComplete)("right");
+        });
         return;
       }
       if (event.translationX < -SWIPE_THRESHOLD) {
-        translateX.value = withTiming(-SCREEN_WIDTH * 1.5, { duration: 260 });
-        runOnJS(onSwipeComplete)("left");
+        translateX.value = withTiming(-SCREEN_WIDTH * 1.5, { duration: 260 }, (finished) => {
+          if (finished) runOnJS(onSwipeComplete)("left");
+        });
         return;
       }
 
@@ -230,14 +233,24 @@ export default function StyleSwipeScreen() {
 
   const swipeByButton = (direction: SwipeDirection) => {
     if (direction === "down") {
-      translateY.value = withTiming(SCREEN_HEIGHT, { duration: 260 });
+      saveOpacity.value = withTiming(1, { duration: 120 });
+      translateY.value = withTiming(SCREEN_HEIGHT, { duration: 280 }, (finished) => {
+        if (finished) runOnJS(onSwipeComplete)("down");
+      });
     } else {
+      if (direction === "right") {
+        likeOpacity.value = withTiming(1, { duration: 120 });
+      } else {
+        nopeOpacity.value = withTiming(1, { duration: 120 });
+      }
       translateX.value = withTiming(
         direction === "right" ? SCREEN_WIDTH * 1.5 : -SCREEN_WIDTH * 1.5,
-        { duration: 260 }
+        { duration: 280 },
+        (finished) => {
+          if (finished) runOnJS(onSwipeComplete)(direction);
+        }
       );
     }
-    onSwipeComplete(direction);
   };
 
   if (loading && items.length === 0) {

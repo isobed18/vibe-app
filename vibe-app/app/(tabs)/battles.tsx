@@ -60,6 +60,12 @@ type Battle = {
   resolved_at: string | null;
 };
 
+function battleModeLabel(battle: Battle) {
+  if (battle.league_id === "RANKED_GLOBAL") return "Global Ranked";
+  if (battle.league_id === "CUSTOM_BATTLES") return "Friend Challenge";
+  return battle.league_name ?? "Ranked Battle";
+}
+
 function AutoVideo({ uri }: { uri: string }) {
   const { colors } = useSettings();
   const styles = getStyles(colors);
@@ -223,7 +229,7 @@ function BattleCard({
       {/* Header */}
       <View style={styles.battleHeader}>
         <Text style={styles.leagueName} numberOfLines={1}>
-          {battle.league_name ?? "Global Arena"}
+          {battleModeLabel(battle)}
         </Text>
         <View style={styles.vibeBadge}>
           <Text style={styles.vibeEmoji}>{battle.vibe_emoji ?? "✨"}</Text>
@@ -297,7 +303,8 @@ export default function BattleFeedScreen() {
       try {
         const limit = 10;
         const { data } = await battlesApi.feed({ page: pageNum, limit });
-        const items: Battle[] = Array.isArray(data) ? data : (data.matchups ?? []);
+        const rawItems: Battle[] = Array.isArray(data) ? data : (data.matchups ?? []);
+        const items = rawItems.filter((battle) => battle.challenger_post && battle.opponent_post);
 
         if (isRefresh || pageNum === 1) {
           setBattles(items);
@@ -421,6 +428,7 @@ export default function BattleFeedScreen() {
               <View style={{ flex: 1 }}>
                 <Text style={styles.rankTitle}>{rankLabel(user.rank_tier)}</Text>
                 <Text style={styles.rankSub}>{user.rank_points} RP · Global #{globalRank ?? "-"}</Text>
+                <Text style={styles.regionSub}>Region: TR/Istanbul · #{globalRank ?? "-"} local preview</Text>
                 <View style={styles.rankStats}>
                   <View style={styles.rankStat}>
                     <Text style={styles.rankStatValue}>{user.battle_wins ?? 0}</Text>
@@ -445,7 +453,7 @@ export default function BattleFeedScreen() {
             <Text style={styles.empty}>⚔️</Text>
             <Text style={styles.emptyTitle}>Henüz düello yok</Text>
             <Text style={styles.emptyText}>
-              Özel düello göndermek için profilinden takip ettiğin bir arkadaşını seç!
+              Followed friends' completed battles will appear here. Use Friends to send a custom challenge.
             </Text>
           </View>
         )}
@@ -491,6 +499,7 @@ const getStyles = (colors: any) => StyleSheet.create({
   },
   rankTitle: { color: colors.text, fontSize: 20, fontWeight: "900" },
   rankSub: { color: colors.textMuted, fontSize: 13, marginTop: 2, fontWeight: "700" },
+  regionSub: { color: colors.primary, fontSize: 12, marginTop: 3, fontWeight: "800" },
   rankStats: { flexDirection: "row", gap: 8, marginTop: 10 },
   rankStat: {
     flex: 1,

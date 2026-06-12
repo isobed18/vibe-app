@@ -19,6 +19,7 @@ import { useFocusEffect, useRouter } from "expo-router";
 import { colorWithAlpha, normalizeMediaUrl } from "../../src/constants/config";
 import { wardrobeApi } from "../../src/services/api";
 import { useSettings } from "../../src/context/SettingsContext";
+import { useToast } from "../../src/context/ToastContext";
 
 const { width: W } = Dimensions.get("window");
 const ITEM_SIZE = (W - 48) / 3;
@@ -90,6 +91,7 @@ function AddItemModal({
   onAdded: () => void;
 }) {
   const { colors } = useSettings();
+  const { showToast } = useToast();
   const m = getStylesM(colors);
 
   const [imageUri, setImageUri] = useState<string | null>(null);
@@ -134,18 +136,15 @@ function AddItemModal({
         onClose();
       };
       if (data.ai_annotation || tags.length) {
-        Alert.alert(
-          "AI analizi hazır",
-          [
-            `İsim: ${data.name}`,
-            `Kategori: ${data.label}`,
-            tags.length ? `Stil: ${tags.slice(0, 4).join(", ")}` : null,
-          ].filter(Boolean).join("\n"),
-          [{ text: "Tamam", onPress: finish }]
-        );
+        showToast({
+          title: "AI analysis ready",
+          message: [data.name, data.label, tags.length ? tags.slice(0, 4).join(", ") : null].filter(Boolean).join(" · "),
+          variant: "success",
+        });
       } else {
-        Alert.alert("Yüklendi", "Parça kaydedildi. AI metadata dönmedi.", [{ text: "Tamam", onPress: finish }]);
+        showToast({ title: "Item saved", message: "AI metadata is still pending.", variant: "info" });
       }
+      finish();
     } catch (err: any) {
       Alert.alert("Yükleme başarısız", err.response?.data?.detail ?? "Bir şey ters gitti");
     } finally {
@@ -914,6 +913,7 @@ export default function WardrobeScreen() {
   const [activeLabel, setActiveLabel] = useState<string | null>(null);
   const [detailItem, setDetailItem] = useState<WardrobeItem | null>(null);
   const [selectMode, setSelectMode] = useState(false);
+  const [deleteMode, setDeleteMode] = useState(false);
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
 
   const toggleSelected = (id: string) =>
@@ -921,6 +921,7 @@ export default function WardrobeScreen() {
 
   const exitSelectMode = () => {
     setSelectMode(false);
+    setDeleteMode(false);
     setSelectedIds([]);
   };
 
@@ -1004,27 +1005,39 @@ export default function WardrobeScreen() {
           <Text style={s.title}>{t("wardrobe")}</Text>
           <Text style={s.subtitle}>{items.length} {t("items")}</Text>
         </View>
-        <View style={{ flexDirection: "row", gap: 8 }}>
-          <TouchableOpacity
-            style={[s.outfitBtn, selectMode && s.outfitBtnActive]}
-            onPress={() => (selectMode ? exitSelectMode() : setSelectMode(true))}
-          >
-            <Ionicons name={selectMode ? "close" : "checkmark-circle-outline"} size={16} color={selectMode ? "#fff" : colors.primary} />
-            <Text style={[s.outfitBtnText, selectMode && { color: "#fff" }]}>{selectMode ? "İptal" : "Seç"}</Text>
+        {deleteMode && (
+          <TouchableOpacity style={[s.outfitBtn, s.outfitBtnActive]} onPress={() => setDeleteMode(false)}>
+            <Text style={[s.outfitBtnText, { color: "#fff" }]}>Done</Text>
           </TouchableOpacity>
-          <TouchableOpacity style={s.outfitBtn} onPress={() => router.push("/saved")}>
-            <Ionicons name="bookmark-outline" size={16} color={colors.primary} />
-          </TouchableOpacity>
-          <TouchableOpacity style={s.outfitBtn} onPress={() => router.push("/create-outfit")}>
-            <Ionicons name="construct" size={16} color={colors.primary} />
-            <Text style={s.outfitBtnText}>Oluştur</Text>
-          </TouchableOpacity>
-          <TouchableOpacity style={s.outfitBtn} onPress={() => { setCompleteItemIds([]); setOutfitVisible(true); }}>
-            <Ionicons name="sparkles" size={16} color={colors.primary} />
-            <Text style={s.outfitBtnText}>{t("get_outfit")}</Text>
-          </TouchableOpacity>
-        </View>
+        )}
       </View>
+
+      <ScrollView
+        horizontal
+        showsHorizontalScrollIndicator={false}
+        style={s.actionScroll}
+        contentContainerStyle={s.actionRow}
+      >
+        <TouchableOpacity
+          style={[s.outfitBtn, selectMode && s.outfitBtnActive]}
+          onPress={() => (selectMode ? exitSelectMode() : (setDeleteMode(false), setSelectMode(true)))}
+        >
+          <Ionicons name={selectMode ? "close" : "checkmark-circle-outline"} size={16} color={selectMode ? "#fff" : colors.primary} />
+          <Text style={[s.outfitBtnText, selectMode && { color: "#fff" }]}>{selectMode ? "İptal" : "Seç"}</Text>
+        </TouchableOpacity>
+        <TouchableOpacity style={s.outfitBtn} onPress={() => router.push("/saved")}>
+          <Ionicons name="bookmark-outline" size={16} color={colors.primary} />
+          <Text style={s.outfitBtnText}>Kaydedilenler</Text>
+        </TouchableOpacity>
+        <TouchableOpacity style={s.outfitBtn} onPress={() => router.push("/create-outfit")}>
+          <Ionicons name="construct" size={16} color={colors.primary} />
+          <Text style={s.outfitBtnText}>Oluştur</Text>
+        </TouchableOpacity>
+        <TouchableOpacity style={s.outfitBtn} onPress={() => { setCompleteItemIds([]); setOutfitVisible(true); }}>
+          <Ionicons name="sparkles" size={16} color={colors.primary} />
+          <Text style={s.outfitBtnText}>{t("get_outfit")}</Text>
+        </TouchableOpacity>
+      </ScrollView>
 
       {/* Segment Bar (Closet vs Try-On) */}
       <View style={s.segmentBar}>
@@ -1108,12 +1121,23 @@ export default function WardrobeScreen() {
                 const selected = selectedIds.includes(item.id);
                 return (
                   <TouchableOpacity
-                    style={[s.itemCard, selectMode && selected && s.itemCardSelected]}
-                    onPress={() => (selectMode ? toggleSelected(item.id) : setDetailItem(item))}
-                    onLongPress={() => (selectMode ? undefined : deleteItem(item))}
+                    style={[
+                      s.itemCard,
+                      selectMode && selected && s.itemCardSelected,
+                      deleteMode && s.itemCardDeleteMode,
+                    ]}
+                    onPress={() => (deleteMode ? undefined : selectMode ? toggleSelected(item.id) : setDetailItem(item))}
+                    onLongPress={() => {
+                      if (!selectMode) setDeleteMode(true);
+                    }}
                     activeOpacity={0.85}
                   >
                     <View style={s.itemImageWrap}>
+                      {deleteMode && (
+                        <TouchableOpacity style={s.deleteBadge} onPress={() => deleteItem(item)} hitSlop={8}>
+                          <Ionicons name="remove" size={16} color="#fff" />
+                        </TouchableOpacity>
+                      )}
                       {selectMode && (
                         <View style={[s.selectBadge, selected && s.selectBadgeActive]}>
                           <Ionicons name={selected ? "checkmark" : "ellipse-outline"} size={14} color={selected ? "#fff" : colors.textMuted} />
@@ -1235,6 +1259,19 @@ const getStylesS = (colors: any) =>
       alignItems: "center",
       justifyContent: "space-between",
     },
+    actionScroll: {
+      flexGrow: 0,
+      flexShrink: 0,
+      backgroundColor: colors.surface,
+      borderBottomWidth: 1,
+      borderBottomColor: colors.border,
+    },
+    actionRow: {
+      paddingHorizontal: 16,
+      paddingVertical: 10,
+      gap: 8,
+      alignItems: "center",
+    },
     title: { color: colors.text, fontWeight: "800", fontSize: 24 },
     subtitle: { color: colors.textMuted, fontSize: 13, marginTop: 2 },
     outfitBtn: {
@@ -1251,6 +1288,24 @@ const getStylesS = (colors: any) =>
     outfitBtnText: { color: colors.primary, fontWeight: "700", fontSize: 14 },
     outfitBtnActive: { backgroundColor: colors.primary, borderColor: colors.primary },
     itemCardSelected: { borderColor: colors.primary, borderWidth: 2 },
+    itemCardDeleteMode: {
+      transform: [{ rotate: "-1.5deg" }],
+      borderColor: colorWithAlpha(colors.danger, 0.65),
+    },
+    deleteBadge: {
+      position: "absolute",
+      top: 6,
+      right: 6,
+      zIndex: 4,
+      width: 24,
+      height: 24,
+      borderRadius: 12,
+      backgroundColor: colors.danger,
+      alignItems: "center",
+      justifyContent: "center",
+      borderWidth: 2,
+      borderColor: "#fff",
+    },
     selectBadge: {
       position: "absolute",
       top: 6,

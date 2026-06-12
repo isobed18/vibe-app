@@ -12,6 +12,7 @@ import { Ionicons } from "@expo/vector-icons";
 import * as Haptics from "expo-haptics";
 import * as ImagePicker from "expo-image-picker";
 import { useRouter } from "expo-router";
+import { VideoView, useVideoPlayer } from "expo-video";
 import VSMatchAnimation from "../../src/components/VSMatchAnimation";
 import { MotionAccent } from "../../src/components/ui/MotionAccent";
 import { useCelebration } from "../../src/context/CelebrationContext";
@@ -31,9 +32,18 @@ const MODES: Array<{ key: PostMode; title: string; subtitle: string; icon: keyof
 function SelectedMedia({ uri, onRemove }: { uri: string; onRemove: () => void }) {
   const { colors } = useSettings();
   const s = styles(colors);
+  const player = useVideoPlayer(uri, (p) => {
+    p.loop = true;
+    p.muted = true;
+  });
+
+  useEffect(() => {
+    player.play();
+  }, [player]);
+
   return (
     <View style={s.selectedMedia}>
-      <Ionicons name="film-outline" size={30} color={colors.primary} />
+      <VideoView player={player} style={s.selectedPreview} contentFit="cover" nativeControls />
       <View style={{ flex: 1 }}>
         <Text style={s.selectedTitle}>Video selected</Text>
         <Text style={s.selectedName} numberOfLines={1}>{uri.split("/").pop() ?? "Selected video"}</Text>
@@ -297,7 +307,8 @@ const styles = (colors: any) => StyleSheet.create({
   videoBtn: { flex: 1, alignItems: "center", justifyContent: "center", padding: 32, gap: 8 },
   videoBtnText: { color: colors.primary, fontWeight: "800" },
   divider: { width: 1, backgroundColor: colors.border },
-  selectedMedia: { flexDirection: "row", alignItems: "center", gap: 12, backgroundColor: colors.surface, borderRadius: 14, padding: 16, borderWidth: 1, borderColor: colors.border },
+  selectedMedia: { flexDirection: "row", alignItems: "center", gap: 12, backgroundColor: colors.surface, borderRadius: 14, padding: 12, borderWidth: 1, borderColor: colors.border },
+  selectedPreview: { width: 86, height: 112, borderRadius: 12, backgroundColor: "#050505", overflow: "hidden" },
   selectedTitle: { color: colors.text, fontWeight: "800", fontSize: 14 },
   selectedName: { color: colors.textMuted, fontSize: 12, marginTop: 3 },
   clearBtn: { padding: 4 },

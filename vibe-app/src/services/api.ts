@@ -197,6 +197,7 @@ export const commentsApi = {
 export const followsApi = {
   follow: (userId: string) => api.post(`/follows/${userId}`),
   unfollow: (userId: string) => api.delete(`/follows/${userId}`),
+  search: (q: string, limit = 20) => api.get("/users/search", { params: { q, limit } }),
   followers: (userId: string, params?: { skip?: number; limit?: number }) =>
     api.get(`/users/${userId}/followers`, { params }),
   following: (userId: string, params?: { skip?: number; limit?: number }) =>
