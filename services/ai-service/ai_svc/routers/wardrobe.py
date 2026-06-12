@@ -185,6 +185,26 @@ def _segment_clothes_via_helper(raw: bytes) -> Optional[bytes]:
     return None
 
 
+@router.post("/segment-preview")
+async def segment_preview(
+    image: UploadFile = File(...),
+    _user_id: str = Depends(get_current_user_id),
+):
+    """Return an AI-segmented preview before the wardrobe item is saved."""
+    import base64
+
+    raw = await image.read()
+    processed = _segment_clothes_via_helper(raw)
+    preview = processed or raw
+    return {
+        "image_b64": base64.b64encode(preview).decode("utf-8"),
+        "mime_type": "image/jpeg" if processed else (image.content_type or "image/jpeg"),
+        "changed": processed is not None,
+        "fallback": processed is None,
+        "warning": None if processed else "Segmentation helper is unavailable; original image is shown.",
+    }
+
+
 def _embed_via_helper(raw: bytes):
     """Embed an image via the GPU helper /wardrobe/embed (the container lacks the
     embedding deps). Returns a numpy array or None."""
@@ -1288,6 +1308,28 @@ def _covered_slots(seed_slots: set[str]) -> set[str]:
     return covered
 
 
+def _completion_target_slots(seed_slots: set[str]) -> list[str]:
+    has_top = "tops" in seed_slots
+    has_bottom = "bottoms" in seed_slots
+    has_all_body = "all-body" in seed_slots
+    slots: list[str] = []
+
+    if not has_all_body:
+        if not has_top:
+            slots.append("tops")
+        if not has_bottom:
+            slots.append("bottoms")
+        if not has_top and not has_bottom:
+            slots.append("all-body")
+
+    for optional_slot in ("shoes", "outerwear", "bags", "accessories"):
+        if optional_slot not in seed_slots:
+            slots.append(optional_slot)
+
+    covered = _covered_slots(seed_slots)
+    return [slot for slot in slots if slot not in covered]
+
+
 @router.get("/recommend/complete")
 def complete_outfit_ot(
     item_id: Optional[str] = Query(None, description="single seed item (legacy)"),
@@ -1313,6 +1355,66 @@ def complete_outfit_ot(
     if missing:
         raise HTTPException(404, "Ürün dolabınızda bulunamadı.")
     seed = [by_id[sid] for sid in seed_ids]
+    t0 = time.perf_counter()
+
+    seed_slots = {normalize_category(s.label) for s in seed}
+    target_slots = _completion_target_slots(seed_slots)
+    if not target_slots:
+        raise HTTPException(400, "Seçili parçalar için tamamlayıcı sınıf kalmadı.")
+
+    seed_payload = _ot_items_payload(user_id, seed)
+    if not seed_payload:
+        raise HTTPException(400, "Ürün görselleri okunamadı.")
+
+    results = []
+    complements_by_category: dict[str, list[dict]] = {}
+    model_backend = "unknown"
+    for slot in target_slots:
+        cands = [
+            i for i in items
+            if i.id not in seed_ids and normalize_category(i.label) == slot
+        ]
+        cand_payload = _ot_items_payload(user_id, cands)
+        if not cand_payload:
+            continue
+        data = _ot_helper_post("/wardrobe/ot/complete", {
+            "seed_items": seed_payload,
+            "candidate_items": cand_payload,
+            "target_category": slot,
+            "top_k": min(top_k, 3),
+        })
+        model_backend = data.get("backend") or model_backend
+        for r in data.get("results", []):
+            if r.get("item_id") not in by_id:
+                continue
+            item = by_id[r["item_id"]]
+            combo = [*seed, item]
+            entry = merge_ranking_v2({
+                "slot": slot,
+                "model_backend": r.get("backend") or data.get("backend"),
+                "item": _wardrobe_item_payload(item),
+            }, combo, ot_score=r.get("score"), target_slot=slot,
+                backend=r.get("backend") or data.get("backend") or "unknown")
+            results.append(entry)
+            complements_by_category.setdefault(slot, []).append(entry)
+
+    for entries in complements_by_category.values():
+        entries.sort(key=lambda item: item["score"], reverse=True)
+    results.sort(key=lambda item: item["score"], reverse=True)
+    if not results:
+        raise HTTPException(400, "Seçili parçalar için tamamlayıcı ürün bulunamadı.")
+
+    return {
+        "seed_item_id": seed_ids[0],
+        "seed_item_ids": seed_ids,
+        "seed_categories": sorted(seed_slots),
+        "target_categories": target_slots,
+        "complements": results,
+        "complements_by_category": complements_by_category,
+        "backend": "ranking_v2",
+        "model_backend": model_backend,
+        "elapsed_ms": round((time.perf_counter() - t0) * 1000),
+    }
 
     seed_slots = {normalize_category(s.label) for s in seed}
     covered = _covered_slots(seed_slots)

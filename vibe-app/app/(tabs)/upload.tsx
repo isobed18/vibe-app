@@ -18,11 +18,28 @@ import { MotionAccent } from "../../src/components/ui/MotionAccent";
 import { useCelebration } from "../../src/context/CelebrationContext";
 import { useSettings } from "../../src/context/SettingsContext";
 import { useToast } from "../../src/context/ToastContext";
-import { postsApi, vibesApi } from "../../src/services/api";
+import { useAuth } from "../../src/context/AuthContext";
+import { battlesApi, postsApi, vibesApi } from "../../src/services/api";
 
 type Vibe = { id: string; prompt_text: string; emoji: string | null; hours_remaining: number | null };
 type PostMode = "none" | "custom" | "ranked";
-type PostVisibility = "public" | "followers" | "private";
+type PostVisibility = "public" | "followers" | "private" | "queued";
+type CustomBattle = {
+  matchup_id: string;
+  league_id: string;
+  vibe_id: string;
+  vibe_prompt?: string | null;
+  vibe_emoji?: string | null;
+  status: string;
+  challenger_id: string;
+  opponent_id: string;
+  challenger_username?: string | null;
+  opponent_username?: string | null;
+  challenger_approved?: boolean;
+  opponent_approved?: boolean;
+  challenger_post?: unknown | null;
+  opponent_post?: unknown | null;
+};
 
 const MODES: Array<{ key: PostMode; title: string; subtitle: string; icon: keyof typeof Ionicons.glyphMap }> = [
   { key: "none", title: "Normal", subtitle: "Feed postu — XP kazan", icon: "albums-outline" },
@@ -67,9 +84,12 @@ export default function UploadScreen() {
   const { colors } = useSettings();
   const { showToast } = useToast();
   const { celebrate } = useCelebration();
+  const { user } = useAuth();
   const s = styles(colors);
 
   const [vibe, setVibe] = useState<Vibe | null>(null);
+  const [customBattles, setCustomBattles] = useState<CustomBattle[]>([]);
+  const [selectedCustomId, setSelectedCustomId] = useState<string | null>(null);
   const [videoUri, setVideoUri] = useState<string | null>(null);
   const [caption, setCaption] = useState("");
   const [postMode, setPostMode] = useState<PostMode>("none");
@@ -87,6 +107,34 @@ export default function UploadScreen() {
   useEffect(() => {
     vibesApi.current().then(({ data }) => setVibe(data)).catch(() => {});
   }, []);
+
+  const loadCustomBattles = async () => {
+    if (!user?.id) return;
+    try {
+      const { data } = await battlesApi.active();
+      const items: CustomBattle[] = (Array.isArray(data) ? data : []).filter((b: CustomBattle) =>
+        b.league_id === "CUSTOM_BATTLES" &&
+        b.status === "pending" &&
+        (b.challenger_id === user.id || b.opponent_id === user.id) &&
+        !!b.challenger_approved &&
+        !!b.opponent_approved &&
+        !(b.challenger_id === user.id ? b.challenger_post : b.opponent_post)
+      );
+      setCustomBattles(items);
+      setSelectedCustomId((current) =>
+        current && items.some((b) => b.matchup_id === current) ? current : (items[0]?.matchup_id ?? null)
+      );
+    } catch {
+      setCustomBattles([]);
+      setSelectedCustomId(null);
+    }
+  };
+
+  useEffect(() => {
+    if (postMode === "custom") {
+      loadCustomBattles();
+    }
+  }, [postMode, user?.id]);
 
   const pickVideo = async () => {
     const perm = await ImagePicker.requestMediaLibraryPermissionsAsync();
@@ -129,20 +177,35 @@ export default function UploadScreen() {
       return;
     }
     const isRanked = postMode === "ranked";
+    const selectedCustom = customBattles.find((b) => b.matchup_id === selectedCustomId) ?? null;
     if (isRanked && !vibe) {
       showToast({ message: "Ranked için aktif haftalık vibe gerekli.", variant: "info" });
+      return;
+    }
+    if (postMode === "custom" && !selectedCustom) {
+      showToast({
+        title: "Custom challenge seç",
+        message: "Önce Battles ekranında davetin iki tarafça onaylanması gerekiyor.",
+        variant: "info",
+      });
       return;
     }
 
     try {
       setUploading(true);
       const formData = new FormData();
-      // Ranked entries ALWAYS ride the weekly vibe; normal posts may tag it
-      // optionally, otherwise they land in the FREESTYLE bucket.
-      const useVibe = isRanked || postMode === "custom" || attachVibe;
-      formData.append("vibe_id", useVibe && vibe ? vibe.id : "FREESTYLE");
+      // Ranked entries always need the weekly vibe. Normal/custom posts can
+      // be freestyle shares, so omit vibe_id when no real vibe is selected.
+      const useVibe = isRanked || attachVibe;
+      if (useVibe && vibe) {
+        formData.append("vibe_id", vibe.id);
+      }
+      if (postMode === "custom" && selectedCustom) {
+        formData.append("league_id", selectedCustom.league_id);
+        formData.append("vibe_id", selectedCustom.vibe_id);
+      }
       formData.append("caption", caption);
-      formData.append("visibility", isRanked ? "public" : visibility);
+      formData.append("visibility", isRanked || selectedCustom ? "queued" : visibility);
       formData.append("is_ranked", isRanked ? "true" : "false");
       appendVideo(formData, videoUri);
       const { data: post } = await postsApi.create(formData);
@@ -192,17 +255,20 @@ export default function UploadScreen() {
 
   if (done) {
     const modeLabel = lastMode === "ranked" ? "Global ranked" : lastMode === "custom" ? "Custom challenge" : "Normal post";
+    const isBattleMode = lastMode === "ranked" || lastMode === "custom";
     return (
       <ScrollView style={s.container} contentContainerStyle={s.doneContent}>
         <View style={s.successMotion}>
           <MotionAccent preset="sparkle" size={128} loop={false} />
           <Ionicons name={rankedWaiting ? "hourglass" : "checkmark-circle"} size={76} color={colors.success} style={s.successIcon} />
         </View>
-        <Text style={s.doneTitle}>{rankedWaiting ? "Rakip aranıyor…" : "Outfit shared"}</Text>
+        <Text style={s.doneTitle}>{rankedWaiting ? "Rakip aranıyor…" : lastMode === "custom" ? "Düello postu yüklendi" : "Outfit shared"}</Text>
         <Text style={s.doneSub}>
           {rankedWaiting
             ? "Postun eşleşme bulunana kadar gizli kalacak. Rakip bulununca bildirim ve VS ekranı gelecek!"
-            : "Your post is live and ready for voting."}
+            : lastMode === "custom"
+              ? "Custom battle postun oylama açılana kadar gizli kalacak. İki taraf post ve onay tamamlayınca Battles ekranında yayınlanır."
+              : "Your post is live and ready for voting."}
         </Text>
         <View style={s.overviewCard}>
           <Text style={s.overviewHeader}>Post details</Text>
@@ -214,8 +280,8 @@ export default function UploadScreen() {
         <TouchableOpacity style={s.btn} onPress={() => setDone(false)}>
           <Text style={s.btnText}>Post another outfit</Text>
         </TouchableOpacity>
-        <TouchableOpacity style={[s.btn, s.secondaryBtn]} onPress={() => router.push(lastMode === "ranked" ? "/(tabs)/battles" : "/(tabs)/feed")}>
-          <Text style={[s.btnText, { color: colors.text }]}>{lastMode === "ranked" ? "Go to Battles" : "Go to Feed"}</Text>
+        <TouchableOpacity style={[s.btn, s.secondaryBtn]} onPress={() => router.push(isBattleMode ? "/(tabs)/battles" : "/(tabs)/feed")}>
+          <Text style={[s.btnText, { color: colors.text }]}>{isBattleMode ? "Go to Battles" : "Go to Feed"}</Text>
         </TouchableOpacity>
         <VSMatchAnimation visible={showVsAnimation} matchupId={vsMatchupId} onClose={closeVs} />
       </ScrollView>
@@ -295,6 +361,51 @@ export default function UploadScreen() {
         )}
       </View>
 
+      {postMode === "custom" && (
+        <View style={s.section}>
+          <View style={s.customHeader}>
+            <Text style={s.label}>Upload bekleyen challenge</Text>
+            <TouchableOpacity onPress={loadCustomBattles} hitSlop={8}>
+              <Ionicons name="refresh" size={18} color={colors.primary} />
+            </TouchableOpacity>
+          </View>
+          {customBattles.length ? (
+            <View style={s.customList}>
+              {customBattles.map((b) => {
+                const opponent =
+                  user?.id === b.challenger_id
+                    ? b.opponent_username ?? "rakip"
+                    : b.challenger_username ?? "rakip";
+                const mineApproved = user?.id === b.challenger_id ? b.challenger_approved : b.opponent_approved;
+                return (
+                  <TouchableOpacity
+                    key={b.matchup_id}
+                    style={[s.customBattleChip, selectedCustomId === b.matchup_id && s.modeChipActive]}
+                    onPress={() => setSelectedCustomId(b.matchup_id)}
+                  >
+                    <Ionicons name="flash" size={18} color={selectedCustomId === b.matchup_id ? colors.primary : colors.textMuted} />
+                    <View style={{ flex: 1 }}>
+                      <Text style={s.customBattleTitle} numberOfLines={1}>@{opponent}</Text>
+                      <Text style={s.customBattleSub} numberOfLines={1}>
+                        {b.vibe_emoji ?? "⚔️"} {b.vibe_prompt ?? "Custom battle"} · {mineApproved ? "onaylandı" : "onay bekliyor"}
+                      </Text>
+                    </View>
+                    {selectedCustomId === b.matchup_id && <Ionicons name="checkmark-circle" size={18} color={colors.primary} />}
+                  </TouchableOpacity>
+                );
+              })}
+            </View>
+          ) : (
+            <Text style={s.modeHint}>
+              Upload bekleyen custom challenge yok. Battles ekranında davet iki tarafça onaylanınca burada seçilebilir olur.
+            </Text>
+          )}
+          <Text style={s.modeHint}>
+            Custom battle videosu oylama açılana kadar feed'e düşmez; iki taraf post yükleyip onaylayınca public olur.
+          </Text>
+        </View>
+      )}
+
       {postMode === "none" && (
         <View style={s.section}>
           <Text style={s.label}>Görünürlük</Text>
@@ -324,9 +435,9 @@ export default function UploadScreen() {
       )}
 
       <TouchableOpacity
-        style={[s.btn, (!videoUri || uploading || (postMode === "ranked" && !vibe)) && { opacity: 0.5 }]}
+        style={[s.btn, (!videoUri || uploading || (postMode === "ranked" && !vibe) || (postMode === "custom" && !selectedCustomId)) && { opacity: 0.5 }]}
         onPress={submit}
-        disabled={!videoUri || uploading || (postMode === "ranked" && !vibe)}
+        disabled={!videoUri || uploading || (postMode === "ranked" && !vibe) || (postMode === "custom" && !selectedCustomId)}
       >
         {uploading ? (
           <ActivityIndicator color="#fff" />
@@ -371,6 +482,20 @@ const styles = (colors: any) => StyleSheet.create({
   modeTitle: { color: colors.text, fontWeight: "900", fontSize: 14, marginTop: 6 },
   modeSub: { color: colors.textMuted, fontSize: 12, marginTop: 2 },
   modeHint: { color: colors.textMuted, fontSize: 12, marginTop: 10, lineHeight: 17 },
+  customHeader: { flexDirection: "row", alignItems: "center", justifyContent: "space-between" },
+  customList: { gap: 8 },
+  customBattleChip: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 10,
+    backgroundColor: colors.surface,
+    borderRadius: 14,
+    padding: 12,
+    borderWidth: 1,
+    borderColor: colors.border,
+  },
+  customBattleTitle: { color: colors.text, fontWeight: "900", fontSize: 14 },
+  customBattleSub: { color: colors.textMuted, fontWeight: "700", fontSize: 12, marginTop: 2 },
   visChip: {
     flex: 1, alignItems: "center", gap: 4, backgroundColor: colors.surface,
     borderRadius: 12, paddingVertical: 12, borderWidth: 1, borderColor: colors.border,

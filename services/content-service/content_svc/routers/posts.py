@@ -19,6 +19,7 @@ from content_svc.models.like import Like
 from content_svc.models.comment import Comment
 from content_svc.schemas.post import PostOut, PostFeedPage
 from content_svc.core.auth import get_current_user_id
+from content_svc.core.rewards import is_rewardable_post
 from content_svc.core.services import (
     attach_post_to_matchup,
     enter_ranked_queue,
@@ -32,6 +33,15 @@ from content_svc.services.storage import save_video, save_image
 
 logger = logging.getLogger("vibe.content")
 router = APIRouter(prefix="/posts", tags=["posts"])
+
+_FREESTYLE_SENTINELS = {"", "freestyle", "none", "null", "undefined"}
+
+
+def _clean_vibe_id(vibe_id: Optional[str]) -> Optional[str]:
+    value = (vibe_id or "").strip()
+    if value.lower() in _FREESTYLE_SENTINELS:
+        return None
+    return value
 
 
 def _build_post_outs(
@@ -98,7 +108,7 @@ def _build_post_outs(
             avatar_url=profile.get("avatar_url"),
             league_id=post.league_id,
             vibe_id=post.vibe_id,
-            vibe_prompt=post.vibe.prompt_text if post.vibe else "",
+            vibe_prompt=post.vibe.prompt_text if post.vibe else None,
             vibe_emoji=post.vibe.emoji if post.vibe else None,
             video_url=post.video_url,
             thumbnail_url=post.thumbnail_url,
@@ -219,7 +229,7 @@ def _rank_discovery_posts(
 
 @router.post("", response_model=PostOut, status_code=201)
 async def create_post(
-    vibe_id: str = Form(...),
+    vibe_id: Optional[str] = Form(None),
     league_id: Optional[str] = Form(None),
     caption: Optional[str] = Form(None),
     visibility: PostVisibility = Form(PostVisibility.public),
@@ -238,21 +248,27 @@ async def create_post(
     - **Normal**: a regular share with caption + chosen visibility
       (public / followers / private). Earns XP from engagement, never RP.
     """
-    vibe = db.query(Vibe).filter(Vibe.id == vibe_id).first()
-    if not vibe:
+    effective_vibe_id = _clean_vibe_id(vibe_id)
+    vibe = db.query(Vibe).filter(Vibe.id == effective_vibe_id).first() if effective_vibe_id else None
+    if effective_vibe_id and not vibe:
         raise HTTPException(status_code=404, detail="Vibe not found")
 
     now = datetime.now(timezone.utc)
-    vibe_end = vibe.end_at.replace(tzinfo=timezone.utc) if vibe.end_at.tzinfo is None else vibe.end_at
-    if now > vibe_end:
-        raise HTTPException(status_code=400, detail="Submission window for this vibe has closed")
+    if vibe:
+        vibe_end = vibe.end_at.replace(tzinfo=timezone.utc) if vibe.end_at.tzinfo is None else vibe.end_at
+        if now > vibe_end:
+            raise HTTPException(status_code=400, detail="Submission window for this vibe has closed")
+
+    is_custom_battle_entry = (league_id or "").strip() == "CUSTOM_BATTLES"
 
     if is_ranked:
+        if not vibe:
+            raise HTTPException(status_code=400, detail="Ranked girişler için haftalık vibe gerekir")
         if (vibe.kind or "weekly") != "weekly":
             raise HTTPException(status_code=400, detail="Ranked girişler sadece haftanın vibe'ı ile yapılabilir")
         existing = db.query(Post).filter(
             Post.user_id == current_user_id,
-            Post.vibe_id == vibe_id,
+            Post.vibe_id == effective_vibe_id,
             Post.is_ranked.is_(True),
             Post.is_active.is_(True),
         ).first()
@@ -260,8 +276,8 @@ async def create_post(
             raise HTTPException(status_code=409, detail="Bu vibe için zaten ranked girişin var")
         # Hidden until an opponent is found.
         visibility = PostVisibility.queued
-    elif visibility == PostVisibility.queued:
-        raise HTTPException(status_code=400, detail="queued görünürlüğü sadece ranked postlar içindir")
+    elif visibility == PostVisibility.queued and not is_custom_battle_entry:
+        raise HTTPException(status_code=400, detail="queued görünürlüğü sadece battle postları içindir")
 
     video_url = await save_video(video)
     thumbnail_url = await save_image(thumbnail) if thumbnail else None
@@ -269,7 +285,7 @@ async def create_post(
     post = Post(
         user_id=current_user_id,
         league_id=league_id,
-        vibe_id=vibe_id,
+        vibe_id=effective_vibe_id,
         video_url=video_url,
         thumbnail_url=thumbnail_url,
         caption=caption,
@@ -283,20 +299,22 @@ async def create_post(
     # Register the daily outfit post: advances the post streak, awards
     # streak-scaled XP, bumps the lifetime post counter, evaluates badges, and
     # emits streak notifications. Fire-and-forget — never blocks creation.
-    engagement = register_post_streak(current_user_id)
+    engagement = register_post_streak(current_user_id) if is_rewardable_post(db, post) else {}
 
     ranked_result = None
     if is_ranked:
         register_battle_streak(current_user_id)
         # Enter the global ranked queue; if an opponent is already waiting the
         # match is created immediately and both posts go public server-side.
-        ranked_result = enter_ranked_queue(current_user_id, vibe_id, post.id)
+        ranked_result = enter_ranked_queue(current_user_id, effective_vibe_id, post.id)
 
     # Also attach to a specific league matchup if league_id was provided
-    if league_id:
+    raw_vibe_id = (vibe_id or "").strip()
+    attach_vibe_id = raw_vibe_id if is_custom_battle_entry and raw_vibe_id else effective_vibe_id
+    if league_id and attach_vibe_id:
         attach_post_to_matchup(
             league_id=league_id,
-            vibe_id=vibe_id,
+            vibe_id=attach_vibe_id,
             user_id=current_user_id,
             post_id=post.id,
         )

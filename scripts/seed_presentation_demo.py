@@ -23,6 +23,7 @@ import json
 import os
 import random
 import subprocess
+import sys
 import textwrap
 import uuid
 from datetime import datetime, timedelta, timezone
@@ -434,6 +435,7 @@ try:
         u.posts_count = 0
         u.streak_week_key = datetime.now(timezone.utc).strftime("%G-W%V")
         u.streak_week_mask = "PPPPP--"
+        u.last_post_date = date.today()
         u.last_active_date = date.today()
     db.commit()
 finally:
@@ -554,6 +556,25 @@ finally:
             raise RuntimeError(f"Could not reset {service}")
 
 
+def seed_polyvore_swipe_deck(polyvore_dir: Path, per_slot: int) -> None:
+    """Copy real Polyvore images into ai-service served swipe deck and register them."""
+    deck_size = max(12, per_slot * 5)
+    result = subprocess.run(
+        [
+            sys.executable,
+            str(ROOT / "scripts" / "seed_polyvore_swipe.py"),
+            "--polyvore-dir",
+            str(polyvore_dir),
+            "--per-slot",
+            str(deck_size),
+        ],
+        cwd=ROOT,
+        check=False,
+    )
+    if result.returncode != 0:
+        raise RuntimeError("Could not seed Polyvore swipe deck")
+
+
 def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--gateway", default=GATEWAY)
@@ -578,6 +599,7 @@ def main() -> None:
         for person in people:
             inserted = seed_wardrobe(client, person, polyvore_dir, args.per_slot)
             print(f"wardrobe: {person['username']} -> {inserted} items")
+        seed_polyvore_swipe_deck(polyvore_dir, args.per_slot)
         patch_rank_stats(people)
 
     print("\nPresentation demo ready.")

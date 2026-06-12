@@ -61,7 +61,7 @@ const DEFAULT_DURATION: Record<CelebrationKind, number> = {
   win: 3000,
   defeat: 2400,
   like: 900,
-  stars: 1600,
+  stars: 2300,
 };
 
 // Full-screen backdrop layer behind the main animation, per kind.
@@ -102,6 +102,43 @@ const CelebrationCtx = createContext<Ctx>({ celebrate: () => {} });
 
 export function useCelebration() {
   return useContext(CelebrationCtx);
+}
+
+function StarCascade({ count }: { count: number }) {
+  const safeCount = Math.max(1, Math.min(count || 1, 5));
+  const [visible, setVisible] = useState(0);
+
+  useEffect(() => {
+    setVisible(0);
+    const timers = Array.from({ length: safeCount }, (_, i) =>
+      setTimeout(() => {
+        setVisible(i + 1);
+        Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+      }, i * 260),
+    );
+    return () => timers.forEach(clearTimeout);
+  }, [safeCount]);
+
+  return (
+    <View style={s.starRow}>
+      {Array.from({ length: safeCount }).map((_, i) => (
+        <View key={i} style={[s.starCell, i >= visible && s.starCellHidden]}>
+          {i < visible && (
+            <>
+              <LottieView
+                key={`light-${visible}-${i}`}
+                source={LIGHT_EFFECT}
+                autoPlay
+                loop={false}
+                style={s.starLight}
+              />
+              <Ionicons name="star" size={56} color="#fbbf24" style={s.starIcon} />
+            </>
+          )}
+        </View>
+      ))}
+    </View>
+  );
 }
 
 export function CelebrationProvider({ children }: { children: React.ReactNode }) {
@@ -168,20 +205,7 @@ export function CelebrationProvider({ children }: { children: React.ReactNode })
               </View>
             )}
             {current.kind === "stars" ? (
-              // The given rating, BIG: one star per point, light burst behind each.
-              <View style={s.starRow}>
-                {Array.from({ length: Math.max(1, Math.min(current.count ?? 1, 5)) }).map((_, i) => (
-                  <View key={i} style={s.starCell}>
-                    <LottieView
-                      source={LIGHT_EFFECT}
-                      autoPlay
-                      loop={false}
-                      style={s.starLight}
-                    />
-                    <Ionicons name="star" size={56} color="#fbbf24" style={s.starIcon} />
-                  </View>
-                ))}
-              </View>
+              <StarCascade count={current.count ?? 1} />
             ) : (
               <LottieView
                 key={`${current.kind}-${current.title ?? ""}`}
@@ -221,7 +245,8 @@ const s = StyleSheet.create({
   lottieSmall: { width: 160, height: 160 },
   starRow: { flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 2 },
   starCell: { width: 68, height: 68, alignItems: "center", justifyContent: "center" },
-  starLight: { position: "absolute", width: 120, height: 120 },
+  starCellHidden: { opacity: 0 },
+  starLight: { position: "absolute", width: 150, height: 150 },
   starIcon: {
     textShadowColor: "rgba(0,0,0,0.55)",
     textShadowOffset: { width: 0, height: 2 },

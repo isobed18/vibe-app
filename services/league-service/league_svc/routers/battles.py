@@ -90,17 +90,26 @@ def battle_feed(
     my_league_ids = [
         m.league_id for m in db.query(LeagueMember).filter(LeagueMember.user_id == user_id).all()
     ]
-    if not my_league_ids:
-        return []
+    visible_league_ids = my_league_ids or ["__none__"]
 
     q = db.query(Matchup).filter(
-        Matchup.league_id.in_(my_league_ids),
         or_(
-            Matchup.status == MatchupStatus.active,
-            # Pending approvals are only the fighters' business.
             and_(
-                Matchup.status == MatchupStatus.pending,
-                or_(Matchup.challenger_id == user_id, Matchup.opponent_id == user_id),
+                Matchup.league_id.in_(visible_league_ids),
+                or_(
+                    Matchup.status == MatchupStatus.active,
+                    # Pending approvals are only the fighters' business.
+                    and_(
+                        Matchup.status == MatchupStatus.pending,
+                        or_(Matchup.challenger_id == user_id, Matchup.opponent_id == user_id),
+                    ),
+                ),
+            ),
+            # Global ranked battles are public once both sides approve, even if
+            # the spectator has not explicitly joined the synthetic league.
+            and_(
+                Matchup.league_id == "RANKED_GLOBAL",
+                Matchup.status == MatchupStatus.active,
             ),
         ),
     )
@@ -195,7 +204,8 @@ def approve_battle(
         matchup.opponent_approved = True
 
     both = bool(matchup.challenger_approved and matchup.opponent_approved)
-    if both:
+    ready_for_voting = bool(both and matchup.challenger_post_id and matchup.opponent_post_id)
+    if ready_for_voting:
         matchup.status = MatchupStatus.active
         _publish_posts([matchup.challenger_post_id, matchup.opponent_post_id])
         for uid in (matchup.challenger_id, matchup.opponent_id):
@@ -203,6 +213,15 @@ def approve_battle(
                 uid, "battle_live",
                 "Düello yayında! ⚔️",
                 "İki taraf da onayladı — oylama başladı. Bol şans!",
+                related_id=matchup.id,
+            )
+    elif both:
+        for uid in (matchup.challenger_id, matchup.opponent_id):
+            _notify_user(
+                uid,
+                "battle_posts_needed",
+                "Düello onaylandı, post bekleniyor",
+                "İki taraf da onayladı. Oylamanın başlaması için iki video da yüklenmeli.",
                 related_id=matchup.id,
             )
     else:
@@ -215,7 +234,7 @@ def approve_battle(
         )
 
     db.commit()
-    return {"status": "active" if both else "pending",
+    return {"status": "active" if ready_for_voting else "pending",
             "challenger_approved": bool(matchup.challenger_approved),
             "opponent_approved": bool(matchup.opponent_approved)}
 
@@ -330,11 +349,13 @@ def challenge_friend(
             id=custom_league_id,
             name="Custom Challenges",
             creator_id="system",
-            league_type=LeagueType.public,
+            league_type=LeagueType.private,
             is_rank_league=False,
         )
         db.add(cl)
         db.flush()
+    elif cl.league_type != LeagueType.private:
+        cl.league_type = LeagueType.private
 
     # Ensure both users are members of the CUSTOM_BATTLES league
     for uid in [user_id, req.opponent_id]:
@@ -352,6 +373,7 @@ def challenge_friend(
         challenger_id=user_id,
         opponent_id=req.opponent_id,
         status=MatchupStatus.pending,
+        challenger_approved=True,
     )
     db.add(matchup)
     db.commit()

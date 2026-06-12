@@ -11,7 +11,7 @@ import logging
 import httpx
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
-from sqlalchemy import or_
+from sqlalchemy import and_, or_
 from sqlalchemy.orm import Session
 from typing import Optional
 
@@ -56,6 +56,8 @@ def attach_post_to_matchup(
     if not matchup:
         raise HTTPException(status_code=404, detail="No unresolved matchup found for this user")
 
+    was_active = matchup.status == MatchupStatus.active
+
     if matchup.challenger_id == body.user_id:
         side = "challenger"
         current_post_id = matchup.challenger_post_id
@@ -69,11 +71,36 @@ def attach_post_to_matchup(
             raise HTTPException(status_code=409, detail="Opponent post already attached")
         matchup.opponent_post_id = body.post_id
 
-    if matchup.challenger_post_id and matchup.opponent_post_id:
+    posts_ready = bool(matchup.challenger_post_id and matchup.opponent_post_id)
+    requires_approval = matchup.league_id in {"RANKED_GLOBAL", "CUSTOM_BATTLES"}
+    approvals_ready = (not requires_approval) or bool(matchup.challenger_approved and matchup.opponent_approved)
+    publish_after_commit: list[str] = []
+    notify_after_commit: list[tuple[str, str, str, str]] = []
+    if posts_ready and approvals_ready and not was_active:
         matchup.status = MatchupStatus.active
+        publish_after_commit = [matchup.challenger_post_id, matchup.opponent_post_id]
+        for uid in (matchup.challenger_id, matchup.opponent_id):
+            notify_after_commit.append((
+                uid,
+                "battle_live",
+                "Düello yayında! ⚔️",
+                "İki tarafın postu ve onayı tamamlandı. Oylama başladı.",
+            ))
+    elif posts_ready and not was_active:
+        for uid in (matchup.challenger_id, matchup.opponent_id):
+            notify_after_commit.append((
+                uid,
+                "battle_posts_ready",
+                "Düello postları hazır",
+                "İki video yüklendi. Oylamanın başlaması için iki tarafın onayı gerekiyor.",
+            ))
 
     db.commit()
     db.refresh(matchup)
+    if publish_after_commit:
+        _publish_posts(publish_after_commit)
+    for uid, notif_type, title, body_text in notify_after_commit:
+        _notify_user(uid, notif_type, title, body_text, related_id=matchup.id)
     status = matchup.status.value if hasattr(matchup.status, "value") else matchup.status
     return AttachPostOut(
         matchup_id=matchup.id,
@@ -202,6 +229,58 @@ def _notify_user(user_id: str, notif_type: str, title: str, body: str, related_i
         logger.warning("_notify_user failed for %s: %s", user_id, exc)
 
 
+def _declined_pair_for_post(
+    db: Session,
+    *,
+    user_id: str,
+    opponent_id: str,
+    vibe_id: str,
+    user_post_id: str,
+    opponent_post_id: str,
+) -> bool:
+    """Avoid rematching the same two users for the same pending post.
+
+    A declined matchup should only block the refused post pairing. If either
+    user uploads a new post later, normal matchmaking can consider them again.
+    """
+    blocked_posts = [pid for pid in [user_post_id, opponent_post_id] if pid]
+    if not blocked_posts:
+        return False
+    return db.query(Matchup.id).filter(
+        Matchup.status == MatchupStatus.declined,
+        Matchup.vibe_id == vibe_id,
+        or_(
+            and_(Matchup.challenger_id == user_id, Matchup.opponent_id == opponent_id),
+            and_(Matchup.challenger_id == opponent_id, Matchup.opponent_id == user_id),
+        ),
+        or_(
+            Matchup.challenger_post_id.in_(blocked_posts),
+            Matchup.opponent_post_id.in_(blocked_posts),
+        ),
+    ).first() is not None
+
+
+def _first_allowed_opponent(
+    db: Session,
+    candidates: list[RankedQueueEntry],
+    *,
+    user_id: str,
+    vibe_id: str,
+    post_id: str,
+) -> RankedQueueEntry | None:
+    for candidate in candidates:
+        if not _declined_pair_for_post(
+            db,
+            user_id=user_id,
+            opponent_id=candidate.user_id,
+            vibe_id=vibe_id,
+            user_post_id=post_id,
+            opponent_post_id=candidate.post_id,
+        ):
+            return candidate
+    return None
+
+
 @router.get("/matchups/involves")
 def matchup_involves(user_id: str, post_id: str, db: Session = Depends(get_db)):
     """Is this post part of a matchup the user is fighting in?
@@ -269,7 +348,7 @@ def internal_enter_ranked_queue(
     # must beat the tier you're entering. Falls back to the normal window.
     opponent = None
     if _fetch_promo_active(user_id):
-        opponent = (
+        promo_candidates = (
             db.query(RankedQueueEntry)
             .filter(
                 RankedQueueEntry.vibe_id == vibe_id,
@@ -279,7 +358,15 @@ def internal_enter_ranked_queue(
                 RankedQueueEntry.rank_points <= user_rp + 600,
             )
             .order_by(RankedQueueEntry.rank_points.asc())  # closest above first
-            .first()
+            .limit(20)
+            .all()
+        )
+        opponent = _first_allowed_opponent(
+            db,
+            promo_candidates,
+            user_id=user_id,
+            vibe_id=vibe_id,
+            post_id=post_id,
         )
         if opponent:
             logger.info("Promo match: %s (RP=%d) vs higher-ranked %s (RP=%d)",
@@ -287,7 +374,7 @@ def internal_enter_ranked_queue(
 
     # Standard window: ±300 RP, oldest waiter first.
     if opponent is None:
-        opponent = (
+        standard_candidates = (
             db.query(RankedQueueEntry)
             .filter(
                 RankedQueueEntry.vibe_id == vibe_id,
@@ -297,7 +384,15 @@ def internal_enter_ranked_queue(
                 RankedQueueEntry.rank_points <= user_rp + 300,
             )
             .order_by(RankedQueueEntry.joined_at.asc())  # oldest waiter first
-            .first()
+            .limit(20)
+            .all()
+        )
+        opponent = _first_allowed_opponent(
+            db,
+            standard_candidates,
+            user_id=user_id,
+            vibe_id=vibe_id,
+            post_id=post_id,
         )
 
     if opponent:

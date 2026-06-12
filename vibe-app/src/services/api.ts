@@ -130,6 +130,8 @@ export const wardrobeApi = {
   list: () => api.get("/users/wardrobe/items"),
   addItem: (formData: FormData) =>
     api.post("/users/wardrobe/items", formData, { headers: { "Content-Type": "multipart/form-data" }, timeout: 150000 }),
+  segmentPreview: (formData: FormData) =>
+    api.post("/ai/wardrobe/segment-preview", formData, { headers: { "Content-Type": "multipart/form-data" }, timeout: 90000 }),
   updateItem: (id: string, data: { name?: string; label?: string }) =>
     api.patch(`/users/wardrobe/items/${id}`, data),
   deleteItem: (id: string) => api.delete(`/users/wardrobe/items/${id}`),
@@ -213,7 +215,9 @@ export const battlesApi = {
   rankedStatus: (vibeId?: string) => api.get(`/battles/ranked/status${vibeId ? `?vibe_id=${vibeId}` : ""}`),
   rankedEnter: (vibeId: string, postId: string) => api.post("/battles/ranked/enter", { vibe_id: vibeId, post_id: postId }),
   get: (id: string) => api.get(`/battles/${id}`),
-  challenge: (opponentId: string, vibeId: string) => api.post("/battles/custom/challenge", { opponent_id: opponentId, vibe_id: vibeId }),
+  approve: (id: string) => api.post(`/battles/${id}/approve`),
+  decline: (id: string) => api.post(`/battles/${id}/decline`),
+  challenge: (opponentId: string, vibeId?: string | null) => api.post("/battles/custom/challenge", { opponent_id: opponentId, vibe_id: vibeId ?? null }),
 };
 
 // Seasons

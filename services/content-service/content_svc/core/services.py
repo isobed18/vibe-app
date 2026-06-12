@@ -6,7 +6,7 @@ from __future__ import annotations
 
 import logging
 import uuid
-from typing import Dict, List
+from typing import Dict, List, Optional
 
 import httpx
 
@@ -177,7 +177,7 @@ def notify_post_interaction(
     )
 
 
-def enter_ranked_queue(user_id: str, vibe_id: str, post_id: str) -> dict:
+def enter_ranked_queue(user_id: str, vibe_id: Optional[str], post_id: str) -> dict:
     """
     Auto-enter the ranked queue after post creation.
     Called for every public post — league-service handles deduplication.

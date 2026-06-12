@@ -95,7 +95,17 @@ function AddItemModal({
   const m = getStylesM(colors);
 
   const [imageUri, setImageUri] = useState<string | null>(null);
+  const [segmentPreviewUri, setSegmentPreviewUri] = useState<string | null>(null);
+  const [segmentWarning, setSegmentWarning] = useState<string | null>(null);
+  const [segmentApproved, setSegmentApproved] = useState(false);
+  const [segmenting, setSegmenting] = useState(false);
   const [uploading, setUploading] = useState(false);
+
+  const resetSegment = () => {
+    setSegmentPreviewUri(null);
+    setSegmentWarning(null);
+    setSegmentApproved(false);
+  };
 
   const pickImage = async () => {
     const perm = await ImagePicker.requestMediaLibraryPermissionsAsync();
@@ -106,7 +116,10 @@ function AddItemModal({
       aspect: [3, 4],
       quality: 0.85,
     });
-    if (!result.canceled && result.assets[0]) setImageUri(result.assets[0].uri);
+    if (!result.canceled && result.assets[0]) {
+      setImageUri(result.assets[0].uri);
+      resetSegment();
+    }
   };
 
   const takePhoto = async () => {
@@ -117,21 +130,56 @@ function AddItemModal({
       aspect: [3, 4],
       quality: 0.85,
     });
-    if (!result.canceled && result.assets[0]) setImageUri(result.assets[0].uri);
+    if (!result.canceled && result.assets[0]) {
+      setImageUri(result.assets[0].uri);
+      resetSegment();
+    }
+  };
+
+  const imageFormData = () => {
+    if (!imageUri) return null;
+    const formData = new FormData();
+    const filename = imageUri.split("/").pop() ?? "item.jpg";
+    const ext = filename.split(".").pop() ?? "jpg";
+    formData.append("image", { uri: imageUri, name: filename, type: `image/${ext === "jpg" ? "jpeg" : ext}` } as any);
+    return formData;
+  };
+
+  const requestSegmentPreview = async () => {
+    const formData = imageFormData();
+    if (!formData) return;
+    setSegmenting(true);
+    try {
+      const { data } = await wardrobeApi.segmentPreview(formData);
+      const mime = data.mime_type ?? "image/jpeg";
+      setSegmentPreviewUri(`data:${mime};base64,${data.image_b64}`);
+      setSegmentWarning(data.warning ?? null);
+      setSegmentApproved(false);
+    } catch {
+      Alert.alert("Segment alınamadı", "Model şu an segment çıkaramadı. Fotoğrafı daha temiz arka planla tekrar dene.");
+    } finally {
+      setSegmenting(false);
+    }
   };
 
   const submit = async () => {
     if (!imageUri) return Alert.alert("Pick an image first");
+    if (!segmentPreviewUri) {
+      await requestSegmentPreview();
+      return;
+    }
+    if (!segmentApproved) {
+      return Alert.alert("Segmenti onayla", "Kıyafetin kırpılmış halini kontrol et. Kötü görünüyorsa temiz arka planla yeniden çek.");
+    }
     try {
       setUploading(true);
-      const formData = new FormData();
-      const filename = imageUri.split("/").pop() ?? "item.jpg";
-      const ext = filename.split(".").pop() ?? "jpg";
-      formData.append("image", { uri: imageUri, name: filename, type: `image/${ext === "jpg" ? "jpeg" : ext}` } as any);
+      const formData = imageFormData();
+      if (!formData) return;
       const { data } = await wardrobeApi.addItem(formData);
       const tags = data.style_tags ?? data.ai_annotation?.style_tags ?? [];
       const finish = () => {
         setImageUri(null);
+        resetSegment();
         onAdded();
         onClose();
       };
@@ -175,6 +223,44 @@ function AddItemModal({
             )}
           </TouchableOpacity>
 
+          {imageUri && (
+            <View style={m.segmentBox}>
+              <View style={m.segmentHeader}>
+                <Ionicons name="cut-outline" size={18} color={colors.primary} />
+                <Text style={m.segmentTitle}>Segment kontrolü</Text>
+              </View>
+              <Text style={m.segmentText}>
+                Önce AI kırpılmış halini kontrol et. Kıyafet kötü ayrıldıysa ürünü daha düz açıyla, temiz arka plan önünde tekrar çek.
+              </Text>
+              {segmenting ? (
+                <View style={m.segmentLoading}>
+                  <ActivityIndicator color={colors.primary} />
+                  <Text style={m.segmentText}>Segment çıkarılıyor...</Text>
+                </View>
+              ) : segmentPreviewUri ? (
+                <>
+                  <Image source={{ uri: segmentPreviewUri }} style={m.segmentPreview} />
+                  {!!segmentWarning && <Text style={m.segmentWarning}>{segmentWarning}</Text>}
+                  <View style={m.segmentActions}>
+                    <TouchableOpacity style={m.secondaryBtn} onPress={pickImage}>
+                      <Ionicons name="refresh" size={18} color={colors.primary} />
+                      <Text style={m.secondaryBtnText}>Yeniden seç</Text>
+                    </TouchableOpacity>
+                    <TouchableOpacity style={[m.secondaryBtn, segmentApproved && m.segmentApproved]} onPress={() => setSegmentApproved(true)}>
+                      <Ionicons name={segmentApproved ? "checkmark-circle" : "checkmark"} size={18} color={segmentApproved ? "#fff" : colors.primary} />
+                      <Text style={[m.secondaryBtnText, segmentApproved && { color: "#fff" }]}>Onayla</Text>
+                    </TouchableOpacity>
+                  </View>
+                </>
+              ) : (
+                <TouchableOpacity style={m.segmentPreviewBtn} onPress={requestSegmentPreview}>
+                  <Ionicons name="sparkles" size={18} color="#fff" />
+                  <Text style={m.segmentPreviewBtnText}>Segmenti göster</Text>
+                </TouchableOpacity>
+              )}
+            </View>
+          )}
+
           <View style={m.btnRow}>
             <TouchableOpacity style={m.secondaryBtn} onPress={pickImage}>
               <Ionicons name="images-outline" size={18} color={colors.primary} />
@@ -194,17 +280,17 @@ function AddItemModal({
           </View>
 
           <TouchableOpacity
-            style={[m.submitBtn, (!imageUri || uploading) && { opacity: 0.5 }]}
+            style={[m.submitBtn, (!imageUri || uploading || segmenting) && { opacity: 0.5 }]}
             onPress={submit}
-            disabled={!imageUri || uploading}
+            disabled={!imageUri || uploading || segmenting}
           >
-            {uploading ? (
+            {uploading || segmenting ? (
               <View style={m.uploadingRow}>
                 <ActivityIndicator color="#fff" />
-                <Text style={m.uploadingText}>AI analiz ediyor...</Text>
+                <Text style={m.uploadingText}>{segmenting ? "Segment çıkarılıyor..." : "AI analiz ediyor..."}</Text>
               </View>
             ) : (
-              <Text style={m.submitBtnText}>AI ile gardıroba ekle</Text>
+              <Text style={m.submitBtnText}>{segmentPreviewUri && segmentApproved ? "AI ile gardıroba ekle" : "Segmenti kontrol et"}</Text>
             )}
           </TouchableOpacity>
         </ScrollView>
@@ -235,6 +321,15 @@ const recommendationModes = (seedCount: number) => [
       ]
     : []),
 ];
+
+function scorePercent(value: unknown): number {
+  const n = Number(value);
+  if (!Number.isFinite(n)) return 0;
+  if (n >= 0 && n <= 1) return Math.round(n * 100);
+  if (n >= -1 && n < 0) return Math.round(((n + 1) / 2) * 100);
+  const bounded = Math.max(-20, Math.min(20, n));
+  return Math.round((1 / (1 + Math.exp(-bounded))) * 100);
+}
 
 const SLOT_TITLES: Record<string, string> = {
   tops: "Üst Giyim",
@@ -269,6 +364,7 @@ function OutfitModal({
   const [mode, setMode] = useState<RecommendationMode>("outfits");
   const [backend, setBackend] = useState<string | null>(null);
   const [warning, setWarning] = useState<string | null>(null);
+  const [detailItem, setDetailItem] = useState<any | null>(null);
 
   const thumb = (url?: string | null) => (url ? normalizeMediaUrl(url) ?? url : undefined);
   const itemDisplayImage = (item?: Partial<WardrobeItem> | null) =>
@@ -295,6 +391,7 @@ function OutfitModal({
     setGroupedComplements(null);
     setBackend(null);
     setWarning(null);
+    setDetailItem(null);
     setMode(nextMode);
     setMsgIdx(0);
     try {
@@ -337,8 +434,8 @@ function OutfitModal({
     const score = entry.score ?? item.score ?? 0;
     const imageUrl = itemDisplayImage(item);
     return (
-      <View key={`${item.id ?? item.item_id ?? i}`} style={m.outfitCard}>
-        <View style={m.scoreChip}><Text style={m.scoreChipText}>Uyum {Math.round(score * 100)}%</Text></View>
+      <TouchableOpacity key={`${item.id ?? item.item_id ?? i}`} style={m.outfitCard} activeOpacity={0.85} onPress={() => setDetailItem({ ...item, score, model_backend: entry.model_backend })}>
+        <View style={m.scoreChip}><Text style={m.scoreChipText}>Uyum {scorePercent(score)}%</Text></View>
         <View style={m.complementRow}>
           {!!imageUrl && <Image source={{ uri: imageUrl }} style={m.complementThumb} />}
           <View style={{ flex: 1 }}>
@@ -346,7 +443,7 @@ function OutfitModal({
             <Text style={m.complementMeta} numberOfLines={1}>{item.label || item.category || "catalog"}{entry.model_backend ? ` - ${entry.model_backend}` : ""}</Text>
           </View>
         </View>
-      </View>
+      </TouchableOpacity>
     );
   };
 
@@ -398,14 +495,16 @@ function OutfitModal({
               const score = o.score ?? o.combined_score ?? o.style_match_score ?? 0;
               return (
                 <View key={i} style={m.outfitCard}>
-                  <View style={m.scoreChip}><Text style={m.scoreChipText}>Uyum {Math.round(score * 100)}%</Text></View>
+                  <View style={m.scoreChip}><Text style={m.scoreChipText}>Uyum {scorePercent(score)}%</Text></View>
                   <View style={m.outfitRow}>
-                    {(o.items ?? []).map((it: any) => (
-                      <View key={it.id} style={[m.outfitItem, seedIds.includes(it.id) && m.outfitItemPinned]}>
-                        <Image source={{ uri: itemDisplayImage({ ...it, ...(byId(it.id) ?? {}) }) }} style={m.outfitThumb} />
+                    {(o.items ?? []).map((it: any) => {
+                      const full = { ...it, ...(byId(it.id) ?? {}), score };
+                      return (
+                      <TouchableOpacity key={it.id} style={[m.outfitItem, seedIds.includes(it.id) && m.outfitItemPinned]} onPress={() => setDetailItem(full)}>
+                        <Image source={{ uri: itemDisplayImage(full) }} style={m.outfitThumb} />
                         <Text style={m.itemLabel} numberOfLines={1}>{it.label}</Text>
-                      </View>
-                    ))}
+                      </TouchableOpacity>
+                    );})}
                   </View>
                 </View>
               );
@@ -421,6 +520,27 @@ function OutfitModal({
             {mode === "outfits" && !visibleOutfits.length && <Text style={m.empty}>Tam kombin icin dolapta en az iki uyumlu parca olmali.</Text>}
             {mode !== "outfits" && !complements.length && <Text style={m.empty}>Bu mod icin henuz onerilecek parca yok.</Text>}
           </ScrollView>
+        )}
+        {detailItem && (
+          <View style={m.detailOverlay}>
+            <View style={m.detailCard}>
+              <View style={m.detailHeader}>
+                <Text style={m.detailTitle} numberOfLines={1}>{detailItem.name || detailItem.category || detailItem.label || "Parça detayı"}</Text>
+                <TouchableOpacity onPress={() => setDetailItem(null)} hitSlop={10}>
+                  <Ionicons name="close" size={24} color={colors.text} />
+                </TouchableOpacity>
+              </View>
+              {!!itemDisplayImage(detailItem) && <Image source={{ uri: itemDisplayImage(detailItem) }} style={m.detailImage} />}
+              <View style={m.detailPills}>
+                <Text style={m.detailPill}>{detailItem.source === "catalog" || detailItem.item_id ? "Katalog" : "Dolap"}</Text>
+                <Text style={m.detailPill}>{detailItem.label || detailItem.category || "parça"}</Text>
+                {detailItem.model_backend && <Text style={m.detailPill}>{detailItem.model_backend}</Text>}
+              </View>
+              {detailItem.score != null && (
+                <Text style={m.detailScore}>Uyum {scorePercent(detailItem.score ?? 0)}%</Text>
+              )}
+            </View>
+          </View>
         )}
       </View>
     </Modal>
@@ -449,6 +569,20 @@ function getRecStyles(colors: any) {
     complementThumb: { width: 68, height: 78, borderRadius: 10, backgroundColor: colors.surface },
     complementTitle: { color: colors.text, fontSize: 14, fontWeight: "800" },
     complementMeta: { color: colors.textMuted, fontSize: 12, fontWeight: "600", marginTop: 3 },
+    detailOverlay: {
+      ...StyleSheet.absoluteFillObject,
+      backgroundColor: "rgba(0,0,0,0.68)",
+      alignItems: "center",
+      justifyContent: "center",
+      padding: 18,
+    },
+    detailCard: { width: "100%", maxWidth: 420, backgroundColor: colors.surface, borderRadius: 20, borderWidth: 1, borderColor: colors.border, padding: 14 },
+    detailHeader: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 12, marginBottom: 12 },
+    detailTitle: { color: colors.text, fontSize: 18, fontWeight: "900", flex: 1 },
+    detailImage: { width: "100%", height: 260, borderRadius: 16, backgroundColor: colors.card, resizeMode: "contain" },
+    detailPills: { flexDirection: "row", flexWrap: "wrap", gap: 8, marginTop: 12 },
+    detailPill: { color: colors.text, backgroundColor: colors.card, borderWidth: 1, borderColor: colors.border, borderRadius: 999, paddingHorizontal: 10, paddingVertical: 5, fontWeight: "800", fontSize: 12 },
+    detailScore: { color: colors.primary, marginTop: 12, fontWeight: "900", fontSize: 14 },
     seedRow: { flexDirection: "row", alignItems: "center", gap: 12, marginBottom: 14 },
     seedThumb: { width: 56, height: 56, borderRadius: 10, backgroundColor: colors.surface },
     seedText: { color: colors.text, fontSize: 14, fontWeight: "600", flex: 1 },
@@ -1662,6 +1796,41 @@ const getStylesM = (colors: any) =>
       paddingVertical: 12, backgroundColor: colorWithAlpha(colors.primary, 0.06),
     },
     secondaryBtnText: { color: colors.primary, fontWeight: "700" },
+    segmentBox: {
+      marginHorizontal: 16,
+      marginBottom: 12,
+      padding: 12,
+      borderRadius: 14,
+      borderWidth: 1,
+      borderColor: colors.border,
+      backgroundColor: colors.surface,
+    },
+    segmentHeader: { flexDirection: "row", alignItems: "center", gap: 8, marginBottom: 6 },
+    segmentTitle: { color: colors.text, fontSize: 14, fontWeight: "900" },
+    segmentText: { color: colors.textMuted, fontSize: 12, lineHeight: 17, fontWeight: "600" },
+    segmentLoading: { alignItems: "center", justifyContent: "center", gap: 8, paddingVertical: 14 },
+    segmentPreview: {
+      width: "100%",
+      height: 220,
+      resizeMode: "contain",
+      borderRadius: 12,
+      backgroundColor: colors.card,
+      marginTop: 10,
+    },
+    segmentWarning: { color: colors.warning ?? "#f59e0b", fontSize: 12, fontWeight: "700", marginTop: 8 },
+    segmentActions: { flexDirection: "row", gap: 10, marginTop: 10 },
+    segmentApproved: { backgroundColor: colors.primary, borderColor: colors.primary },
+    segmentPreviewBtn: {
+      marginTop: 12,
+      flexDirection: "row",
+      alignItems: "center",
+      justifyContent: "center",
+      gap: 8,
+      backgroundColor: colors.primary,
+      borderRadius: 12,
+      paddingVertical: 12,
+    },
+    segmentPreviewBtnText: { color: "#fff", fontWeight: "900" },
     aiInfoBox: {
       flexDirection: "row",
       alignItems: "center",

@@ -7,13 +7,11 @@ import {
   TouchableOpacity,
   ActivityIndicator,
   RefreshControl,
-  Modal,
   TextInput,
-  Alert,
 } from "react-native";
 import { useLocalSearchParams, useRouter } from "expo-router";
 import { Ionicons } from "@expo/vector-icons";
-import { followsApi, battlesApi, vibesApi } from "../src/services/api";
+import { followsApi } from "../src/services/api";
 import { useAuth } from "../src/context/AuthContext";
 import { useSettings } from "../src/context/SettingsContext";
 import { useToast } from "../src/context/ToastContext";
@@ -44,11 +42,6 @@ export default function FriendsScreen() {
   const [searchQuery, setSearchQuery] = useState("");
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
-
-  // Challenge Modal State
-  const [selectedFriend, setSelectedFriend] = useState<Friend | null>(null);
-  const [customPrompt, setCustomPrompt] = useState("");
-  const [sendingChallenge, setSendingChallenge] = useState(false);
 
   const loadFriends = useCallback(async () => {
     if (!user) return;
@@ -111,53 +104,6 @@ export default function FriendsScreen() {
       }
     } catch {
       showToast({ title: "Error", message: "Follow action failed", variant: "error" });
-    }
-  };
-
-  const handleChallenge = async () => {
-    if (!selectedFriend || !customPrompt.trim()) return;
-
-    try {
-      setSendingChallenge(true);
-      Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
-
-      // 1. Create a custom Vibe on the content-service
-      const now = new Date();
-      const end = new Date();
-      end.setDate(now.getDate() + 7); // active for 7 days
-
-      const { data: vibe } = await vibesApi.create({
-        week_number: 9999,
-        prompt_text: customPrompt.trim(),
-        emoji: "⚔️",
-        description: "Özel Düello / Custom Battle",
-        start_at: now.toISOString(),
-        end_at: end.toISOString(),
-        kind: "custom", // never touches the weekly ranked vibe
-      });
-
-      // 2. Create the matchup in league-service
-      await battlesApi.challenge(selectedFriend.id, vibe.id);
-
-      Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
-      Alert.alert(
-        t("custom_battle_title"),
-        t("send_request") + "!",
-        [
-          {
-            text: "Tamam",
-            onPress: () => {
-              setSelectedFriend(null);
-              setCustomPrompt("");
-            },
-          },
-        ]
-      );
-    } catch (err: any) {
-      console.error(err);
-      Alert.alert("Error", "Meydan okuma gönderilemedi");
-    } finally {
-      setSendingChallenge(false);
     }
   };
 
@@ -242,15 +188,13 @@ export default function FriendsScreen() {
                 </Text>
               </View>
 
-              {/* Challenge Button in Following Tab */}
+              {/* Custom challenges live in the Battles screen. */}
               {activeTab === "following" && (
                 <TouchableOpacity
                   style={s.challengeBtn}
-                  onPress={() => {
-                    setSelectedFriend(item);
-                  }}
+                  onPress={() => router.push("/(tabs)/battles")}
                 >
-                  <Text style={s.challengeBtnText}>{t("challenge")}</Text>
+                  <Text style={s.challengeBtnText}>Battles</Text>
                 </TouchableOpacity>
               )}
 
@@ -281,49 +225,6 @@ export default function FriendsScreen() {
         />
       )}
 
-      {/* Challenge Vibe Prompt Modal */}
-      <Modal
-        visible={selectedFriend !== null}
-        transparent
-        animationType="slide"
-        onRequestClose={() => setSelectedFriend(null)}
-      >
-        <View style={s.modalOverlay}>
-          <View style={s.modalContent}>
-            <View style={s.modalHeader}>
-              <Text style={s.modalTitle}>{t("custom_battle_title")}</Text>
-              <TouchableOpacity onPress={() => setSelectedFriend(null)} hitSlop={8}>
-                <Ionicons name="close" size={24} color={colors.text} />
-              </TouchableOpacity>
-            </View>
-
-            <Text style={s.modalSub}>
-              @{selectedFriend?.username} kullanıcısına meydan oku!
-            </Text>
-
-            <TextInput
-              style={s.input}
-              placeholder={t("enter_custom_prompt")}
-              placeholderTextColor={colors.textMuted}
-              value={customPrompt}
-              onChangeText={setCustomPrompt}
-              maxLength={100}
-            />
-
-            <TouchableOpacity
-              style={[s.sendBtn, !customPrompt.trim() && { opacity: 0.5 }]}
-              onPress={handleChallenge}
-              disabled={!customPrompt.trim() || sendingChallenge}
-            >
-              {sendingChallenge ? (
-                <ActivityIndicator color="#fff" />
-              ) : (
-                <Text style={s.sendBtnText}>{t("send_request")}</Text>
-              )}
-            </TouchableOpacity>
-          </View>
-        </View>
-      </Modal>
     </View>
   );
 }

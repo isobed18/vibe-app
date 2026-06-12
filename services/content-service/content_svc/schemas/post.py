@@ -5,7 +5,7 @@ from content_svc.models.post import PostVisibility
 
 
 class PostCreate(BaseModel):
-    vibe_id: str
+    vibe_id: Optional[str] = None
     league_id: Optional[str] = None
     caption: Optional[str] = None
     visibility: PostVisibility = PostVisibility.public
@@ -17,8 +17,8 @@ class PostOut(BaseModel):
     username: str
     avatar_url: Optional[str]
     league_id: Optional[str]
-    vibe_id: str
-    vibe_prompt: str
+    vibe_id: Optional[str]
+    vibe_prompt: Optional[str] = None
     vibe_emoji: Optional[str]
     video_url: str
     thumbnail_url: Optional[str]

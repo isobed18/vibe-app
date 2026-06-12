@@ -7,6 +7,7 @@ from content_svc.models.vibe import Vibe
 from content_svc.schemas.rating import RatingCreate, RatingOut
 from content_svc.core.auth import get_current_user_id
 from content_svc.core.points import recalculate_post_points
+from content_svc.core.rewards import is_rewardable_post
 from content_svc.core.services import award_xp
 from content_svc.core.economy import rating_received_xp, RATING_GIVEN_XP
 from datetime import datetime, timezone
@@ -85,12 +86,13 @@ def rate_post(
     # rater earns a small XP for participating (anti-spam small). Both run in
     # the background so the rater's request returns immediately, and both flow
     # through user-service's achievement evaluation.
-    background_tasks.add_task(
-        award_xp, owner_id, rating_received_xp(body.score), "rating_received"
-    )
-    background_tasks.add_task(
-        award_xp, current_user_id, RATING_GIVEN_XP, "rating_given"
-    )
+    if is_rewardable_post(db, post):
+        background_tasks.add_task(
+            award_xp, owner_id, rating_received_xp(body.score), "rating_received"
+        )
+        background_tasks.add_task(
+            award_xp, current_user_id, RATING_GIVEN_XP, "rating_given"
+        )
     # Ratings are fully anonymous: no notification is ever sent about who
     # rated (or that a specific rating happened) — only the rater knows.
 

@@ -26,7 +26,7 @@ import { xp_to_next_level_client } from "../../src/utils/xpUtils";
 
 type Post = {
   id: string;
-  vibe_prompt: string;
+  vibe_prompt: string | null;
   vibe_emoji: string | null;
   avg_rating: number;
   rating_count: number;
@@ -78,10 +78,11 @@ function PostCard({ post }: { post: Post }) {
   const { colors } = useSettings();
   const s = styles(colors);
   const date = new Date(post.created_at).toLocaleDateString(undefined, { month: "short", day: "numeric" });
+  const vibeLabel = post.vibe_prompt ? `${post.vibe_emoji ?? "✨"} ${post.vibe_prompt}` : "Freestyle post";
   return (
     <TouchableOpacity style={s.postCard} onPress={() => router.push(`/post/${post.id}`)}>
       <View style={s.vibeBadge}>
-        <Text style={s.vibeText}>{post.vibe_emoji} {post.vibe_prompt}</Text>
+        <Text style={s.vibeText}>{vibeLabel}</Text>
       </View>
       <Text style={s.postDate}>{date}</Text>
       <View style={s.ratingRow}>

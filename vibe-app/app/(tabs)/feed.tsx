@@ -25,7 +25,7 @@ const makeFeedSeed = () => `${Date.now()}-${Math.random().toString(36).slice(2, 
 type Post = {
   id: string;
   username: string;
-  vibe_prompt: string;
+  vibe_prompt: string | null;
   vibe_emoji: string | null;
   video_url: string;
   caption: string | null;
@@ -274,6 +274,7 @@ function PostCard({
   onFollowUser?: (post: Post) => Promise<void> | void;
 }) {
   const { colors } = useSettings();
+  const { celebrate } = useCelebration();
   const pc = getStylesPc(colors, cardHeight);
   const [likeBurstKey, setLikeBurstKey] = useState(0);
   const [avgRating, setAvgRating] = useState(post.avg_rating);
@@ -330,6 +331,7 @@ function PostCard({
       await ratingsApi.rate(post.id, score);
       handleRated(score);
       setRatingPickerOpen(false);
+      celebrate({ kind: "stars", count: score });
       Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
     } catch {
       Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error);
@@ -446,7 +448,7 @@ function PostCard({
           </View>
           <View style={{ flex: 1 }}>
             <Text style={pc.username}>@{post.username}</Text>
-            <Text style={pc.vibeTag}>{post.vibe_emoji} {post.vibe_prompt}</Text>
+            <Text style={pc.vibeTag}>{post.vibe_prompt ? `${post.vibe_emoji ?? "🎨"} ${post.vibe_prompt}` : "Freestyle post"}</Text>
           </View>
           {canFollow && (
             <TouchableOpacity
@@ -636,24 +638,17 @@ function FeedBattleCard({
     ]).start(() => setIntroDone(true));
   }, [isVisible, introDone, challenger, opponent, intro]);
 
-  const handleRate = async (postId: string, score: number) => {
+  const handleRate = (postId: string, score: number) => {
     Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
-    try {
-      await ratingsApi.rate(postId, score);
-      Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
-      
-      const update = (p: BattlePost | null): BattlePost | null => {
-        if (!p || p.id !== postId) return p;
-        const newCount = p.rating_count + 1;
-        const newAvg = (p.avg_rating * p.rating_count + score) / newCount;
-        return { ...p, avg_rating: newAvg, rating_count: newCount, user_rating: score };
-      };
-      
-      setChallenger((c) => update(c));
-      setOpponent((o) => update(o));
-    } catch {
-      Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error);
-    }
+    Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+    const update = (p: BattlePost | null): BattlePost | null => {
+      if (!p || p.id !== postId) return p;
+      const newCount = p.rating_count + 1;
+      const newAvg = (p.avg_rating * p.rating_count + score) / newCount;
+      return { ...p, avg_rating: newAvg, rating_count: newCount, user_rating: score };
+    };
+    setChallenger((c) => update(c));
+    setOpponent((o) => update(o));
   };
 
   const renderSide = (post: BattlePost | null, rankTier?: string | null) => {

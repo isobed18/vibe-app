@@ -21,8 +21,9 @@ class Post(Base):
     # user_id, league_id are cross-service references — no FK constraint
     user_id = Column(String, nullable=False, index=True)
     league_id = Column(String, nullable=True, index=True)
-    # vibe_id references vibes table in the SAME service — FK kept
-    vibe_id = Column(String, ForeignKey("vibes.id"), nullable=False, index=True)
+    # vibe_id references vibes table in the SAME service when attached.
+    # Freestyle posts can be shared without a vibe.
+    vibe_id = Column(String, ForeignKey("vibes.id"), nullable=True, index=True)
     video_url = Column(String(500), nullable=False)
     thumbnail_url = Column(String(500), nullable=True)
     caption = Column(String(300), nullable=True)

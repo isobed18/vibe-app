@@ -1,5 +1,71 @@
 # HANDOFF.md
 
+## Battle, Wardrobe, Feed Demo Fixes 2026-06-12
+
+### Current State
+- **Branch**: `codex/wardrobe-recommendation-fix`
+- **Focus**: Finished the combined demo-stabilization package requested by Yusuf: battle invitation/decline flow, freestyle posts, post comments, wardrobe segment approval, outfit item detail cards, Polyvore swipe seed, streak demo data, custom reward suppression, and star celebration polish.
+- **Working tree**: Feature changes are ready to commit/push after this handoff update. The academic report draft `docs/ceng442_implementation_report.md` remains a separate untracked documentation artifact and should not be mixed into this feature commit unless explicitly requested.
+
+### Completed
+- Content service now supports normal/freestyle post creation without requiring a vibe, while ranked and custom battle posts still keep their queue semantics.
+- Added content reward guards so custom battle posts, custom challenge ratings, likes, and comments do not grant XP/RP rewards.
+- Battle feed now exposes active global ranked battles to non-participant viewers, so accepted/uploaded battles can appear in Explore.
+- Battle approval waits for both approvals and both posts; decline now applies a small penalty to the decliner, re-queues the innocent side, and avoids rematching the same pair for the same post.
+- Custom friend challenges were moved into the Battles screen: challenge creates a pending invite, sends notification, waits for opponent approval, then both sides upload posts.
+- Profile post detail now loads and submits comments, so post history can show discussions instead of only the post card.
+- Wardrobe upload has an intermediate segmentation approval step with user-facing guidance; the wardrobe grid still displays the original uploaded image.
+- Wardrobe outfit creation/recommendation cards now open detailed product views for selected and suggested items.
+- Star rating celebration now shows sequential stars with `assets/lottie/lighteffect.json` behind each star.
+- Presentation seed now also seeds the Polyvore swipe deck and patches demo users with a current post date so streaks are not all shown as 0.
+- Polyvore swipe seed was smoke-tested against `C:\Users\Yusuf\Desktop\projects\WardrobeAware\data\polyvore_outfits\images`.
+
+### Verification
+- `ruff check services/content-service/content_svc services/league-service/league_svc services/ai-service/ai_svc scripts/seed_presentation_demo.py --select E,F,W --ignore E501` -> passed.
+- `python -m compileall services/content-service/content_svc services/league-service/league_svc services/ai-service/ai_svc scripts/seed_presentation_demo.py` -> passed.
+- `npx tsc --noEmit` in `vibe-app/` -> passed.
+- Docker services were healthy through `docker compose ps`.
+- Regression suite passed: `pytest tests/test_gateway_routes.py tests/test_auth_flow.py tests/test_battle_flow.py tests/test_production.py -v --tb=short` -> `77 passed`.
+- Polyvore swipe smoke: `scripts\seed_polyvore_swipe.py --polyvore-dir C:\Users\Yusuf\Desktop\projects\WardrobeAware\data\polyvore_outfits --per-slot 2` seeded 22 items; `/swipe/feed` returned `/ai/polyvore-images/...` URLs instead of fallback random images.
+
+### Next Steps
+- Manual phone test:
+  - create a freestyle post without selecting a vibe;
+  - create/accept a friend challenge from Battles, upload both posts, then verify the invite/battle status;
+  - decline one ranked/custom battle and check penalty + requeue behavior;
+  - open a profile post detail and verify comments;
+  - upload a wardrobe item and approve/retry the segmentation preview;
+  - tap outfit recommendation items and verify detail cards;
+  - rate a feed/battle post and watch the sequential star effect.
+- If the manual pass looks good, open/refresh PR from `codex/wardrobe-recommendation-fix`.
+
+## Academic Implementation Report Update 2026-06-12
+
+### Current State
+- **Branch**: `codex/wardrobe-recommendation-fix`
+- **Focus**: Completed the comprehensive academic CENG-442 Submission 2 Implementation Report in English, containing extensive technical specifications and engineering choices.
+- **Working tree**:
+  - `docs/ceng442_implementation_report.md` created (workspace copy of the report).
+  - Artifact `ceng442_implementation_report.md` in the brain directory updated.
+
+### Completed
+- Conducted a deep review of all 12 Turkish service presentation/technical reports under `docs/reports/` and the course PDF template `CENG442-Sub2-ImplementationReport.pdf`.
+- Synthesized these into a single, academically rigorous English implementation report containing:
+  - System architecture Mermaid graph showing service, storage, and host helper levels.
+  - Gateway configuration details (dynamic resolver setups, regex matching priority fixes, internal blocks, and private IP rate-limiting exemptions).
+  - Database concurrency setup (WAL mode PRAGMA connection hooks in SQLAlchemy).
+  - Domain microservices description catalog (User, Content, League, AI services) detailing schemas and internal business rules.
+  - Math formulation for ELO match resolution (expected score and actual score calculations, caps, floors, and weekly multipliers).
+  - AI pipeline specifics (Outfit Transformer similarity equations, zero-shot FashionCLIP categories, and Redis cache-aside caching).
+  - Circuit Breaker client state machine pattern logic.
+  - Mermaid sequence diagram detailing inter-service API call chains for daily streaks and tournament queues.
+  - Detailed solutions for 8 major technical challenges (layout calculations, color processing, visual category classification, feed ranking, gateway priorities, header inheritance, WS push thread safety, and circular dependencies).
+  - Verification test suite mappings.
+
+### Next Steps
+- Review the generated Markdown report (`docs/ceng442_implementation_report.md`) locally.
+- The user can use the detailed markdown text to compile the final `.docx` or `.pdf` file according to their preferred layout.
+
 ## Expo Sound Fix + Presentation Seed Reset 2026-06-12
 
 ### Current State
@@ -419,6 +485,13 @@
    - `gemma4:12b` was pulled into Ollama and the host ML helper was restarted with `VLM_MODEL=gemma4:12b`.
 
 ## Verification
+- Latest 2026-06-12 wardrobe recommendation fixes:
+  - `Dolaptan tamamla` raw Outfit Transformer scores are now normalized through ranking v2 before reaching the UI, and wardrobe/create-outfit score labels defensively format any raw score into a bounded percent.
+  - `GET /ai/wardrobe/recommend/complete` now computes missing taxonomy slots from the selected seed pieces and queries recommendations per slot instead of one global list. Example: selecting jacket + bag should still request tops, bottoms, all-body, shoes, and accessories, so bottoms are no longer starved by globally higher top/dress/shoe results.
+  - `ruff check services/ai-service/ai_svc/core/wardrobe_ranking.py services/ai-service/ai_svc/routers/wardrobe.py --select E,F,W --ignore E501` -> passed.
+  - `python -m compileall services/ai-service/ai_svc/core/wardrobe_ranking.py services/ai-service/ai_svc/routers/wardrobe.py` -> passed.
+  - `npx tsc --noEmit` in `vibe-app/` -> passed.
+  - Local direct router import smoke was not run because the host Python env is missing `python-jose`; Docker/service runtime should have the dependency.
 - Latest 2026-06-10 verification after polling/color/12B changes:
   - `npx tsc --noEmit` in `vibe-app/` -> passed.
   - `python -m compileall services/ai-service/ai_svc/routers/wardrobe.py scripts/ml_backend.py` -> passed.

@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useState } from "react";
 import {
   View, Text, StyleSheet, TouchableOpacity, Image, ScrollView,
-  ActivityIndicator, Alert, TextInput,
+  ActivityIndicator, Alert, TextInput, Modal,
 } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 import { useRouter } from "expo-router";
@@ -39,6 +39,15 @@ const SLOTS = [
 
 type SlotKey = (typeof SLOTS)[number]["key"];
 
+function scorePercent(value: unknown): number {
+  const n = Number(value);
+  if (!Number.isFinite(n)) return 0;
+  if (n >= 0 && n <= 1) return Math.round(n * 100);
+  if (n >= -1 && n < 0) return Math.round(((n + 1) / 2) * 100);
+  const bounded = Math.max(-20, Math.min(20, n));
+  return Math.round((1 / (1 + Math.exp(-bounded))) * 100);
+}
+
 export default function CreateOutfitScreen() {
   const router = useRouter();
   const { colors } = useSettings();
@@ -56,6 +65,7 @@ export default function CreateOutfitScreen() {
   const [aiSuggest, setAiSuggest] = useState<Record<string, Item[]>>({});
   const [polySuggest, setPolySuggest] = useState<Record<string, any[]>>({});
   const [savedItems, setSavedItems] = useState<Item[]>([]);
+  const [preview, setPreview] = useState<{ slot: SlotKey; item: Item } | null>(null);
 
   const thumb = (u?: string | null) => (u ? normalizeMediaUrl(u) ?? u : undefined);
   const itemImage = (item?: Partial<Item> | null) =>
@@ -90,9 +100,12 @@ export default function CreateOutfitScreen() {
   const pick = (slot: SlotKey, item: Item | null) => {
     setSelected((p) => ({ ...p, [slot]: item }));
     setOpenSlot(null);
+    setPreview(null);
     setScore(null);
     setScoreBreakdown(null);
   };
+
+  const openPreview = (slot: SlotKey, item: Item) => setPreview({ slot, item });
 
   // FITB: let the model fill this slot from the wardrobe (seed = other chosen items).
   const autoFill = async (sl: typeof SLOTS[number]) => {
@@ -178,7 +191,7 @@ export default function CreateOutfitScreen() {
     setSaving(false);
   };
 
-  const scorePct = score != null ? Math.round(score * 100) : null;
+  const scorePct = score != null ? scorePercent(score) : null;
   const scoreColor = scorePct == null ? colors.textMuted : scorePct >= 66 ? "#22c55e" : scorePct >= 33 ? "#f59e0b" : "#ef4444";
 
   return (
@@ -195,11 +208,14 @@ export default function CreateOutfitScreen() {
             <Text style={s.summaryTitle}>Seçili parçalar</Text>
             <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8 }}>
               {chosen.map((it) => (
-                <View key={`${it.source ?? "wardrobe"}-${it.id}`} style={s.summaryChip}>
+                <TouchableOpacity key={`${it.source ?? "wardrobe"}-${it.id}`} style={s.summaryChip} onPress={() => {
+                  const slot = SLOTS.find((sl) => (sl.labels as readonly string[]).includes(it.label))?.key ?? "top";
+                  openPreview(slot, it);
+                }}>
                   <Image source={{ uri: itemImage(it) }} style={s.summaryImg} />
                   <Text style={s.summaryText} numberOfLines={1}>{it.name || it.label}</Text>
                   {it.source === "catalog" && <Text style={s.catalogMini}>Katalog</Text>}
-                </View>
+                </TouchableOpacity>
               ))}
             </ScrollView>
           </View>
@@ -230,7 +246,7 @@ export default function CreateOutfitScreen() {
               </View>
 
               {/* Selected item or empty */}
-              <TouchableOpacity style={s.slotBox} onPress={() => setOpenSlot(openSlot === sl.key ? null : sl.key)}>
+              <TouchableOpacity style={s.slotBox} onPress={() => sel ? openPreview(sl.key, sel) : setOpenSlot(openSlot === sl.key ? null : sl.key)}>
                 {sel ? (
                   <>
                     <Image source={{ uri: itemImage(sel) }} style={s.slotImg} />
@@ -248,33 +264,33 @@ export default function CreateOutfitScreen() {
                 <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ marginTop: 8 }}>
                   {opts.length === 0 && savedOpts.length === 0 && aiItems.length === 0 && polys.length === 0 && <Text style={s.muted}>Bu kategoride parça yok.</Text>}
                   {opts.map((it) => (
-                    <TouchableOpacity key={it.id} style={s.pickCard} onPress={() => pick(sl.key, it)}>
+                    <TouchableOpacity key={it.id} style={s.pickCard} onPress={() => openPreview(sl.key, it)}>
                       <Image source={{ uri: itemImage(it) }} style={s.pickImg} />
                       <Text style={s.wardrobeBadge}>Dolap</Text>
                     </TouchableOpacity>
                   ))}
                   {savedOpts.map((it) => (
-                    <TouchableOpacity key={`saved-${it.id}`} style={[s.pickCard, { borderColor: "#a78bfa" }]} onPress={() => pick(sl.key, it)}>
+                    <TouchableOpacity key={`saved-${it.id}`} style={[s.pickCard, { borderColor: "#a78bfa" }]} onPress={() => openPreview(sl.key, it)}>
                       <Image source={{ uri: itemImage(it) }} style={s.pickImg} />
                       <Text style={s.savedBadge}>Kaydedilen</Text>
                     </TouchableOpacity>
                   ))}
                   {aiItems.map((it) => (
-                    <TouchableOpacity key={`ai-${it.id}`} style={[s.pickCard, { borderColor: colors.primary }]} onPress={() => pick(sl.key, it)}>
+                    <TouchableOpacity key={`ai-${it.id}`} style={[s.pickCard, { borderColor: colors.primary }]} onPress={() => openPreview(sl.key, it)}>
                       <Image source={{ uri: itemImage(it) }} style={s.pickImg} />
                       <Text style={s.aiBadge}>AI</Text>
-                      <Text style={s.polyScore}>{Math.round((it.score ?? 0) * 100)}%</Text>
+                      <Text style={s.polyScore}>{scorePercent(it.score ?? 0)}%</Text>
                     </TouchableOpacity>
                   ))}
                   {polys.map((p, i) => (
                     <TouchableOpacity
                       key={`p${i}`}
                       style={[s.pickCard, { borderColor: "#38bdf8" }]}
-                      onPress={() => pick(sl.key, p)}
+                      onPress={() => openPreview(sl.key, p)}
                     >
                       <Image source={{ uri: thumb(p.image_url) }} style={s.pickImg} />
                       <Text style={s.polyBadge}>Katalog</Text>
-                      <Text style={s.polyScore}>{Math.round((p.score ?? 0) * 100)}%</Text>
+                      <Text style={s.polyScore}>{scorePercent(p.score ?? 0)}%</Text>
                     </TouchableOpacity>
                   ))}
                 </ScrollView>
@@ -284,6 +300,38 @@ export default function CreateOutfitScreen() {
         })}
       </ScrollView>
 
+      <Modal visible={!!preview} transparent animationType="fade" onRequestClose={() => setPreview(null)}>
+        <View style={s.modalShade}>
+          <View style={s.previewCard}>
+            <View style={s.previewHeader}>
+              <Text style={s.previewTitle} numberOfLines={1}>{preview?.item.name || preview?.item.label}</Text>
+              <TouchableOpacity onPress={() => setPreview(null)} hitSlop={10}>
+                <Ionicons name="close" size={24} color={colors.text} />
+              </TouchableOpacity>
+            </View>
+            {preview?.item && (
+              <>
+                <Image source={{ uri: itemImage(preview.item) }} style={s.previewImage} />
+                <View style={s.previewMetaRow}>
+                  <Text style={s.previewPill}>{preview.item.source === "catalog" ? "Katalog" : "Dolap"}</Text>
+                  <Text style={s.previewPill}>{preview.item.label}</Text>
+                  {preview.item.confidence && <Text style={s.previewPill}>{preview.item.confidence}</Text>}
+                </View>
+                {preview.item.score != null && (
+                  <Text style={s.previewScore}>
+                    Uyum {scorePercent(preview.item.score ?? 0)}% · OT {scorePercent(preview.item.ot_score ?? 0)} · Stil {scorePercent(preview.item.style_score ?? 0)}
+                  </Text>
+                )}
+                <TouchableOpacity style={s.previewSelectBtn} onPress={() => preview && pick(preview.slot, preview.item)}>
+                  <Ionicons name="checkmark" size={18} color="#fff" />
+                  <Text style={s.previewSelectText}>Bu parçayı seç</Text>
+                </TouchableOpacity>
+              </>
+            )}
+          </View>
+        </View>
+      </Modal>
+
       {/* Bottom action bar */}
       <View style={s.bottom}>
         <View style={s.scoreRow}>
@@ -292,7 +340,7 @@ export default function CreateOutfitScreen() {
         </View>
         {scoreBreakdown && (
           <Text style={s.breakdownText} numberOfLines={1}>
-            OT {Math.round((scoreBreakdown.ot_score ?? 0) * 100)} · Slot {Math.round((scoreBreakdown.slot_score ?? 0) * 100)} · Stil {Math.round((scoreBreakdown.style_score ?? 0) * 100)} · {scoreBreakdown.confidence ?? "medium"}
+            OT {scorePercent(scoreBreakdown.ot_score ?? 0)} · Slot {scorePercent(scoreBreakdown.slot_score ?? 0)} · Stil {scorePercent(scoreBreakdown.style_score ?? 0)} · {scoreBreakdown.confidence ?? "medium"}
           </Text>
         )}
         <View style={s.btnRow}>
@@ -339,6 +387,16 @@ function getStyles(colors: any) {
     polyBadge: { position: "absolute", top: 2, left: 2, backgroundColor: "rgba(56,189,248,0.9)", color: "#02111f", fontSize: 8, fontWeight: "800", paddingHorizontal: 3, borderRadius: 4 },
     polyScore: { position: "absolute", bottom: 2, right: 2, backgroundColor: "rgba(0,0,0,0.65)", color: "#fff", fontSize: 9, paddingHorizontal: 3, borderRadius: 4 },
     muted: { color: colors.textMuted, fontSize: 12, paddingVertical: 8 },
+    modalShade: { flex: 1, backgroundColor: "rgba(0,0,0,0.72)", alignItems: "center", justifyContent: "center", padding: 18 },
+    previewCard: { width: "100%", maxWidth: 420, backgroundColor: colors.surface, borderRadius: 20, borderWidth: 1, borderColor: colors.border, padding: 14 },
+    previewHeader: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 12, marginBottom: 12 },
+    previewTitle: { color: colors.text, fontSize: 18, fontWeight: "900", flex: 1 },
+    previewImage: { width: "100%", height: 260, borderRadius: 16, backgroundColor: colors.card, resizeMode: "contain" },
+    previewMetaRow: { flexDirection: "row", flexWrap: "wrap", gap: 8, marginTop: 12 },
+    previewPill: { color: colors.text, backgroundColor: colors.card, borderWidth: 1, borderColor: colors.border, borderRadius: 999, paddingHorizontal: 10, paddingVertical: 5, fontWeight: "800", fontSize: 12 },
+    previewScore: { color: colors.textMuted, marginTop: 10, fontWeight: "700", fontSize: 12 },
+    previewSelectBtn: { marginTop: 14, backgroundColor: colors.primary, borderRadius: 14, paddingVertical: 13, alignItems: "center", justifyContent: "center", flexDirection: "row", gap: 8 },
+    previewSelectText: { color: "#fff", fontWeight: "900" },
     bottom: { position: "absolute", left: 0, right: 0, bottom: 0, backgroundColor: colors.surface, borderTopWidth: 1, borderTopColor: colors.border, padding: 16, paddingBottom: 28 },
     scoreRow: { flexDirection: "row", alignItems: "center", gap: 10, marginBottom: 10 },
     nameInput: { flex: 1, backgroundColor: colors.card, borderRadius: 10, paddingHorizontal: 12, paddingVertical: 8, color: colors.text, borderWidth: 1, borderColor: colors.border },
