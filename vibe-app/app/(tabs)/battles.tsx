@@ -15,14 +15,22 @@ import {
   ActivityIndicator,
   Dimensions,
   Animated,
+  Alert,
+  Modal,
+  TextInput,
 } from "react-native";
 import { useFocusEffect, router } from "expo-router";
 import { VideoView, useVideoPlayer } from "expo-video";
 import * as Haptics from "expo-haptics";
+import { Ionicons } from "@expo/vector-icons";
 import { COLORS, normalizeMediaUrl } from "../../src/constants/config";
-import { battlesApi, ratingsApi } from "../../src/services/api";
+import { battlesApi, followsApi, leaderboardApi, ratingsApi, vibesApi } from "../../src/services/api";
 import { useLeagueSocket } from "../../src/context/SocketContext";
 import { useSettings } from "../../src/context/SettingsContext";
+import { useAuth } from "../../src/context/AuthContext";
+import { useCelebration } from "../../src/context/CelebrationContext";
+import { RankAvatar, rankLabel } from "../../src/components/RankAvatar";
+import LottieView from "lottie-react-native";
 
 const { width: SW } = Dimensions.get("window");
 
@@ -50,15 +58,38 @@ type Battle = {
   vibe_prompt: string | null;
   vibe_emoji: string | null;
   status: string;
+  challenger_id: string;
+  opponent_id: string;
+  challenger_username?: string | null;
+  opponent_username?: string | null;
+  challenger_approved?: boolean;
+  opponent_approved?: boolean;
   challenger_post: BattlePost | null;
   opponent_post: BattlePost | null;
   winner_id: string | null;
   resolved_at: string | null;
 };
 
+type BattleFriend = {
+  id: string;
+  username: string;
+  rank_tier?: string | null;
+  rank_points?: number;
+  battle_streak?: number;
+  longest_battle_streak?: number;
+  post_streak?: number;
+};
+
+function battleModeLabel(battle: Battle) {
+  if (battle.league_id === "RANKED_GLOBAL") return "Global Ranked";
+  if (battle.league_id === "CUSTOM_BATTLES") return "Friend Challenge";
+  return battle.league_name ?? "Ranked Battle";
+}
+
 function AutoVideo({ uri }: { uri: string }) {
   const { colors } = useSettings();
   const styles = getStyles(colors);
+  const [muted, setMuted] = useState(true);
   const player = useVideoPlayer(uri, (p) => {
     p.loop = true;
     p.muted = true;
@@ -68,7 +99,18 @@ function AutoVideo({ uri }: { uri: string }) {
     player.play();
   }, [player]);
 
-  return <VideoView player={player} style={styles.video} contentFit="cover" />;
+  useEffect(() => {
+    player.muted = muted;
+  }, [muted, player]);
+
+  return (
+    <View style={styles.video}>
+      <VideoView player={player} style={styles.video} contentFit="cover" />
+      <TouchableOpacity style={styles.soundBtn} onPress={() => setMuted((m) => !m)} hitSlop={8}>
+        <Ionicons name={muted ? "volume-mute" : "volume-high"} size={16} color="#fff" />
+      </TouchableOpacity>
+    </View>
+  );
 }
 
 // ── Star Rating ────────────────────────────────────────────────────────────
@@ -83,6 +125,7 @@ function StarRating({
   onRated: (postId: string, score: number, newAvg: number, count: number) => void;
 }) {
   const { colors } = useSettings();
+  const { celebrate } = useCelebration();
   const [selected, setSelected] = useState<number | null>(initialRating);
   const [submitting, setSubmitting] = useState(false);
 
@@ -93,6 +136,7 @@ function StarRating({
     Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
     try {
       await ratingsApi.rate(postId, score);
+      celebrate({ kind: "stars", count: score });
       Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
       onRated(postId, score, 0, 0);
     } catch {
@@ -133,11 +177,13 @@ function PostCard({
   isWinner,
   isLoser,
   onRated,
+  ratingDisabledReason,
 }: {
   post: BattlePost;
   isWinner: boolean;
   isLoser: boolean;
   onRated: (postId: string, score: number, newAvg: number, count: number) => void;
+  ratingDisabledReason?: string | null;
 }) {
   const { colors } = useSettings();
   const styles = getStyles(colors);
@@ -176,7 +222,13 @@ function PostCard({
         ) : null}
 
         <View style={{ marginTop: 8 }}>
-          <StarRating postId={post.id} initialRating={post.user_rating} onRated={onRated} />
+          {ratingDisabledReason ? (
+            <Text style={{ color: colors.textMuted, fontSize: 11, fontWeight: "700", textAlign: "center" }}>
+              {ratingDisabledReason}
+            </Text>
+          ) : (
+            <StarRating postId={post.id} initialRating={post.user_rating} onRated={onRated} />
+          )}
         </View>
       </View>
     </View>
@@ -185,20 +237,41 @@ function PostCard({
 
 // ── Battle Card Component ──────────────────────────────────────────────────
 
-import { Ionicons } from "@expo/vector-icons";
-
 function BattleCard({
   battle,
   onRated,
+  onApprove,
+  onDecline,
+  currentUserId,
 }: {
   battle: Battle;
   onRated: (matchupId: string, postId: string, rating: number) => void;
+  onApprove: (matchupId: string) => void;
+  onDecline: (matchupId: string) => void;
+  currentUserId?: string;
 }) {
   const { colors } = useSettings();
   const styles = getStyles(colors);
   const cWinner = battle.winner_id === battle.challenger_post?.user_id;
   const oWinner = battle.winner_id === battle.opponent_post?.user_id;
   const isResolved = battle.status === "resolved";
+  const isPending = battle.status === "pending";
+  // Fighters can't rate their own battle — neither their side nor the opponent.
+  const isMyBattle =
+    !!currentUserId &&
+    (battle.challenger_id === currentUserId || battle.opponent_id === currentUserId);
+  const myApproved =
+    currentUserId === battle.challenger_id ? !!battle.challenger_approved :
+      currentUserId === battle.opponent_id ? !!battle.opponent_approved : false;
+  const otherApproved =
+    currentUserId === battle.challenger_id ? !!battle.opponent_approved :
+      currentUserId === battle.opponent_id ? !!battle.challenger_approved : false;
+  const disabledReason = (post: BattlePost | null) =>
+    !isMyBattle || !post
+      ? null
+      : post.user_id === currentUserId
+        ? "Senin kombinin"
+        : "Kendi karşılaşman — oy veremezsin";
 
   const handlePostRated = (postId: string, rating: number) => {
     onRated(battle.matchup_id, postId, rating);
@@ -209,7 +282,7 @@ function BattleCard({
       {/* Header */}
       <View style={styles.battleHeader}>
         <Text style={styles.leagueName} numberOfLines={1}>
-          {battle.league_name ?? "Global Arena"}
+          {battleModeLabel(battle)}
         </Text>
         <View style={styles.vibeBadge}>
           <Text style={styles.vibeEmoji}>{battle.vibe_emoji ?? "✨"}</Text>
@@ -217,10 +290,45 @@ function BattleCard({
             {battle.vibe_prompt}
           </Text>
         </View>
-        <View style={[styles.statusBadge, isResolved && styles.statusResolved]}>
-          <Text style={styles.statusText}>{isResolved ? "Bitti" : "Oylama"}</Text>
+        <View style={[styles.statusBadge, isResolved && styles.statusResolved, isPending && styles.statusPending]}>
+          <Text style={styles.statusText}>{isResolved ? "Bitti" : isPending ? "Onay" : "Oylama"}</Text>
         </View>
       </View>
+
+      {isPending && (
+        <View style={styles.approvalPanel}>
+          <View style={{ flex: 1 }}>
+            <Text style={styles.approvalTitle}>
+              {isMyBattle ? "Düello onay bekliyor" : "Bu düello hazırlanıyor"}
+            </Text>
+            <Text style={styles.approvalSub}>
+              {isMyBattle
+                ? myApproved
+                  ? otherApproved ? "İki taraf da onayladı, yayın açılıyor..." : "Sen onayladın, rakip bekleniyor."
+                  : otherApproved ? "Rakip onayladı. Başlatmak için senin onayın gerekli." : "İstersen oylamayı başlat, istemezsen küçük ceza ile reddet."
+                : "Oylar başlamadan önce iki tarafın onayı gerekir."}
+            </Text>
+          </View>
+          {isMyBattle && (
+            <View style={styles.approvalActions}>
+              <TouchableOpacity
+                style={[styles.approvalBtn, styles.approvalAccept, myApproved && { opacity: 0.55 }]}
+                onPress={() => onApprove(battle.matchup_id)}
+                disabled={myApproved}
+              >
+                <Ionicons name={myApproved ? "checkmark-circle" : "play"} size={16} color="#fff" />
+                <Text style={styles.approvalBtnText}>{myApproved ? "Onaylandı" : "Oylamaya başla"}</Text>
+              </TouchableOpacity>
+              {!myApproved && (
+                <TouchableOpacity style={[styles.approvalBtn, styles.approvalDecline]} onPress={() => onDecline(battle.matchup_id)}>
+                  <Ionicons name="close" size={16} color={colors.text} />
+                  <Text style={[styles.approvalBtnText, { color: colors.text }]}>Reddet</Text>
+                </TouchableOpacity>
+              )}
+            </View>
+          )}
+        </View>
+      )}
 
       {/* VS split screen posts container */}
       <View style={styles.postsContainer}>
@@ -230,6 +338,7 @@ function BattleCard({
             isWinner={isResolved && cWinner}
             isLoser={isResolved && !cWinner}
             onRated={handlePostRated}
+            ratingDisabledReason={disabledReason(battle.challenger_post)}
           />
         ) : (
           <View style={styles.noPostCard}>
@@ -248,6 +357,7 @@ function BattleCard({
             isWinner={isResolved && oWinner}
             isLoser={isResolved && !oWinner}
             onRated={handlePostRated}
+            ratingDisabledReason={disabledReason(battle.opponent_post)}
           />
         ) : (
           <View style={styles.noPostCard}>
@@ -271,16 +381,44 @@ export default function BattleFeedScreen() {
   const [page, setPage] = useState(1);
   const [hasMore, setHasMore] = useState(true);
   const [showMatchFound, setShowMatchFound] = useState(false);
+  const [globalRank, setGlobalRank] = useState<number | null>(null);
+  const [friends, setFriends] = useState<BattleFriend[]>([]);
+  const [challengeTarget, setChallengeTarget] = useState<BattleFriend | null>(null);
+  const [challengePrompt, setChallengePrompt] = useState("");
+  const [sendingChallenge, setSendingChallenge] = useState(false);
+  // One-time arena entry splash (versus lottie) per app session.
+  const [showEntrySplash, setShowEntrySplash] = useState(false);
+  const entrySplashShown = useRef(false);
+  const entryFade = useRef(new Animated.Value(1)).current;
+
+  useFocusEffect(
+    useCallback(() => {
+      if (entrySplashShown.current) return;
+      entrySplashShown.current = true;
+      setShowEntrySplash(true);
+      entryFade.setValue(1);
+      Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium).catch(() => {});
+      const t = setTimeout(() => {
+        Animated.timing(entryFade, { toValue: 0, duration: 420, useNativeDriver: true }).start(() =>
+          setShowEntrySplash(false)
+        );
+      }, 1400);
+      return () => clearTimeout(t);
+    }, [entryFade])
+  );
 
   // Subscribe to live matchup resolution events
   const { lastEvent } = useLeagueSocket("all");
+  const { user } = useAuth();
+  const { celebrate } = useCelebration();
 
   const loadBattles = useCallback(
     async (pageNum = 1, isRefresh = false) => {
       try {
         const limit = 10;
         const { data } = await battlesApi.feed({ page: pageNum, limit });
-        const items: Battle[] = data.matchups ?? [];
+        const rawItems: Battle[] = Array.isArray(data) ? data : (data.matchups ?? []);
+        const items = rawItems;
 
         if (isRefresh || pageNum === 1) {
           setBattles(items);
@@ -305,10 +443,61 @@ export default function BattleFeedScreen() {
     []
   );
 
+  const loadRank = useCallback(async () => {
+    try {
+      const { data } = await leaderboardApi.top("rank_points", 20);
+      setGlobalRank(data.me?.rank ?? null);
+    } catch {
+      setGlobalRank(null);
+    }
+  }, []);
+
+  const loadBattleFriends = useCallback(async () => {
+    if (!user?.id) return;
+    try {
+      const { data } = await followsApi.following(user.id, { limit: 20 });
+      setFriends(Array.isArray(data) ? data : []);
+    } catch {
+      setFriends([]);
+    }
+  }, [user?.id]);
+
+  const sendChallenge = async () => {
+    if (!challengeTarget || !challengePrompt.trim() || sendingChallenge) return;
+    setSendingChallenge(true);
+    try {
+      const now = new Date();
+      const end = new Date();
+      end.setDate(now.getDate() + 7);
+      const { data: vibe } = await vibesApi.create({
+        week_number: 9999,
+        prompt_text: challengePrompt.trim(),
+        emoji: "⚔️",
+        description: "Özel Düello / Custom Battle",
+        start_at: now.toISOString(),
+        end_at: end.toISOString(),
+        kind: "custom",
+      });
+      await battlesApi.challenge(challengeTarget.id, vibe.id);
+      setChallengeTarget(null);
+      setChallengePrompt("");
+      Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+      loadBattles(1, true);
+      Alert.alert("Meydan okuma gönderildi", "Davet Battles ekranında pending olarak görünecek.");
+    } catch (err) {
+      console.warn("Failed to send custom challenge:", err);
+      Alert.alert("Gönderilemedi", "Meydan okuma gönderilemedi. Birazdan tekrar dene.");
+    } finally {
+      setSendingChallenge(false);
+    }
+  };
+
   useFocusEffect(
     useCallback(() => {
       loadBattles(1, true);
-    }, [loadBattles])
+      loadRank();
+      loadBattleFriends();
+    }, [loadBattles, loadRank, loadBattleFriends])
   );
 
   // Listen to live ws events (auto-refresh if my resolved battle or matching occurred)
@@ -320,6 +509,18 @@ export default function BattleFeedScreen() {
         setShowMatchFound(true);
         setTimeout(() => setShowMatchFound(false), 4000);
       }
+      // My battle resolved → instant win/defeat moment.
+      if (lastEvent.type === "matchup_resolved" && user?.id) {
+        const d = lastEvent.data;
+        const mine = d.challenger_id === user.id || d.opponent_id === user.id;
+        if (mine && d.winner_id) {
+          if (d.winner_id === user.id) {
+            celebrate({ kind: "win", title: "Düelloyu kazandın! 🏆", subtitle: "RP ve XP hesabına eklendi." });
+          } else {
+            celebrate({ kind: "defeat", title: "Bu sefer olmadı 😔", subtitle: "Bir sonraki düelloda görüşürüz." });
+          }
+        }
+      }
       loadBattles(1, true);
     }
   }, [lastEvent, loadBattles]);
@@ -327,6 +528,41 @@ export default function BattleFeedScreen() {
   const handleRefresh = () => {
     setRefreshing(true);
     loadBattles(1, true);
+  };
+
+  const handleApprove = async (matchupId: string) => {
+    try {
+      await battlesApi.approve(matchupId);
+      Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+      loadBattles(1, true);
+    } catch (err) {
+      console.warn("Failed to approve battle:", err);
+      Alert.alert("Onaylanamadı", "Düello onayı gönderilemedi. Birazdan tekrar dene.");
+    }
+  };
+
+  const handleDecline = (matchupId: string) => {
+    Alert.alert(
+      "Düelloyu reddet?",
+      "Rakibin aynı postla sıraya geri alınır. Sen bu postla tekrar eşleşmezsin ve küçük ceza uygulanabilir.",
+      [
+        { text: "Vazgeç", style: "cancel" },
+        {
+          text: "Reddet",
+          style: "destructive",
+          onPress: async () => {
+            try {
+              await battlesApi.decline(matchupId);
+              Haptics.notificationAsync(Haptics.NotificationFeedbackType.Warning);
+              loadBattles(1, true);
+            } catch (err) {
+              console.warn("Failed to decline battle:", err);
+              Alert.alert("Reddedilemedi", "Düello reddi gönderilemedi. Birazdan tekrar dene.");
+            }
+          },
+        },
+      ],
+    );
   };
 
   const handleRated = (matchupId: string, postId: string, rating: number) => {
@@ -355,11 +591,47 @@ export default function BattleFeedScreen() {
 
   return (
     <View style={{ flex: 1 }}>
+      {showEntrySplash && (
+        <Animated.View pointerEvents="none" style={[styles.entrySplash, { opacity: entryFade }]}>
+          <LottieView
+            source={require("../../assets/lottie/versus.json")}
+            autoPlay
+            loop={false}
+            style={{ width: 230, height: 230 }}
+          />
+          <Text style={styles.entrySplashText}>BATTLE ARENA</Text>
+        </Animated.View>
+      )}
       {showMatchFound && (
         <View style={styles.matchFoundBanner}>
           <Text style={styles.matchFoundText}>⚔️ YENİ DÜELLO EŞLEŞMESİ BULUNDU! ⚔️</Text>
         </View>
       )}
+
+      <Modal visible={!!challengeTarget} transparent animationType="slide" onRequestClose={() => setChallengeTarget(null)}>
+        <View style={styles.modalShade}>
+          <View style={styles.challengeModal}>
+            <View style={styles.challengeHeader}>
+              <Text style={styles.challengeTitle}>Özel düello</Text>
+              <TouchableOpacity onPress={() => setChallengeTarget(null)} hitSlop={10}>
+                <Ionicons name="close" size={24} color={colors.text} />
+              </TouchableOpacity>
+            </View>
+            <Text style={styles.approvalSub}>@{challengeTarget?.username} için meydan okuma temasını yaz.</Text>
+            <TextInput
+              value={challengePrompt}
+              onChangeText={setChallengePrompt}
+              placeholder="Örn: siyah-beyaz sokak stili"
+              placeholderTextColor={colors.textMuted}
+              style={styles.challengeInput}
+              maxLength={100}
+            />
+            <TouchableOpacity style={[styles.challengeModalBtn, (!challengePrompt.trim() || sendingChallenge) && { opacity: 0.5 }]} onPress={sendChallenge} disabled={!challengePrompt.trim() || sendingChallenge}>
+              {sendingChallenge ? <ActivityIndicator color="#fff" /> : <Text style={styles.challengeModalBtnText}>Davet gönder</Text>}
+            </TouchableOpacity>
+          </View>
+        </View>
+      </Modal>
 
       <ScrollView
         style={styles.container}
@@ -369,7 +641,66 @@ export default function BattleFeedScreen() {
       >
         <View style={styles.header}>
           <Text style={styles.headerTitle}>Battle Arena</Text>
-          <Text style={styles.headerSub}>Aktif moda savaşları ve oylamalar</Text>
+          <Text style={styles.headerSub}>Ranked matchups, custom challenges and live voting</Text>
+          {user && (
+            <View style={styles.rankPanel}>
+              <RankAvatar
+                tier={user.rank_tier}
+                avatarUrl={user.avatar_url}
+                username={user.username}
+                size={104}
+                animated
+              />
+              <View style={{ flex: 1 }}>
+                <Text style={styles.rankTitle}>{rankLabel(user.rank_tier)}</Text>
+                <Text style={styles.rankSub}>{user.rank_points} RP · Global #{globalRank ?? "-"}</Text>
+                <Text style={styles.regionSub}>Region: TR/Istanbul · #{globalRank ?? "-"} local preview</Text>
+                <View style={styles.rankStats}>
+                  <View style={styles.rankStat}>
+                    <Text style={styles.rankStatValue}>{user.battle_wins ?? 0}</Text>
+                    <Text style={styles.rankStatLabel}>Wins</Text>
+                  </View>
+                  <View style={styles.rankStat}>
+                    <Text style={styles.rankStatValue}>{user.battle_streak ?? 0}</Text>
+                    <Text style={styles.rankStatLabel}>Streak</Text>
+                  </View>
+                  <View style={styles.rankStat}>
+                    <Text style={styles.rankStatValue}>{user.weekly_battle_wins ?? 0}</Text>
+                    <Text style={styles.rankStatLabel}>Weekly</Text>
+                  </View>
+                </View>
+              </View>
+            </View>
+          )}
+          <View style={styles.challengePanel}>
+            <View style={styles.challengeHeader}>
+              <View>
+                <Text style={styles.challengeTitle}>Meydan okumalar</Text>
+                <Text style={styles.challengeSub}>Arkadaş istatistikleri ve özel düello davetleri</Text>
+              </View>
+              <Ionicons name="people" size={22} color={colors.primary} />
+            </View>
+            {friends.length ? (
+              <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 10 }}>
+                {friends.map((friend) => (
+                  <View key={friend.id} style={styles.friendBattleCard}>
+                    <Text style={styles.friendName} numberOfLines={1}>@{friend.username}</Text>
+                    <Text style={styles.friendMeta}>{rankLabel(friend.rank_tier ?? "iron")} · {friend.rank_points ?? 0} RP</Text>
+                    <View style={styles.friendStatsRow}>
+                      <Text style={styles.friendStat}>⚔️ {friend.battle_streak ?? 0}</Text>
+                      <Text style={styles.friendStat}>🔥 {friend.post_streak ?? 0}</Text>
+                    </View>
+                    <TouchableOpacity style={styles.challengeSendBtn} onPress={() => setChallengeTarget(friend)}>
+                      <Ionicons name="flash" size={14} color="#fff" />
+                      <Text style={styles.challengeSendText}>Meydan oku</Text>
+                    </TouchableOpacity>
+                  </View>
+                ))}
+              </ScrollView>
+            ) : (
+              <Text style={styles.challengeEmpty}>Takip ettiğin arkadaşlar burada gözükecek.</Text>
+            )}
+          </View>
         </View>
 
         {battles.length === 0 && (
@@ -377,7 +708,7 @@ export default function BattleFeedScreen() {
             <Text style={styles.empty}>⚔️</Text>
             <Text style={styles.emptyTitle}>Henüz düello yok</Text>
             <Text style={styles.emptyText}>
-              Özel düello göndermek için profilinden takip ettiğin bir arkadaşını seç!
+              Arkadaş davetleri, ranked eşleşmeler ve aktif oylamalar burada görünecek.
             </Text>
           </View>
         )}
@@ -387,6 +718,9 @@ export default function BattleFeedScreen() {
             key={battle.matchup_id}
             battle={battle}
             onRated={handleRated}
+            onApprove={handleApprove}
+            onDecline={handleDecline}
+            currentUserId={user?.id}
           />
         ))}
 
@@ -410,6 +744,93 @@ const getStyles = (colors: any) => StyleSheet.create({
   header: { padding: 20, paddingTop: 60 },
   headerTitle: { fontSize: 24, fontWeight: "800", color: colors.text },
   headerSub: { fontSize: 13, color: colors.textMuted, marginTop: 4 },
+  rankPanel: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 12,
+    backgroundColor: colors.surface,
+    borderRadius: 16,
+    padding: 12,
+    marginTop: 16,
+    borderWidth: 1,
+    borderColor: colors.border,
+  },
+  rankTitle: { color: colors.text, fontSize: 20, fontWeight: "900" },
+  rankSub: { color: colors.textMuted, fontSize: 13, marginTop: 2, fontWeight: "700" },
+  regionSub: { color: colors.primary, fontSize: 12, marginTop: 3, fontWeight: "800" },
+  rankStats: { flexDirection: "row", gap: 8, marginTop: 10 },
+  rankStat: {
+    flex: 1,
+    backgroundColor: colors.card,
+    borderRadius: 10,
+    paddingVertical: 8,
+    alignItems: "center",
+    borderWidth: 1,
+    borderColor: colors.border,
+  },
+  rankStatValue: { color: colors.text, fontWeight: "900", fontSize: 16 },
+  rankStatLabel: { color: colors.textMuted, fontSize: 10, fontWeight: "700", marginTop: 2 },
+  challengePanel: {
+    backgroundColor: colors.surface,
+    borderRadius: 16,
+    padding: 12,
+    marginTop: 14,
+    borderWidth: 1,
+    borderColor: colors.border,
+  },
+  challengeHeader: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 10 },
+  challengeTitle: { color: colors.text, fontSize: 16, fontWeight: "900" },
+  challengeSub: { color: colors.textMuted, fontSize: 12, marginTop: 2, fontWeight: "600" },
+  friendBattleCard: {
+    width: 150,
+    backgroundColor: colors.card,
+    borderWidth: 1,
+    borderColor: colors.border,
+    borderRadius: 14,
+    padding: 10,
+    marginTop: 12,
+  },
+  friendName: { color: colors.text, fontWeight: "900", fontSize: 13 },
+  friendMeta: { color: colors.textMuted, fontSize: 11, marginTop: 3, fontWeight: "700" },
+  friendStatsRow: { flexDirection: "row", gap: 8, marginTop: 8 },
+  friendStat: { color: colors.textMuted, fontSize: 11, fontWeight: "800" },
+  challengeSendBtn: {
+    marginTop: 10,
+    backgroundColor: colors.primary,
+    borderRadius: 10,
+    paddingVertical: 8,
+    alignItems: "center",
+    justifyContent: "center",
+    flexDirection: "row",
+    gap: 5,
+  },
+  challengeSendText: { color: "#fff", fontWeight: "900", fontSize: 11 },
+  challengeEmpty: { color: colors.textMuted, fontSize: 12, marginTop: 10, fontWeight: "600" },
+  modalShade: {
+    flex: 1,
+    backgroundColor: "rgba(0,0,0,0.65)",
+    justifyContent: "flex-end",
+  },
+  challengeModal: {
+    backgroundColor: colors.surface,
+    borderTopLeftRadius: 22,
+    borderTopRightRadius: 22,
+    padding: 18,
+    borderWidth: 1,
+    borderColor: colors.border,
+  },
+  challengeInput: {
+    backgroundColor: colors.card,
+    borderWidth: 1,
+    borderColor: colors.border,
+    borderRadius: 14,
+    paddingHorizontal: 12,
+    paddingVertical: 11,
+    color: colors.text,
+    marginTop: 12,
+  },
+  challengeModalBtn: { backgroundColor: colors.primary, borderRadius: 14, paddingVertical: 13, alignItems: "center", marginTop: 14 },
+  challengeModalBtnText: { color: "#fff", fontWeight: "900" },
 
   // Battle card
   battleCard: {
@@ -434,7 +855,31 @@ const getStyles = (colors: any) => StyleSheet.create({
   vibePrompt: { color: colors.textMuted, fontSize: 12, maxWidth: 100 },
   statusBadge: { backgroundColor: colors.card, paddingHorizontal: 8, paddingVertical: 3, borderRadius: 8 },
   statusResolved: { backgroundColor: "#16a34a22" },
+  statusPending: { backgroundColor: `${colors.primary}22` },
   statusText: { color: colors.text, fontSize: 11, fontWeight: "600" },
+  approvalPanel: {
+    flexDirection: "row",
+    gap: 10,
+    padding: 12,
+    backgroundColor: `${colors.primary}10`,
+    borderBottomWidth: 1,
+    borderBottomColor: colors.border,
+  },
+  approvalTitle: { color: colors.text, fontWeight: "900", fontSize: 14 },
+  approvalSub: { color: colors.textMuted, fontSize: 12, lineHeight: 17, marginTop: 3 },
+  approvalActions: { gap: 8, width: 132 },
+  approvalBtn: {
+    minHeight: 38,
+    borderRadius: 12,
+    paddingHorizontal: 10,
+    alignItems: "center",
+    justifyContent: "center",
+    flexDirection: "row",
+    gap: 5,
+  },
+  approvalAccept: { backgroundColor: colors.primary },
+  approvalDecline: { backgroundColor: colors.card, borderWidth: 1, borderColor: colors.border },
+  approvalBtnText: { color: "#fff", fontWeight: "900", fontSize: 11 },
   vsDivider: { textAlign: "center", fontSize: 18, color: colors.accent, paddingVertical: 8, fontWeight: "800" },
   postsContainer: { flexDirection: "row", gap: 2, position: "relative" },
 
@@ -447,6 +892,19 @@ const getStyles = (colors: any) => StyleSheet.create({
   loserCard: { opacity: 0.6 },
   videoWrap: { height: 240, position: "relative" },
   video: { width: "100%", height: "100%" },
+  soundBtn: {
+    position: "absolute",
+    top: 8,
+    left: 8,
+    width: 32,
+    height: 32,
+    borderRadius: 16,
+    alignItems: "center",
+    justifyContent: "center",
+    backgroundColor: "rgba(0,0,0,0.45)",
+    borderWidth: 1,
+    borderColor: "rgba(255,255,255,0.2)",
+  },
   videoPlaceholder: {
     width: "100%",
     height: "100%",
@@ -507,6 +965,20 @@ const getStyles = (colors: any) => StyleSheet.create({
   emptyText: { color: colors.textMuted, fontSize: 14, textAlign: "center" },
 
   // Match found banner
+  entrySplash: {
+    ...StyleSheet.absoluteFillObject,
+    zIndex: 90,
+    backgroundColor: "rgba(0,0,0,0.88)",
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  entrySplashText: {
+    color: "#fff",
+    fontSize: 22,
+    fontWeight: "900",
+    letterSpacing: 4,
+    marginTop: -16,
+  },
   matchFoundBanner: {
     position: "absolute",
     top: 0,

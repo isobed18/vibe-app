@@ -11,7 +11,7 @@ import logging
 import httpx
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
-from sqlalchemy import or_
+from sqlalchemy import and_, or_
 from sqlalchemy.orm import Session
 from typing import Optional
 
@@ -56,6 +56,8 @@ def attach_post_to_matchup(
     if not matchup:
         raise HTTPException(status_code=404, detail="No unresolved matchup found for this user")
 
+    was_active = matchup.status == MatchupStatus.active
+
     if matchup.challenger_id == body.user_id:
         side = "challenger"
         current_post_id = matchup.challenger_post_id
@@ -69,11 +71,36 @@ def attach_post_to_matchup(
             raise HTTPException(status_code=409, detail="Opponent post already attached")
         matchup.opponent_post_id = body.post_id
 
-    if matchup.challenger_post_id and matchup.opponent_post_id:
+    posts_ready = bool(matchup.challenger_post_id and matchup.opponent_post_id)
+    requires_approval = matchup.league_id in {"RANKED_GLOBAL", "CUSTOM_BATTLES"}
+    approvals_ready = (not requires_approval) or bool(matchup.challenger_approved and matchup.opponent_approved)
+    publish_after_commit: list[str] = []
+    notify_after_commit: list[tuple[str, str, str, str]] = []
+    if posts_ready and approvals_ready and not was_active:
         matchup.status = MatchupStatus.active
+        publish_after_commit = [matchup.challenger_post_id, matchup.opponent_post_id]
+        for uid in (matchup.challenger_id, matchup.opponent_id):
+            notify_after_commit.append((
+                uid,
+                "battle_live",
+                "Düello yayında! ⚔️",
+                "İki tarafın postu ve onayı tamamlandı. Oylama başladı.",
+            ))
+    elif posts_ready and not was_active:
+        for uid in (matchup.challenger_id, matchup.opponent_id):
+            notify_after_commit.append((
+                uid,
+                "battle_posts_ready",
+                "Düello postları hazır",
+                "İki video yüklendi. Oylamanın başlaması için iki tarafın onayı gerekiyor.",
+            ))
 
     db.commit()
     db.refresh(matchup)
+    if publish_after_commit:
+        _publish_posts(publish_after_commit)
+    for uid, notif_type, title, body_text in notify_after_commit:
+        _notify_user(uid, notif_type, title, body_text, related_id=matchup.id)
     status = matchup.status.value if hasattr(matchup.status, "value") else matchup.status
     return AttachPostOut(
         matchup_id=matchup.id,
@@ -126,6 +153,64 @@ def _touch_rank_and_get_rp(user_id: str) -> int:
     return _fetch_user_rank_points(user_id)
 
 
+def _fetch_promo_active(user_id: str) -> bool:
+    """Is the user's next ranked match a promotion (rank-up) match?"""
+    try:
+        r = httpx.get(f"{USER_SERVICE_URL}/internal/users", params={"ids": user_id}, timeout=3.0)
+        if r.status_code == 200:
+            return bool((r.json().get(user_id) or {}).get("promo_active"))
+    except Exception as exc:
+        logger.warning("_fetch_promo_active failed for %s: %s", user_id, exc)
+    return False
+
+
+def _publish_posts(post_ids: list[str]) -> None:
+    """Tell content-service to flip queued ranked posts public (match found)."""
+    from league_svc.config import CONTENT_SERVICE_URL
+    try:
+        httpx.post(
+            f"{CONTENT_SERVICE_URL}/posts/internal/publish",
+            json={"post_ids": [pid for pid in post_ids if pid]},
+            timeout=5.0,
+        )
+    except Exception as exc:
+        logger.warning("_publish_posts failed for %s: %s", post_ids, exc)
+
+
+def _ws_match_found(matchup) -> None:
+    """Push the match_found event to both players over the live socket.
+
+    Sync endpoints run in a worker thread; the sockets live on the server's
+    event loop, so the coroutine is scheduled onto that loop thread-safely.
+    """
+    import asyncio
+    from league_svc.routers.websocket import manager
+
+    event = {
+        "type": "match_found",
+        "data": {
+            "matchup_id": matchup.id,
+            "vibe_id": matchup.vibe_id,
+            "challenger_id": matchup.challenger_id,
+            "opponent_id": matchup.opponent_id,
+        },
+    }
+
+    async def _send():
+        await manager.send_to_user(matchup.challenger_id, event)
+        await manager.send_to_user(matchup.opponent_id, event)
+        await manager.broadcast_to_league("all", event)
+
+    loop = getattr(manager, "loop", None)
+    if loop is None:
+        logger.warning("_ws_match_found: no event loop captured yet; skipping WS push")
+        return
+    try:
+        asyncio.run_coroutine_threadsafe(_send(), loop)
+    except Exception as exc:
+        logger.warning("_ws_match_found failed: %s", exc)
+
+
 def _notify_user(user_id: str, notif_type: str, title: str, body: str, related_id: Optional[str] = None):
     """Fire-and-forget: create notification + push via user-service."""
     try:
@@ -142,6 +227,76 @@ def _notify_user(user_id: str, notif_type: str, title: str, body: str, related_i
         )
     except Exception as exc:
         logger.warning("_notify_user failed for %s: %s", user_id, exc)
+
+
+def _declined_pair_for_post(
+    db: Session,
+    *,
+    user_id: str,
+    opponent_id: str,
+    vibe_id: str,
+    user_post_id: str,
+    opponent_post_id: str,
+) -> bool:
+    """Avoid rematching the same two users for the same pending post.
+
+    A declined matchup should only block the refused post pairing. If either
+    user uploads a new post later, normal matchmaking can consider them again.
+    """
+    blocked_posts = [pid for pid in [user_post_id, opponent_post_id] if pid]
+    if not blocked_posts:
+        return False
+    return db.query(Matchup.id).filter(
+        Matchup.status == MatchupStatus.declined,
+        Matchup.vibe_id == vibe_id,
+        or_(
+            and_(Matchup.challenger_id == user_id, Matchup.opponent_id == opponent_id),
+            and_(Matchup.challenger_id == opponent_id, Matchup.opponent_id == user_id),
+        ),
+        or_(
+            Matchup.challenger_post_id.in_(blocked_posts),
+            Matchup.opponent_post_id.in_(blocked_posts),
+        ),
+    ).first() is not None
+
+
+def _first_allowed_opponent(
+    db: Session,
+    candidates: list[RankedQueueEntry],
+    *,
+    user_id: str,
+    vibe_id: str,
+    post_id: str,
+) -> RankedQueueEntry | None:
+    for candidate in candidates:
+        if not _declined_pair_for_post(
+            db,
+            user_id=user_id,
+            opponent_id=candidate.user_id,
+            vibe_id=vibe_id,
+            user_post_id=post_id,
+            opponent_post_id=candidate.post_id,
+        ):
+            return candidate
+    return None
+
+
+@router.get("/matchups/involves")
+def matchup_involves(user_id: str, post_id: str, db: Session = Depends(get_db)):
+    """Is this post part of a matchup the user is fighting in?
+
+    content-service asks before accepting a star rating: players can never
+    rate the posts of their OWN battle (neither side).
+    """
+    m = (
+        db.query(Matchup)
+        .filter(
+            or_(Matchup.challenger_post_id == post_id, Matchup.opponent_post_id == post_id),
+            or_(Matchup.challenger_id == user_id, Matchup.opponent_id == user_id),
+        )
+        .first()
+    )
+    return {"involved": m is not None, "matchup_id": m.id if m else None}
 
 
 @router.post("/ranked/enter")
@@ -171,7 +326,7 @@ def internal_enter_ranked_queue(
     # Also skip if there's already an active matchup for this user+vibe
     active_matchup = db.query(Matchup).filter(
         Matchup.vibe_id == vibe_id,
-        Matchup.status != MatchupStatus.resolved,
+        Matchup.status.in_([MatchupStatus.pending, MatchupStatus.active]),
         or_(
             Matchup.challenger_id == user_id,
             Matchup.opponent_id == user_id,
@@ -183,27 +338,62 @@ def internal_enter_ranked_queue(
             active_matchup.challenger_post_id = post_id
         elif active_matchup.opponent_id == user_id and not active_matchup.opponent_post_id:
             active_matchup.opponent_post_id = post_id
-        if active_matchup.challenger_post_id and active_matchup.opponent_post_id:
-            active_matchup.status = MatchupStatus.active
         db.commit()
         return {"status": "attached_to_existing", "matchup_id": active_matchup.id}
 
     # Fetch user's RP for matchmaking, applying inactivity decay on entry.
     user_rp = _touch_rank_and_get_rp(user_id)
 
-    # Find an opponent waiting for the same vibe in RP range
-    opponent = (
-        db.query(RankedQueueEntry)
-        .filter(
-            RankedQueueEntry.vibe_id == vibe_id,
-            RankedQueueEntry.status == QueueStatus.waiting,
-            RankedQueueEntry.user_id != user_id,
-            RankedQueueEntry.rank_points >= user_rp - 300,
-            RankedQueueEntry.rank_points <= user_rp + 300,
+    # MMR: a promotion (rank-up) match prefers an opponent from ABOVE — you
+    # must beat the tier you're entering. Falls back to the normal window.
+    opponent = None
+    if _fetch_promo_active(user_id):
+        promo_candidates = (
+            db.query(RankedQueueEntry)
+            .filter(
+                RankedQueueEntry.vibe_id == vibe_id,
+                RankedQueueEntry.status == QueueStatus.waiting,
+                RankedQueueEntry.user_id != user_id,
+                RankedQueueEntry.rank_points > user_rp,
+                RankedQueueEntry.rank_points <= user_rp + 600,
+            )
+            .order_by(RankedQueueEntry.rank_points.asc())  # closest above first
+            .limit(20)
+            .all()
         )
-        .order_by(RankedQueueEntry.joined_at.asc())  # oldest waiter first
-        .first()
-    )
+        opponent = _first_allowed_opponent(
+            db,
+            promo_candidates,
+            user_id=user_id,
+            vibe_id=vibe_id,
+            post_id=post_id,
+        )
+        if opponent:
+            logger.info("Promo match: %s (RP=%d) vs higher-ranked %s (RP=%d)",
+                        user_id, user_rp, opponent.user_id, opponent.rank_points)
+
+    # Standard window: ±300 RP, oldest waiter first.
+    if opponent is None:
+        standard_candidates = (
+            db.query(RankedQueueEntry)
+            .filter(
+                RankedQueueEntry.vibe_id == vibe_id,
+                RankedQueueEntry.status == QueueStatus.waiting,
+                RankedQueueEntry.user_id != user_id,
+                RankedQueueEntry.rank_points >= user_rp - 300,
+                RankedQueueEntry.rank_points <= user_rp + 300,
+            )
+            .order_by(RankedQueueEntry.joined_at.asc())  # oldest waiter first
+            .limit(20)
+            .all()
+        )
+        opponent = _first_allowed_opponent(
+            db,
+            standard_candidates,
+            user_id=user_id,
+            vibe_id=vibe_id,
+            post_id=post_id,
+        )
 
     if opponent:
         # Ensure RANKED_GLOBAL league exists
@@ -236,7 +426,8 @@ def internal_enter_ranked_queue(
             opponent_id=user_id,
             challenger_post_id=opponent.post_id,
             opponent_post_id=post_id,
-            status=MatchupStatus.active,
+            # Dual-approval: the VS goes live only after both sides confirm.
+            status=MatchupStatus.pending,
         )
         db.add(matchup)
         opponent.status = QueueStatus.matched
@@ -248,21 +439,18 @@ def internal_enter_ranked_queue(
             opponent.user_id, user_id, vibe_id, matchup.id,
         )
 
-        # Notify both players
-        _notify_user(
-            opponent.user_id,
-            "battle_matched",
-            "Rakip bulundu! ⚔️",
-            "Ranked karşılaşman başladı. Oylamayı takip et!",
-            related_id=matchup.id,
-        )
-        _notify_user(
-            user_id,
-            "battle_matched",
-            "Rakip bulundu! ⚔️",
-            "Ranked karşılaşman başladı. Oylamayı takip et!",
-            related_id=matchup.id,
-        )
+        # Posts stay hidden (queued) until BOTH players approve the duel.
+        # Live WS event (instant VS screen) + push/in-app notification.
+        _ws_match_found(matchup)
+        for uid in (opponent.user_id, user_id):
+            _notify_user(
+                uid,
+                "battle_matched",
+                "Rakip bulundu! ⚔️",
+                "Düelloyu onayla — iki taraf da onaylayınca oylama başlar. "
+                "Onaydan önce videonu değiştirebilirsin.",
+                related_id=matchup.id,
+            )
 
         return {"status": "matched", "matchup_id": matchup.id}
     else:

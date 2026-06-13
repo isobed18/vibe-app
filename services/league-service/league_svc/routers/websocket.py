@@ -15,6 +15,9 @@ class ConnectionManager:
     def __init__(self):
         self.league_rooms: Dict[str, Set] = {}
         self.user_connections: Dict[str, WebSocket] = {}
+        # Captured at startup so sync endpoints (worker threads) can schedule
+        # WS sends onto the server's event loop via run_coroutine_threadsafe.
+        self.loop = None
 
     async def connect_league(self, websocket: WebSocket, league_id: str, user_id: str):
         await websocket.accept()
@@ -72,20 +75,29 @@ async def league_websocket(
         await websocket.close(code=4001)
         return
 
-    league = db.query(League).filter(League.id == league_id).first()
-    if not league:
-        await websocket.close(code=4004)
-        return
+    import asyncio
+    manager.loop = asyncio.get_running_loop()
 
-    is_member = db.query(LeagueMember).filter(
-        LeagueMember.league_id == league_id,
-        LeagueMember.user_id == user_id,
-    ).first()
-    if not is_member:
-        await websocket.close(code=4003)
-        return
+    # "all" is the global ranked room: any authenticated user may listen for
+    # match_found / matchup_resolved events — no league membership required.
+    if league_id != "all":
+        league = db.query(League).filter(League.id == league_id).first()
+        if not league:
+            await websocket.close(code=4004)
+            return
+
+        is_member = db.query(LeagueMember).filter(
+            LeagueMember.league_id == league_id,
+            LeagueMember.user_id == user_id,
+        ).first()
+        if not is_member:
+            await websocket.close(code=4003)
+            return
 
     await manager.connect_league(websocket, league_id, user_id)
+    # Personal channel: targeted events (your match was found) reach the user
+    # regardless of which room they joined.
+    manager.user_connections[user_id] = websocket
 
     # Send current standings on connect — hydrate usernames from user-service
     members = (
@@ -120,3 +132,5 @@ async def league_websocket(
                 await websocket.send_text(json.dumps({"type": "pong"}))
     except WebSocketDisconnect:
         manager.disconnect_league(websocket, league_id, user_id)
+        if manager.user_connections.get(user_id) is websocket:
+            manager.disconnect_user(user_id)

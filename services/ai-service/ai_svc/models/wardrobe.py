@@ -39,13 +39,19 @@ class OutfitReaction(Base):
 
 
 class SavedOutfit(Base):
-    """A user-composed outfit (their own combination), with a compatibility score."""
+    """A user-composed outfit (their own combination), with a compatibility score.
+
+    An outfit can mix the user's own wardrobe items (`item_ids`) with catalog
+    pieces from Polyvore recommendations (`catalog_items`) — saving no longer
+    requires importing catalog pieces into the wardrobe first.
+    """
     __tablename__ = "saved_outfits"
 
     id = Column(String, primary_key=True, default=lambda: str(uuid.uuid4()))
     user_id = Column(String, nullable=False, index=True)
     name = Column(String(120), nullable=True)
     item_ids = Column(Text, nullable=False)               # JSON list of wardrobe item IDs
+    catalog_items = Column(Text, nullable=True)           # JSON list of {item_id, image_url, category, name}
     score = Column(Float, nullable=True)                  # OT compatibility score [0,1]
     created_at = Column(DateTime, default=lambda: datetime.now(timezone.utc))
 

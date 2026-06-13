@@ -5,23 +5,45 @@ without importing FastAPI routers or auth dependencies.
 """
 from __future__ import annotations
 
+import math
 from typing import Any, Optional
 
 SLOT_ALIASES = {
+    "tops": {"top", "tops", "shirt", "t-shirt", "tee", "blouse", "sweater", "hoodie"},
     "top": {"top", "tops", "shirt", "t-shirt", "tee", "blouse", "sweater", "hoodie"},
+    "bottoms": {"pants", "bottom", "bottoms", "trousers", "jeans", "skirt", "shorts"},
     "pants": {"pants", "bottoms", "trousers", "jeans", "skirt", "shorts"},
     "skirt": {"skirt", "bottoms"},
     "shorts": {"shorts", "bottoms"},
+    "all-body": {"dress", "all-body", "jumpsuit", "one-piece"},
     "dress": {"dress", "all-body", "jumpsuit", "one-piece"},
+    "shoes": {"feet", "shoes", "shoe", "sneakers", "boots", "heels"},
     "feet": {"feet", "shoes", "shoe", "sneakers", "boots", "heels"},
+    "bags": {"bag", "bags", "handbag", "backpack"},
     "bag": {"bag", "bags", "handbag", "backpack"},
+    "outerwear": {"jacket", "coat", "outerwear", "blazer"},
     "jacket": {"jacket", "coat"},
     "coat": {"coat", "jacket"},
+    "accessories": {"hat", "belt", "glasses", "scarf", "jewelry", "jewellery", "watch", "accessory", "accessories"},
 }
 
 
 def clamp_score(value: float) -> float:
     return max(0.0, min(float(value), 1.0))
+
+
+def normalize_ot_score(value: Optional[float]) -> Optional[float]:
+    if value is None:
+        return None
+    raw = float(value)
+    if not math.isfinite(raw):
+        return None
+    if 0.0 <= raw <= 1.0:
+        return raw
+    if -1.0 <= raw < 0.0:
+        return (raw + 1.0) / 2.0
+    raw = max(-20.0, min(raw, 20.0))
+    return 1.0 / (1.0 + math.exp(-raw))
 
 
 def label_matches_slot(label: str, slot: str) -> bool:
@@ -183,7 +205,8 @@ def ranking_v2_breakdown(
     current_style_score = style_score(combo, target_style)
     current_gender_score = gender_score(combo, user_gender)
     current_color_score = color_score(combo)
-    normalized_ot = clamp_score(ot_score if ot_score is not None else 0.5)
+    normalized_ot = normalize_ot_score(ot_score)
+    normalized_ot = clamp_score(normalized_ot if normalized_ot is not None else 0.5)
     final_score = (
         normalized_ot * 0.55
         + current_slot_score * 0.20
@@ -226,7 +249,8 @@ def merge_ranking_v2(
 
 
 def catalog_ranking_v2(raw_score: Optional[float], category: str, target_slot: Optional[str]) -> dict:
-    ot_score = clamp_score(raw_score if raw_score is not None else 0.5)
+    normalized = normalize_ot_score(raw_score)
+    ot_score = clamp_score(normalized if normalized is not None else 0.5)
     current_slot_score = 1.0 if (not target_slot or label_matches_slot(category, target_slot)) else 0.55
     current_style_score = 0.5
     current_gender_score = 1.0

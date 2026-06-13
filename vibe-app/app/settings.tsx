@@ -118,24 +118,7 @@ export default function SettingsScreen() {
           </View>
         </View>
 
-        {/* Privacy Section */}
-        <View style={localStyles.section}>
-          <Text style={localStyles.sectionTitle}>{t("privacy")}</Text>
-          <View style={localStyles.card}>
-            <View style={localStyles.switchRow}>
-              <View style={{ flex: 1, paddingRight: 16 }}>
-                <Text style={localStyles.optionText}>{t("private_account")}</Text>
-                <Text style={localStyles.optionDesc}>{t("private_desc")}</Text>
-              </View>
-              <Switch
-                value={isPrivate}
-                onValueChange={setIsPrivate}
-                trackColor={{ false: colors.border, true: colors.primary }}
-                thumbColor="#fff"
-              />
-            </View>
-          </View>
-        </View>
+
 
         {/* Notifications Section */}
         <View style={localStyles.section}>

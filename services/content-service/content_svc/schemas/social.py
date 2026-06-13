@@ -1,4 +1,5 @@
 from pydantic import BaseModel
+from typing import Optional
 from datetime import datetime
 
 
@@ -12,6 +13,7 @@ class CommentOut(BaseModel):
     post_id: str
     user_id: str
     username: str
+    avatar_url: Optional[str] = None
     text: str
     created_at: datetime
 

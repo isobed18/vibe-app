@@ -11,6 +11,7 @@ from content_svc.models.post import Post
 from content_svc.models.like import Like
 from content_svc.schemas.social import LikeStatusOut
 from content_svc.core.auth import get_current_user_id
+from content_svc.core.rewards import is_rewardable_post
 from content_svc.core.services import notify_post_interaction, award_xp
 from content_svc.core.economy import LIKE_RECEIVED_XP
 
@@ -51,9 +52,10 @@ def toggle_like(
             background_tasks.add_task(
                 notify_post_interaction, current_user_id, post.user_id, post_id, "like"
             )
-            background_tasks.add_task(
-                award_xp, post.user_id, LIKE_RECEIVED_XP, "like_received"
-            )
+            if is_rewardable_post(db, post):
+                background_tasks.add_task(
+                    award_xp, post.user_id, LIKE_RECEIVED_XP, "like_received"
+                )
 
     like_count = db.query(Like).filter(Like.post_id == post_id).count()
     return LikeStatusOut(liked=liked, like_count=like_count)

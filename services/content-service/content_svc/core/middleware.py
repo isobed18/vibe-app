@@ -61,6 +61,7 @@ def add_exception_handlers(app: FastAPI) -> None:
         for e in exc.errors():
             field = ".".join(str(x) for x in e.get("loc", []))
             errors.append({"field": field, "message": e["msg"]})
+        logger.warning("Validation error on %s %s: %s", request.method, request.url.path, errors)
         return JSONResponse(
             status_code=422,
             content={"detail": "Validation error", "errors": errors},

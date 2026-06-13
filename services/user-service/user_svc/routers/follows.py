@@ -175,6 +175,7 @@ def get_public_profile(
 
 def _to_public_profile(user: User, current_user_id: str, my_follow_ids: set) -> dict:
     tier = user.rank_tier.value if hasattr(user.rank_tier, 'value') else user.rank_tier
+    from user_svc.core.post_streak import effective_streak
     return {
         "id": user.id,
         "username": user.username,
@@ -187,6 +188,10 @@ def _to_public_profile(user: User, current_user_id: str, my_follow_ids: set) -> 
         "rank_points": user.rank_points,
         "followers_count": user.followers_count,
         "following_count": user.following_count,
+        "post_streak": effective_streak(user),
+        "longest_post_streak": user.longest_post_streak or 0,
+        "battle_streak": user.battle_streak or 0,
+        "longest_battle_streak": user.longest_battle_streak or 0,
         "is_following": user.id in my_follow_ids if user.id != current_user_id else None,
         "created_at": user.created_at,
     }

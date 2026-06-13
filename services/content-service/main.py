@@ -9,6 +9,7 @@ from content_svc.config import CORS_ORIGINS, UPLOAD_DIR
 from content_svc.database import init_db
 from content_svc.routers import vibes, posts, ratings, likes, comments
 from content_svc.core.middleware import LoggingMiddleware, add_exception_handlers
+from content_svc.core.metrics import setup_metrics
 
 logging.basicConfig(
     level=logging.INFO,
@@ -17,9 +18,39 @@ logging.basicConfig(
 logger = logging.getLogger("vibe.content")
 
 
+def _seed_freestyle_vibe():
+    """Permanent catch-all vibe for normal (non-ranked, vibe-less) posts.
+
+    Post.vibe_id is a NOT NULL FK, so vibe-less posts reference this row.
+    kind='custom' keeps it out of /vibes/current and listings.
+    """
+    from datetime import datetime, timezone
+    from content_svc.database import SessionLocal
+    from content_svc.models.vibe import Vibe
+
+    db = SessionLocal()
+    try:
+        if not db.query(Vibe).filter(Vibe.id == "FREESTYLE").first():
+            db.add(Vibe(
+                id="FREESTYLE",
+                week_number=0,
+                prompt_text="Serbest paylaşım",
+                emoji="📸",
+                description="Vibe'sız normal post",
+                kind="custom",
+                start_at=datetime(2020, 1, 1, tzinfo=timezone.utc),
+                end_at=datetime(2100, 1, 1, tzinfo=timezone.utc),
+            ))
+            db.commit()
+            logger.info("Seeded FREESTYLE vibe")
+    finally:
+        db.close()
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     init_db()
+    _seed_freestyle_vibe()
     logger.info("✅ Content Service ready")
     yield
     logger.info("🛑 Content Service shutting down")
@@ -43,6 +74,7 @@ app.add_middleware(
     expose_headers=["X-Request-ID"],
 )
 app.add_middleware(LoggingMiddleware)
+setup_metrics(app, "content-service")
 
 add_exception_handlers(app)
 

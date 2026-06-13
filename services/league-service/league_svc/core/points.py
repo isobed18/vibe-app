@@ -160,6 +160,7 @@ def resolve_matchup(db: Session, matchup):
     # Fetch avg ratings
     c_score = _fetch_post_avg_rating(matchup.challenger_post_id) if matchup.challenger_post_id else 0.0
     o_score = _fetch_post_avg_rating(matchup.opponent_post_id) if matchup.opponent_post_id else 0.0
+    is_custom_battle = matchup.league_id == "CUSTOM_BATTLES"
 
     # Fetch RP for ELO calculation
     c_info = _fetch_user_rank_info(matchup.challenger_id)
@@ -186,19 +187,20 @@ def resolve_matchup(db: Session, matchup):
         matchup.resolved_at = datetime.now(timezone.utc)
         matchup.status = MatchupStatus.resolved
         db.flush()
-        award_user(matchup.challenger_id, xp=XP_DRAW, rp=RP_DRAW, reason="matchup_draw")
-        award_user(matchup.opponent_id, xp=XP_DRAW, rp=RP_DRAW, reason="matchup_draw")
+        if not is_custom_battle:
+            award_user(matchup.challenger_id, xp=XP_DRAW, rp=RP_DRAW, reason="matchup_draw")
+            award_user(matchup.opponent_id, xp=XP_DRAW, rp=RP_DRAW, reason="matchup_draw")
 
         _notify_user(
             matchup.challenger_id, "matchup_resolved",
             "Karşılaşma berabere! 🤝",
-            f"Her iki oyuncu da {c_score:.1f}★ aldı. +{RP_DRAW} RP kazandın.",
+            f"Her iki oyuncu da {c_score:.1f}★ aldı." + ("" if is_custom_battle else f" +{RP_DRAW} RP kazandın."),
             related_id=matchup.id,
         )
         _notify_user(
             matchup.opponent_id, "matchup_resolved",
             "Karşılaşma berabere! 🤝",
-            f"Her iki oyuncu da {o_score:.1f}★ aldı. +{RP_DRAW} RP kazandın.",
+            f"Her iki oyuncu da {o_score:.1f}★ aldı." + ("" if is_custom_battle else f" +{RP_DRAW} RP kazandın."),
             related_id=matchup.id,
         )
         return
@@ -213,7 +215,7 @@ def resolve_matchup(db: Session, matchup):
 
     # Battle mode: the weekly vibe is the headline ladder (more RP + bonus XP +
     # a special badge); freestyle battles still count but grant muted RP.
-    is_weekly = bool(matchup.vibe_id) and matchup.vibe_id != FREESTYLE_VIBE
+    is_weekly = (not is_custom_battle) and bool(matchup.vibe_id) and matchup.vibe_id != FREESTYLE_VIBE
     rp_mult = WEEKLY_VIBE_RP_MULT if is_weekly else FREESTYLE_RP_MULT
     winner_rp_delta = max(RP_WIN_FLOOR, round(winner_rp_delta * rp_mult))
     # Losses are also scaled, but never softened below the floor magnitude.
@@ -228,7 +230,8 @@ def resolve_matchup(db: Session, matchup):
     )
 
     # Update league member W/L records
-    _update_league_member_points(db, winner_id, matchup.league_id, POINTS["matchup_winner"])
+    if not is_custom_battle:
+        _update_league_member_points(db, winner_id, matchup.league_id, POINTS["matchup_winner"])
     winner_member = db.query(LeagueMember).filter(
         LeagueMember.league_id == matchup.league_id, LeagueMember.user_id == winner_id
     ).first()
@@ -242,23 +245,24 @@ def resolve_matchup(db: Session, matchup):
 
     db.flush()
 
-    # Award XP and ELO-weighted RP via user-service. Weekly wins carry a special
-    # reason so user-service can count them toward weekly-warrior badges.
-    award_user(winner_id, xp=winner_xp, rp=winner_rp_delta, reason=win_reason)
-    award_user(loser_id, xp=XP_LOSS, rp=loser_rp_delta, reason="matchup_loss")
+    # Award XP and ELO-weighted RP via user-service. Custom friend challenges
+    # are social only: no XP, RP, streak, or achievement progression.
+    if not is_custom_battle:
+        award_user(winner_id, xp=winner_xp, rp=winner_rp_delta, reason=win_reason)
+        award_user(loser_id, xp=XP_LOSS, rp=loser_rp_delta, reason="matchup_loss")
 
     # Notifications
     _bonus_note = " (Haftalık Vibe bonusu! ⭐)" if is_weekly else ""
     _notify_user(
         winner_id, "matchup_resolved",
         "Karşılaşmayı kazandın! 🏆",
-        f"{winner_score:.1f}★ aldın. +{winner_rp_delta} RP kazandın!{_bonus_note}",
+        f"{winner_score:.1f}★ aldın." + ("" if is_custom_battle else f" +{winner_rp_delta} RP kazandın!{_bonus_note}"),
         related_id=matchup.id,
     )
     _notify_user(
         loser_id, "matchup_resolved",
         "Karşılaşmayı kaybettin 😔",
-        f"Bu sefer olmadı. {loser_rp_delta} RP. Bir sonrakinde başarılar!",
+        "Bu sefer olmadı. Bir sonrakinde başarılar!" if is_custom_battle else f"Bu sefer olmadı. {loser_rp_delta} RP. Bir sonrakinde başarılar!",
         related_id=matchup.id,
     )
 

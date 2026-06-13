@@ -12,6 +12,8 @@ class VibeCreate(BaseModel):
     mood_board_url: Optional[str] = None
     start_at: datetime
     end_at: datetime
+    # "custom" for friend challenges; "weekly" requires admin (forced otherwise).
+    kind: Optional[str] = None
 
 
 class VibeOut(BaseModel):
@@ -24,6 +26,7 @@ class VibeOut(BaseModel):
     mood_board_url: Optional[str]
     start_at: datetime
     end_at: datetime
+    kind: Optional[str] = "weekly"
     is_active: bool = False
     hours_remaining: Optional[float] = None
 

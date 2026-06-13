@@ -12,6 +12,7 @@ from content_svc.models.post import Post
 from content_svc.models.comment import Comment
 from content_svc.schemas.social import CommentOut, CommentCreate, CommentListOut
 from content_svc.core.auth import get_current_user_id
+from content_svc.core.rewards import is_rewardable_post
 from content_svc.core.services import fetch_user_profiles, notify_post_interaction, award_xp
 from content_svc.core.economy import COMMENT_RECEIVED_XP
 
@@ -26,6 +27,7 @@ def _build_comment_out(comment: Comment, profiles: Optional[dict] = None) -> Com
         post_id=comment.post_id,
         user_id=comment.user_id,
         username=profile.get("username") or comment.user_id,
+        avatar_url=profile.get("avatar_url"),
         text=comment.text,
         created_at=comment.created_at,
     )
@@ -88,9 +90,10 @@ def add_comment(
         background_tasks.add_task(
             notify_post_interaction, current_user_id, post.user_id, post_id, "comment", excerpt
         )
-        background_tasks.add_task(
-            award_xp, post.user_id, COMMENT_RECEIVED_XP, "comment_received"
-        )
+        if is_rewardable_post(db, post):
+            background_tasks.add_task(
+                award_xp, post.user_id, COMMENT_RECEIVED_XP, "comment_received"
+            )
 
     profiles = fetch_user_profiles([current_user_id])
     return _build_comment_out(comment, profiles)

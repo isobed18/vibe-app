@@ -19,7 +19,7 @@ LEAGUE_SERVICE_URL = os.getenv("LEAGUE_SERVICE_URL", "http://league-service:8003
 UPLOAD_DIR = Path(os.getenv("UPLOAD_DIR", str(BASE_DIR / "uploads")))
 UPLOAD_DIR.mkdir(exist_ok=True)
 CORS_ORIGINS = os.getenv("CORS_ORIGINS", "*").split(",")
-MAX_VIDEO_SIZE_MB = 100
+MAX_VIDEO_SIZE_MB = 50
 POINTS = {
     "base_per_star": 20,
     "bonus_10_raters": 10,

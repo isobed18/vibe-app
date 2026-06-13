@@ -20,7 +20,7 @@ import uuid
 
 from user_svc.database import get_db
 from user_svc.core.xp import award_xp
-from user_svc.core.rank import award_rank_points
+from user_svc.core.rank import SHIELD_GAMES, award_rank_points
 from user_svc.core.push import send_push_to_user
 from user_svc.core.achievements import evaluate_achievements
 from user_svc.core.post_streak import register_post
@@ -71,7 +71,10 @@ def internal_batch_users(
             "avatar_url": u.avatar_url,
             "rank_tier": u.rank_tier.value if hasattr(u.rank_tier, "value") else u.rank_tier,
             "rank_points": u.rank_points,
+            "level": u.level,
             "gender": u.gender,
+            "is_admin": bool(u.is_admin),
+            "promo_active": bool(getattr(u, "promo_active", False)),
         }
         for u in users
     }
@@ -161,8 +164,40 @@ def internal_award(
         user.last_ranked_at = datetime.now(timezone.utc)
 
     old_tier = user.rank_tier.value if hasattr(user.rank_tier, "value") else user.rank_tier
+    rank_events: dict = {}
     if body.rp != 0:
-        award_rank_points(db, user_id, body.rp)
+        _, rank_events = award_rank_points(db, user_id, body.rp)
+
+    # MMR moment notifications (promo armed / promoted / failed / demoted).
+    _TIER_TR = {"iron": "Demir", "bronze": "Bronz", "silver": "Gümüş", "gold": "Altın",
+                "platinum": "Platin", "diamond": "Elmas", "master": "Usta", "grandmaster": "Büyükusta"}
+    if "promo_started" in rank_events:
+        t = _TIER_TR.get(rank_events["promo_started"], rank_events["promo_started"])
+        create_notification(
+            db, user_id, type="rank_promo",
+            title=f"Rank atlama maçı! ⚔️ {t}",
+            body=f"Bir sonraki düelloyu kazan, {t} ligine yüksel. Rakibin üst ligden gelecek!",
+        )
+    if "promoted" in rank_events:
+        t = _TIER_TR.get(rank_events["promoted"], rank_events["promoted"])
+        create_notification(
+            db, user_id, type="rank_up",
+            title=f"{t} ligine yükseldin! 🛡️",
+            body=f"Tebrikler! {SHIELD_GAMES} maç boyunca düşme koruması aktif.",
+        )
+    if "promo_failed" in rank_events:
+        create_notification(
+            db, user_id, type="rank_promo_failed",
+            title="Rank atlama maçı kaybedildi 😤",
+            body="Puan topla, tekrar dene — bir dahaki sefere!",
+        )
+    if "demoted" in rank_events:
+        t = _TIER_TR.get(rank_events["demoted"], rank_events["demoted"])
+        create_notification(
+            db, user_id, type="rank_down",
+            title=f"{t} ligine düştün 📉",
+            body="Geri dönüş zamanı — birkaç galibiyetle toparlarsın.",
+        )
 
     # Unlock any achievements newly satisfied by the updated counters/level.
     newly_unlocked = evaluate_achievements(db, user)
@@ -180,6 +215,9 @@ def internal_award(
         "new_rank_points": user.rank_points,
         "new_rank_tier": tier,
         "tier_changed": tier_changed,
+        "promo_active": bool(user.promo_active),
+        "rank_shield": user.rank_shield or 0,
+        "rank_events": rank_events,
         "reason": body.reason,
         "achievements_unlocked": newly_unlocked,
     }
@@ -277,6 +315,62 @@ def internal_apply_rank_decay(
         "rank_points": user.rank_points,
         "rank_tier": user.rank_tier.value if hasattr(user.rank_tier, "value") else user.rank_tier,
         "decayed": decayed,
+    }
+
+
+@router.post("/users/{user_id}/register-decline")
+def internal_register_decline(
+    user_id: str,
+    db: Session = Depends(get_db),
+):
+    """Register a ranked-duel decline and apply escalating dodge penalties.
+
+    First three declines are a warning buffer. After that, RP penalties grow
+    exponentially. The counter decays only after a clean period whose length
+    increases with the user's current decline streak.
+    """
+    from datetime import datetime, timedelta, timezone
+
+    user = db.query(User).filter(User.id == user_id).first()
+    if not user:
+        raise HTTPException(status_code=404, detail="User not found")
+
+    now = datetime.now(timezone.utc)
+    last = user.last_decline_at
+    streak = user.ranked_declines or 0
+    if last is not None:
+        if last.tzinfo is None:
+            last = last.replace(tzinfo=timezone.utc)
+        clean_days_needed = min(30, 3 + max(0, streak - 3) * 2)
+        if now - last >= timedelta(days=clean_days_needed):
+            streak = 0
+
+    streak += 1
+    user.ranked_declines = streak
+    user.last_decline_at = now
+
+    penalty = 0
+    if streak > 3:
+        penalty = min(80, 5 * (2 ** (streak - 4)))
+        award_rank_points(db, user_id, -penalty)
+
+    if penalty > 0:
+        create_notification(
+            db,
+            user_id,
+            type="ranked_decline_penalty",
+            title=f"Ranked iptal cezası: -{penalty} RP",
+            body="İlk üç red ücretsizdir; sık reddetmek ceza süresini ve RP kaybını artırır.",
+        )
+
+    db.commit()
+    db.refresh(user)
+    return {
+        "user_id": user_id,
+        "decline_streak": user.ranked_declines or 0,
+        "penalty_rp": penalty,
+        "rank_points": user.rank_points,
+        "next_free_after_days": min(30, 3 + max(0, (user.ranked_declines or 0) - 3) * 2),
     }
 
 

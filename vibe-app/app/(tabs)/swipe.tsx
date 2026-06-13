@@ -9,6 +9,7 @@ import {
   View,
 } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
+import * as Haptics from "expo-haptics";
 import { useFocusEffect } from "expo-router";
 import {
   Gesture,
@@ -43,7 +44,7 @@ type SwipeItemType = {
   price: number | null;
 };
 
-type SwipeDirection = "left" | "right";
+type SwipeDirection = "left" | "right" | "down";
 
 function OverlayLabel({
   text,
@@ -87,16 +88,22 @@ export default function StyleSwipeScreen() {
   const [currentIndex, setCurrentIndex] = useState(0);
   const [loading, setLoading] = useState(true);
   const [remaining, setRemaining] = useState(0);
+  const [dailyRemaining, setDailyRemaining] = useState<number | null>(null);
+  const [dailyLimit, setDailyLimit] = useState(40);
   const [stats, setStats] = useState({ likes: 0, total: 0 });
 
   const translateX = useSharedValue(0);
+  const translateY = useSharedValue(0);
   const likeOpacity = useSharedValue(0);
   const nopeOpacity = useSharedValue(0);
+  const saveOpacity = useSharedValue(0);
 
+  // 10-item batches; the deck is deterministic server-side (already-swiped
+  // items never reappear), so refetching CONTINUES from where the user left.
   const fetchItems = async (reset = false) => {
     try {
-      setLoading(true);
-      const { data } = await swipeApi.feed(30);
+      if (reset) setLoading(true);
+      const { data } = await swipeApi.feed(10);
       if (reset) {
         setItems(data.items);
         setCurrentIndex(0);
@@ -108,6 +115,8 @@ export default function StyleSwipeScreen() {
         });
       }
       setRemaining(data.remaining);
+      if (typeof data.daily_remaining === "number") setDailyRemaining(data.daily_remaining);
+      if (typeof data.daily_limit === "number") setDailyLimit(data.daily_limit);
     } catch (error) {
       console.error("Swipe feed error:", error);
     } finally {
@@ -126,30 +135,40 @@ export default function StyleSwipeScreen() {
 
   useFocusEffect(
     useCallback(() => {
-      fetchItems(true);
+      // Continue from where we left off — only do a full load when the deck
+      // is empty (first open). No reshuffle on every focus.
+      if (items.length === 0) fetchItems(true);
       fetchStats();
+      // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [])
   );
 
   const resetMotion = () => {
     translateX.value = 0;
+    translateY.value = 0;
     likeOpacity.value = 0;
     nopeOpacity.value = 0;
+    saveOpacity.value = 0;
   };
 
   const onSwipeComplete = async (direction: SwipeDirection) => {
     const item = items[currentIndex];
     if (!item) return;
 
-    const action = direction === "right" ? "like" : "dislike";
+    const action = direction === "right" ? "like" : direction === "down" ? "save" : "dislike";
 
     try {
       await swipeApi.swipe(item.id, action);
+      if (action === "save") {
+        Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
+      }
       setStats((prev) => ({
         total: prev.total + 1,
         likes: action === "like" ? prev.likes + 1 : prev.likes,
       }));
-    } catch (error) {
+      setDailyRemaining((d) => (d === null ? d : Math.max(0, d - 1)));
+    } catch (error: any) {
+      if (error?.response?.status === 429) setDailyRemaining(0);
       console.error("Swipe action error:", error);
     }
 
@@ -164,31 +183,53 @@ export default function StyleSwipeScreen() {
   const panGesture = Gesture.Pan()
     .onUpdate((event) => {
       translateX.value = event.translationX;
+      // Downward drag = save: only when mostly vertical.
+      const vertical = event.translationY > Math.abs(event.translationX);
+      translateY.value = vertical ? event.translationY : 0;
       likeOpacity.value = interpolate(event.translationX, [0, SWIPE_THRESHOLD], [0, 1], "clamp");
       nopeOpacity.value = interpolate(event.translationX, [-SWIPE_THRESHOLD, 0], [1, 0], "clamp");
+      saveOpacity.value = vertical
+        ? interpolate(event.translationY, [0, SWIPE_THRESHOLD], [0, 1], "clamp")
+        : 0;
     })
     .onEnd((event) => {
+      const vertical = event.translationY > Math.abs(event.translationX);
+      if (vertical && event.translationY > SWIPE_THRESHOLD) {
+        translateY.value = withTiming(SCREEN_HEIGHT, { duration: 260 }, (finished) => {
+          if (finished) runOnJS(onSwipeComplete)("down");
+        });
+        return;
+      }
       if (event.translationX > SWIPE_THRESHOLD) {
-        translateX.value = withTiming(SCREEN_WIDTH * 1.5, { duration: 260 });
-        runOnJS(onSwipeComplete)("right");
+        translateX.value = withTiming(SCREEN_WIDTH * 1.5, { duration: 260 }, (finished) => {
+          if (finished) runOnJS(onSwipeComplete)("right");
+        });
         return;
       }
       if (event.translationX < -SWIPE_THRESHOLD) {
-        translateX.value = withTiming(-SCREEN_WIDTH * 1.5, { duration: 260 });
-        runOnJS(onSwipeComplete)("left");
+        translateX.value = withTiming(-SCREEN_WIDTH * 1.5, { duration: 260 }, (finished) => {
+          if (finished) runOnJS(onSwipeComplete)("left");
+        });
         return;
       }
 
       translateX.value = withSpring(0);
+      translateY.value = withSpring(0);
       likeOpacity.value = withTiming(0);
       nopeOpacity.value = withTiming(0);
+      saveOpacity.value = withTiming(0);
     });
 
   const cardStyle = useAnimatedStyle(() => ({
     transform: [
       { translateX: translateX.value },
+      { translateY: translateY.value },
       { rotate: `${translateX.value / 16}deg` },
     ],
+  }));
+
+  const saveBadgeStyle = useAnimatedStyle(() => ({
+    opacity: saveOpacity.value,
   }));
 
   const nextCardStyle = useAnimatedStyle(() => {
@@ -202,11 +243,25 @@ export default function StyleSwipeScreen() {
   });
 
   const swipeByButton = (direction: SwipeDirection) => {
-    translateX.value = withTiming(
-      direction === "right" ? SCREEN_WIDTH * 1.5 : -SCREEN_WIDTH * 1.5,
-      { duration: 260 }
-    );
-    onSwipeComplete(direction);
+    if (direction === "down") {
+      saveOpacity.value = withTiming(1, { duration: 120 });
+      translateY.value = withTiming(SCREEN_HEIGHT, { duration: 280 }, (finished) => {
+        if (finished) runOnJS(onSwipeComplete)("down");
+      });
+    } else {
+      if (direction === "right") {
+        likeOpacity.value = withTiming(1, { duration: 120 });
+      } else {
+        nopeOpacity.value = withTiming(1, { duration: 120 });
+      }
+      translateX.value = withTiming(
+        direction === "right" ? SCREEN_WIDTH * 1.5 : -SCREEN_WIDTH * 1.5,
+        { duration: 280 },
+        (finished) => {
+          if (finished) runOnJS(onSwipeComplete)(direction);
+        }
+      );
+    }
   };
 
   if (loading && items.length === 0) {
@@ -214,6 +269,19 @@ export default function StyleSwipeScreen() {
       <View style={s.center}>
         <ActivityIndicator size="large" color={colors.primary} />
         <Text style={s.loadingText}>Loading style cards...</Text>
+      </View>
+    );
+  }
+
+  // Daily budget reached → calm stop screen, come back tomorrow.
+  if (dailyRemaining !== null && dailyRemaining <= 0) {
+    return (
+      <View style={s.center}>
+        <Ionicons name="moon" size={64} color={colors.primary} />
+        <Text style={s.emptyTitle}>Günlük swipe limitin doldu</Text>
+        <Text style={s.emptySubtitle}>
+          Bugün {dailyLimit} parça değerlendirdin — stil profilin güncellendi. Yarın yeni parçalarla devam!
+        </Text>
       </View>
     );
   }
@@ -269,6 +337,10 @@ export default function StyleSwipeScreen() {
               opacity={likeOpacity}
               side="right"
             />
+            <Animated.View style={[s.saveBadge, saveBadgeStyle]}>
+              <Ionicons name="bookmark" size={24} color={colors.primary} />
+              <Text style={[s.overlayText, { color: colors.primary }]}>KAYDET</Text>
+            </Animated.View>
 
             <Image source={{ uri: normalizeMediaUrl(currentItem.image_url) ?? currentItem.image_url }} style={s.cardImage} />
 
@@ -310,6 +382,15 @@ export default function StyleSwipeScreen() {
 
         <TouchableOpacity
           accessibilityRole="button"
+          accessibilityLabel="Kaydet"
+          style={[s.actionButton, s.saveActionButton, { borderColor: colors.primary }]}
+          onPress={() => swipeByButton("down")}
+        >
+          <Ionicons name="bookmark-outline" size={26} color={colors.primary} />
+        </TouchableOpacity>
+
+        <TouchableOpacity
+          accessibilityRole="button"
           accessibilityLabel="Yes"
           style={[s.actionButton, { borderColor: colors.success }]}
           onPress={() => swipeByButton("right")}
@@ -318,7 +399,9 @@ export default function StyleSwipeScreen() {
         </TouchableOpacity>
       </View>
 
-      <Text style={s.remainingText}>{remaining} styles left</Text>
+      <Text style={s.remainingText}>
+        {dailyRemaining !== null ? `Bugün ${dailyRemaining}/${dailyLimit} hak` : `${remaining} styles left`} · aşağı kaydır = kaydet
+      </Text>
     </GestureHandlerRootView>
   );
 }
@@ -459,6 +542,26 @@ const getStyles = (colors: any) => StyleSheet.create({
     fontSize: 22,
     fontWeight: "900",
     letterSpacing: 0,
+  },
+  saveBadge: {
+    position: "absolute",
+    bottom: 110,
+    alignSelf: "center",
+    zIndex: 10,
+    paddingHorizontal: 14,
+    paddingVertical: 8,
+    borderRadius: 8,
+    borderWidth: 3,
+    borderColor: colors.primary,
+    backgroundColor: "rgba(0,0,0,0.62)",
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
+  },
+  saveActionButton: {
+    width: 52,
+    height: 52,
+    borderRadius: 26,
   },
   actions: {
     flexDirection: "row",

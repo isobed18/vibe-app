@@ -2,11 +2,12 @@
 from __future__ import annotations
 import json
 import logging
+import os
 from typing import Optional
 
 import httpx
 from fastapi import APIRouter, Depends, HTTPException, Query
-from sqlalchemy import func, or_, select
+from sqlalchemy import or_, select
 from sqlalchemy.orm import Session
 
 from ai_svc.database import get_db
@@ -17,6 +18,19 @@ from ai_svc.schemas.swipe import SwipeRequest, SwipeItemOut, SwipeFeedOut, Swipe
 
 logger = logging.getLogger("vibe.ai")
 router = APIRouter(prefix="/swipe", tags=["swipe"])
+
+# Daily swipe budget: enough signal for the taste profile without doomswiping.
+DAILY_SWIPE_LIMIT = int(os.getenv("DAILY_SWIPE_LIMIT", "40"))
+
+
+def _swipes_today(db: Session, user_id: str) -> int:
+    from datetime import datetime, timezone
+    day_start = datetime.now(timezone.utc).replace(hour=0, minute=0, second=0, microsecond=0)
+    return (
+        db.query(SwipeAction)
+        .filter(SwipeAction.user_id == user_id, SwipeAction.created_at >= day_start)
+        .count()
+    )
 
 
 def _fetch_user_gender(user_id: str) -> Optional[str]:
@@ -52,7 +66,7 @@ def _item_to_out(item: SwipeItem) -> SwipeItemOut:
     )
 
 
-@router.get("/feed", response_model=SwipeFeedOut)
+@router.get("/feed")
 def swipe_feed(
     limit: int = Query(20, ge=1, le=50),
     category: Optional[str] = Query(None),
@@ -78,8 +92,16 @@ def swipe_feed(
     if category:
         q = q.filter(SwipeItem.category == category)
     total_remaining = q.count()
-    items = q.order_by(func.random()).limit(limit).all()
-    return SwipeFeedOut(items=[_item_to_out(i) for i in items], remaining=total_remaining)
+    # Deterministic order: the deck continues exactly where the user left off
+    # (already-swiped items are excluded above), instead of reshuffling on
+    # every focus/refetch.
+    items = q.order_by(SwipeItem.id.asc()).limit(limit).all()
+    daily_remaining = max(0, DAILY_SWIPE_LIMIT - _swipes_today(db, user_id))
+    out = SwipeFeedOut(items=[_item_to_out(i) for i in items], remaining=total_remaining)
+    payload = out.model_dump()
+    payload["daily_remaining"] = daily_remaining
+    payload["daily_limit"] = DAILY_SWIPE_LIMIT
+    return payload
 
 
 @router.post("", response_model=SwipeActionOut)
@@ -91,6 +113,8 @@ def swipe(
 ):
     if body.action not in ("like", "dislike", "superlike", "save"):
         raise HTTPException(400, "action must be like|dislike|superlike|save")
+    if _swipes_today(db, user_id) >= DAILY_SWIPE_LIMIT:
+        raise HTTPException(429, f"Günlük swipe limitine ulaştın ({DAILY_SWIPE_LIMIT}). Yarın devam!")
     item = db.query(SwipeItem).filter(SwipeItem.id == body.item_id).first()
     if not item:
         raise HTTPException(404, "Item not found")
@@ -104,6 +128,45 @@ def swipe(
     db.commit()
     db.refresh(action)
     return action
+
+
+@router.get("/saved")
+def saved_swipe_items(
+    user_id: str = Depends(get_current_user_id),
+    db: Session = Depends(get_db),
+):
+    """Items the user saved (swipe-down or save button), newest first."""
+    rows = (
+        db.query(SwipeAction, SwipeItem)
+        .join(SwipeItem, SwipeItem.id == SwipeAction.item_id)
+        .filter(SwipeAction.user_id == user_id, SwipeAction.action == "save")
+        .order_by(SwipeAction.created_at.desc())
+        .all()
+    )
+    items = []
+    for action, item in rows:
+        out = _item_to_out(item).model_dump()
+        out["saved_at"] = action.created_at.isoformat() if action.created_at else None
+        items.append(out)
+    return {"items": items, "total": len(items)}
+
+
+@router.delete("/saved/{item_id}", status_code=204)
+def unsave_swipe_item(
+    item_id: str,
+    user_id: str = Depends(get_current_user_id),
+    db: Session = Depends(get_db),
+):
+    """Remove an item from saved (the swipe record is deleted, so it can reappear)."""
+    action = db.query(SwipeAction).filter(
+        SwipeAction.user_id == user_id,
+        SwipeAction.item_id == item_id,
+        SwipeAction.action == "save",
+    ).first()
+    if not action:
+        raise HTTPException(404, "Saved item not found")
+    db.delete(action)
+    db.commit()
 
 
 @router.get("/stats", response_model=SwipeStatsOut)

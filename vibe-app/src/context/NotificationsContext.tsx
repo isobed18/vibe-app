@@ -22,6 +22,7 @@ import { AppState } from "react-native";
 import { API_URL } from "../constants/config";
 import { notificationsApi } from "../services/api";
 import { useAuth } from "./AuthContext";
+import { useCelebration } from "./CelebrationContext";
 
 const WS_BASE = API_URL.replace(/^http/, "ws");
 
@@ -41,6 +42,9 @@ type NotificationsContextValue = {
   refresh: () => Promise<void>;
   reset: () => void;
   decrement: () => void;
+  /** Set when a live "battle_matched" notification arrives — drives the global VS screen. */
+  matchFoundMatchupId: string | null;
+  clearMatchFound: () => void;
 };
 
 const NotificationsContext = createContext<NotificationsContextValue>({
@@ -50,6 +54,8 @@ const NotificationsContext = createContext<NotificationsContextValue>({
   refresh: async () => {},
   reset: () => {},
   decrement: () => {},
+  matchFoundMatchupId: null,
+  clearMatchFound: () => {},
 });
 
 export function NotificationsProvider({ children }: { children: React.ReactNode }) {
@@ -57,6 +63,9 @@ export function NotificationsProvider({ children }: { children: React.ReactNode 
   const [unreadCount, setUnreadCount] = useState(0);
   const [lastNotification, setLastNotification] = useState<LiveNotification | null>(null);
   const [connected, setConnected] = useState(false);
+  const [matchFoundMatchupId, setMatchFoundMatchupId] = useState<string | null>(null);
+  const clearMatchFound = useCallback(() => setMatchFoundMatchupId(null), []);
+  const { celebrate } = useCelebration();
   const wsRef = useRef<WebSocket | null>(null);
 
   // Pull the authoritative unread count from the server.
@@ -107,8 +116,22 @@ export function NotificationsProvider({ children }: { children: React.ReactNode 
         try {
           const event = JSON.parse(e.data);
           if (event.type === "notification" && event.data) {
-            setLastNotification(event.data as LiveNotification);
+            const notif = event.data as LiveNotification;
+            setLastNotification(notif);
             setUnreadCount((prev) => prev + 1);
+            // Instant feedback for reward-type notifications wherever the user
+            // is in the app. CelebrationContext dedupes against the same moment
+            // already celebrated locally (e.g. badge unlocked while posting).
+            if (notif.type === "battle_matched" && notif.related_id) {
+              // Opponent found while we were waiting → instant VS screen.
+              setMatchFoundMatchupId(notif.related_id);
+            } else if (notif.type === "achievement_unlocked") {
+              celebrate({ kind: "badge", title: notif.title, subtitle: notif.body ?? undefined });
+            } else if (notif.type === "streak_milestone" || notif.type === "streak_saved") {
+              celebrate({ kind: "streak", title: notif.title, subtitle: notif.body ?? undefined });
+            } else if (notif.type === "level_up") {
+              celebrate({ kind: "levelup", title: notif.title, subtitle: notif.body ?? undefined });
+            }
           }
         } catch {}
       };
@@ -144,7 +167,7 @@ export function NotificationsProvider({ children }: { children: React.ReactNode 
 
   return (
     <NotificationsContext.Provider
-      value={{ unreadCount, lastNotification, connected, refresh, reset, decrement }}
+      value={{ unreadCount, lastNotification, connected, refresh, reset, decrement, matchFoundMatchupId, clearMatchFound }}
     >
       {children}
     </NotificationsContext.Provider>

@@ -1,8 +1,10 @@
 import { Stack } from "expo-router";
 import { AuthProvider, useAuth } from "../src/context/AuthContext";
-import { NotificationsProvider } from "../src/context/NotificationsContext";
+import { NotificationsProvider, useNotifications } from "../src/context/NotificationsContext";
+import VSMatchAnimation from "../src/components/VSMatchAnimation";
 import { SettingsProvider, useSettings } from "../src/context/SettingsContext";
 import { ToastProvider } from "../src/context/ToastContext";
+import { CelebrationProvider } from "../src/context/CelebrationContext";
 import { useEffect } from "react";
 import { useRouter, useSegments } from "expo-router";
 import { View, ActivityIndicator, Text, TouchableOpacity } from "react-native";
@@ -65,10 +67,30 @@ function RootGuard() {
   }
 
   return (
-    <Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: colors.bg } }}>
-      <Stack.Screen name="(auth)" />
-      <Stack.Screen name="(tabs)" />
-    </Stack>
+    <>
+      <Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: colors.bg } }}>
+        <Stack.Screen name="(auth)" />
+        <Stack.Screen name="(tabs)" />
+      </Stack>
+      <GlobalMatchFound />
+    </>
+  );
+}
+
+/** Instant VS screen for the WAITING side: fires wherever the user is in the
+ * app when their ranked opponent is found (battle_matched live notification). */
+function GlobalMatchFound() {
+  const { matchFoundMatchupId, clearMatchFound } = useNotifications();
+  const router = useRouter();
+  return (
+    <VSMatchAnimation
+      visible={!!matchFoundMatchupId}
+      matchupId={matchFoundMatchupId}
+      onClose={() => {
+        clearMatchFound();
+        router.push("/(tabs)/battles");
+      }}
+    />
   );
 }
 
@@ -77,11 +99,13 @@ export default function RootLayout() {
     <GestureHandlerRootView style={{ flex: 1 }}>
       <SettingsProvider>
         <ToastProvider>
-          <AuthProvider>
-            <NotificationsProvider>
-              <RootGuard />
-            </NotificationsProvider>
-          </AuthProvider>
+          <CelebrationProvider>
+            <AuthProvider>
+              <NotificationsProvider>
+                <RootGuard />
+              </NotificationsProvider>
+            </AuthProvider>
+          </CelebrationProvider>
         </ToastProvider>
       </SettingsProvider>
     </GestureHandlerRootView>

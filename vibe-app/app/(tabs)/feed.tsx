@@ -3,25 +3,31 @@ import {
   View, Text, FlatList, StyleSheet, Dimensions,
   ActivityIndicator, TouchableOpacity, RefreshControl,
   TextInput, KeyboardAvoidingView, Platform, Modal, ScrollView,
+  Animated, Image,
 } from "react-native";
 import { useVideoPlayer, VideoView } from "expo-video";
 import { postsApi, ratingsApi, vibesApi, likesApi, commentsApi, battlesApi, followsApi } from "../../src/services/api";
 import { colorWithAlpha, normalizeMediaUrl } from "../../src/constants/config";
 import { Ionicons } from "@expo/vector-icons";
 import { useFocusEffect, useRouter } from "expo-router";
+import { useIsFocused } from "@react-navigation/native";
 import { useAuth } from "../../src/context/AuthContext";
 import { useNotifications } from "../../src/context/NotificationsContext";
 import { useSettings } from "../../src/context/SettingsContext";
+import LottieView from "lottie-react-native";
 import * as Haptics from "expo-haptics";
+import { RankAvatar } from "../../src/components/RankAvatar";
+import { useCelebration } from "../../src/context/CelebrationContext";
 
-const { height: SCREEN_HEIGHT } = Dimensions.get("window");
+const { height: SCREEN_HEIGHT, width: SCREEN_WIDTH } = Dimensions.get("window");
 
 const makeFeedSeed = () => `${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
 
 type Post = {
   id: string;
   username: string;
-  vibe_prompt: string;
+  avatar_url?: string | null;
+  vibe_prompt: string | null;
   vibe_emoji: string | null;
   video_url: string;
   caption: string | null;
@@ -40,29 +46,47 @@ type Comment = {
   id: string;
   user_id: string;
   username: string;
+  avatar_url?: string | null;
   text: string;
   created_at: string;
 };
 
-function AutoVideo({ uri }: { uri: string }) {
+function AutoVideo({ uri, showSoundBtn = true }: { uri: string; showSoundBtn?: boolean }) {
   const { colors } = useSettings();
   const pc = getStylesPc(colors);
+  const [muted, setMuted] = useState(true);
+  const isFocused = useIsFocused();
   const player = useVideoPlayer(uri, (p) => {
     p.loop = true;
     p.muted = true;
   });
 
   useEffect(() => {
-    player.play();
-  }, [player]);
+    if (isFocused) {
+      player.play();
+    } else {
+      player.pause();
+    }
+  }, [player, isFocused]);
+
+  useEffect(() => {
+    player.muted = muted || !isFocused;
+  }, [muted, player, isFocused]);
 
   return (
-    <VideoView
-      player={player}
-      style={pc.video}
-      contentFit="cover"
-      nativeControls={false}
-    />
+    <View style={{ flex: 1, width: "100%", height: "100%", position: "relative", overflow: "hidden" }}>
+      <VideoView
+        player={player}
+        style={{ width: "100%", height: "100%", overflow: "hidden" }}
+        contentFit="cover"
+        nativeControls={false}
+      />
+      {showSoundBtn && (
+        <TouchableOpacity style={pc.soundBtn} onPress={() => setMuted((m) => !m)} hitSlop={8}>
+          <Ionicons name={(muted || !isFocused) ? "volume-mute" : "volume-high"} size={18} color="#fff" />
+        </TouchableOpacity>
+      )}
+    </View>
   );
 }
 
@@ -76,8 +100,13 @@ function StarRating({
   onRated: (s: number) => void;
 }) {
   const { colors } = useSettings();
+  const { celebrate } = useCelebration();
   const [selected, setSelected] = useState(current);
   const [submitting, setSubmitting] = useState(false);
+
+  useEffect(() => {
+    setSelected(current);
+  }, [current]);
 
   const rate = async (score: number) => {
     if (selected !== null || submitting) return;
@@ -85,6 +114,7 @@ function StarRating({
       setSubmitting(true);
       await ratingsApi.rate(postId, score);
       setSelected(score);
+      celebrate({ kind: "stars", count: score });
       onRated(score);
     } catch {}
     finally { setSubmitting(false); }
@@ -197,7 +227,11 @@ function CommentSheet({
             {comments.map((c) => (
               <View key={c.id} style={cm.commentRow}>
                 <View style={cm.commentAvatar}>
-                  <Text style={cm.commentAvatarText}>{c.username[0]?.toUpperCase()}</Text>
+                  {c.avatar_url ? (
+                    <Image source={{ uri: normalizeMediaUrl(c.avatar_url) ?? c.avatar_url }} style={{ width: "100%", height: "100%", borderRadius: 15 }} />
+                  ) : (
+                    <Text style={cm.commentAvatarText}>{c.username[0]?.toUpperCase()}</Text>
+                  )}
                 </View>
                 <View style={{ flex: 1 }}>
                   <Text style={cm.commentUsername}>@{c.username}</Text>
@@ -258,7 +292,9 @@ function PostCard({
   onFollowUser?: (post: Post) => Promise<void> | void;
 }) {
   const { colors } = useSettings();
+  const { celebrate } = useCelebration();
   const pc = getStylesPc(colors, cardHeight);
+  const [likeBurstKey, setLikeBurstKey] = useState(0);
   const [avgRating, setAvgRating] = useState(post.avg_rating);
   const [ratingCount, setRatingCount] = useState(post.rating_count);
   const [userRating, setUserRating] = useState<number | null>(post.user_rating);
@@ -285,10 +321,15 @@ function PostCard({
   };
 
   const toggleLike = async () => {
+    const wasLiked = liked;
     try {
       const { data } = await likesApi.toggle(post.id);
       setLiked(data.liked);
       setLikeCount(data.like_count);
+      if (data.liked && !wasLiked) {
+        Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
+        setLikeBurstKey((k) => k + 1);
+      }
     } catch {}
   };
 
@@ -308,6 +349,7 @@ function PostCard({
       await ratingsApi.rate(post.id, score);
       handleRated(score);
       setRatingPickerOpen(false);
+      celebrate({ kind: "stars", count: score });
       Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
     } catch {
       Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error);
@@ -317,11 +359,20 @@ function PostCard({
   };
 
   const handleFollow = async () => {
-    if (!onFollowUser || followLoading || following) return;
+    if (followLoading) return;
     setFollowLoading(true);
     try {
-      await onFollowUser(post);
-      setFollowing(true);
+      if (following) {
+        await followsApi.unfollow(post.user_id);
+        setFollowing(false);
+        Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
+      } else if (onFollowUser) {
+        await onFollowUser(post);
+        setFollowing(true);
+      } else {
+        await followsApi.follow(post.user_id);
+        setFollowing(true);
+      }
     } catch {
     } finally {
       setFollowLoading(false);
@@ -344,6 +395,17 @@ function PostCard({
       <View style={pc.sideActions}>
         {/* Like */}
         <TouchableOpacity style={pc.actionBtn} onPress={toggleLike}>
+          {likeBurstKey > 0 && (
+            <View pointerEvents="none" style={pc.likeBurst}>
+              <LottieView
+                key={likeBurstKey}
+                source={require("../../assets/lottie/heartlike_burst.json")}
+                autoPlay
+                loop={false}
+                style={{ width: 90, height: 90 }}
+              />
+            </View>
+          )}
           <Ionicons
             name={liked ? "heart" : "heart-outline"}
             size={28}
@@ -400,17 +462,21 @@ function PostCard({
       <View style={pc.overlay}>
         <View style={pc.userRow}>
           <View style={pc.avatar}>
-            <Text style={pc.avatarText}>{post.username[0].toUpperCase()}</Text>
+            {post.avatar_url ? (
+              <Image source={{ uri: normalizeMediaUrl(post.avatar_url) ?? post.avatar_url }} style={{ width: "100%", height: "100%", borderRadius: 18 }} />
+            ) : (
+              <Text style={pc.avatarText}>{post.username[0].toUpperCase()}</Text>
+            )}
           </View>
           <View style={{ flex: 1 }}>
             <Text style={pc.username}>@{post.username}</Text>
-            <Text style={pc.vibeTag}>{post.vibe_emoji} {post.vibe_prompt}</Text>
+            <Text style={pc.vibeTag}>{post.vibe_prompt ? `${post.vibe_emoji ?? "🎨"} ${post.vibe_prompt}` : "Freestyle post"}</Text>
           </View>
           {canFollow && (
             <TouchableOpacity
               style={[pc.followBtn, following && pc.followBtnDone]}
               onPress={handleFollow}
-              disabled={following || followLoading}
+              disabled={followLoading}
               activeOpacity={0.85}
             >
               {followLoading ? (
@@ -450,9 +516,12 @@ function PostCard({
               <StarRating postId={post.id} current={null} onRated={handleRated} />
             </>
           ) : (
-            <Text style={{ color: colors.star, fontSize: 14, fontWeight: "600" }}>
-              You rated {userRating} ★
-            </Text>
+            <>
+              <StarRating postId={post.id} current={Math.round(avgRating)} onRated={() => {}} />
+              <Text style={{ color: colors.textMuted, fontSize: 12, marginTop: 4, textAlign: 'center' }}>
+                Senin puanın: {userRating} ★
+              </Text>
+            </>
           )}
         </View>
       </View>
@@ -494,6 +563,10 @@ type Battle = {
   status: string;
   challenger_post: BattlePost | null;
   opponent_post: BattlePost | null;
+  challenger_rank?: string | null;
+  opponent_rank?: string | null;
+  challenger_avatar?: string | null;
+  opponent_avatar?: string | null;
   winner_id: string | null;
   resolved_at: string | null;
 };
@@ -508,8 +581,13 @@ function SplitStarRating({
   onRated: (s: number) => void;
 }) {
   const { colors } = useSettings();
+  const { celebrate } = useCelebration();
   const [selected, setSelected] = useState(current);
   const [submitting, setSubmitting] = useState(false);
+
+  useEffect(() => {
+    setSelected(current);
+  }, [current]);
 
   const rate = async (score: number) => {
     if (selected !== null || submitting) return;
@@ -517,6 +595,7 @@ function SplitStarRating({
       setSubmitting(true);
       await ratingsApi.rate(postId, score);
       setSelected(score);
+      celebrate({ kind: "stars", count: score });
       onRated(score);
     } catch {}
     finally { setSubmitting(false); }
@@ -566,31 +645,100 @@ function FeedBattleCard({
   const { colors } = useSettings();
   const fbc = getStylesFbc(colors, cardHeight);
   const isResolved = battle.status === "resolved";
-  const [activePostId, setActivePostId] = useState<string | null>(
-    battle.challenger_post?.id ?? battle.opponent_post?.id ?? null
-  );
 
   const [challenger, setChallenger] = useState(battle.challenger_post);
   const [opponent, setOpponent] = useState(battle.opponent_post);
+  const [introDone, setIntroDone] = useState(false);
+  const [fullscreenUri, setFullscreenUri] = useState<string | null>(null);
+  const intro = useRef(new Animated.Value(0)).current;
 
-  const handleRate = async (postId: string, score: number) => {
+  // The viewer can never rate a battle they are fighting in (either side).
+  const isMyBattle =
+    !!currentUserId &&
+    (challenger?.user_id === currentUserId || opponent?.user_id === currentUserId);
+
+  useEffect(() => {
+    if (!isVisible || introDone || !challenger || !opponent) return;
+    intro.setValue(0);
+    Animated.sequence([
+      Animated.timing(intro, { toValue: 1, duration: 700, useNativeDriver: true }),
+      Animated.delay(1100),
+      Animated.timing(intro, { toValue: 2, duration: 520, useNativeDriver: true }),
+    ]).start(() => setIntroDone(true));
+  }, [isVisible, introDone, challenger, opponent, intro]);
+
+  const handleRate = (postId: string, score: number) => {
     Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
-    try {
-      await ratingsApi.rate(postId, score);
-      Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
-      
-      const update = (p: BattlePost | null): BattlePost | null => {
-        if (!p || p.id !== postId) return p;
-        const newCount = p.rating_count + 1;
-        const newAvg = (p.avg_rating * p.rating_count + score) / newCount;
-        return { ...p, avg_rating: newAvg, rating_count: newCount, user_rating: score };
-      };
-      
-      setChallenger((c) => update(c));
-      setOpponent((o) => update(o));
-    } catch {
-      Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error);
+    Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+    const update = (p: BattlePost | null): BattlePost | null => {
+      if (!p || p.id !== postId) return p;
+      const newCount = p.rating_count + 1;
+      const newAvg = (p.avg_rating * p.rating_count + score) / newCount;
+      return { ...p, avg_rating: newAvg, rating_count: newCount, user_rating: score };
+    };
+    setChallenger((c) => update(c));
+    setOpponent((o) => update(o));
+  };
+
+  const renderSide = (post: BattlePost | null, rankTier?: string | null) => {
+    if (!post) {
+      return (
+        <View style={fbc.noPost}>
+          <Text style={fbc.noPostText}>Bekleniyor...</Text>
+        </View>
+      );
     }
+    const uri = normalizeMediaUrl(post.video_url) ?? post.video_url;
+    return (
+      <View style={{ flex: 1 }}>
+        <View style={fbc.videoWrap}>
+          {/* Both sides play simultaneously while the card is on screen. */}
+          {isVisible ? (
+            <AutoVideo uri={uri} showSoundBtn={false} />
+          ) : (
+            <View style={fbc.videoPlaceholder}>
+              <Ionicons name="play-circle-outline" size={40} color="rgba(255,255,255,0.7)" />
+            </View>
+          )}
+          <TouchableOpacity style={fbc.fullscreenBtn} onPress={() => setFullscreenUri(uri)} hitSlop={8}>
+            <Ionicons name="expand-outline" size={16} color="#fff" />
+          </TouchableOpacity>
+          {isResolved && battle.winner_id === post.user_id && <SplitWinnerBadge />}
+        </View>
+
+        <View style={fbc.infoOverlay}>
+          <View style={fbc.userRow}>
+            {/* Static (last-frame) rank badge after the intro animation. */}
+            {introDone && (
+              <RankAvatar
+                tier={rankTier}
+                avatarUrl={post.avatar_url ? normalizeMediaUrl(post.avatar_url) ?? post.avatar_url : null}
+                username={post.username}
+                size={44}
+                animated={false}
+              />
+            )}
+            <Text style={fbc.username}>@{post.username}</Text>
+          </View>
+          <Text style={fbc.ratingText}>
+            ★ {post.avg_rating > 0 ? post.avg_rating.toFixed(1) : "—"} · {post.rating_count} oy
+          </Text>
+
+          {isMyBattle ? (
+            <Text style={fbc.myPostText}>
+              {post.user_id === currentUserId ? "Senin Kombinin" : "Kendi karşılaşman — oy veremezsin"}
+            </Text>
+          ) : post.user_rating === null ? (
+            <SplitStarRating postId={post.id} current={null} onRated={(score) => handleRate(post.id, score)} />
+          ) : (
+            <>
+              <SplitStarRating postId={post.id} current={Math.round(post.avg_rating)} onRated={() => {}} />
+              <Text style={fbc.ratedText}>Puanın: {post.user_rating} ★</Text>
+            </>
+          )}
+        </View>
+      </View>
+    );
   };
 
   return (
@@ -606,93 +754,92 @@ function FeedBattleCard({
 
       {/* Main split screen layout */}
       <View style={fbc.splitLayout}>
-        {/* Left side: Challenger */}
-        <View style={fbc.side}>
-          {challenger ? (
-            <View style={{ flex: 1 }}>
-              <TouchableOpacity
-                style={fbc.videoWrap}
-                activeOpacity={0.9}
-                onPress={() => setActivePostId(challenger.id)}
-              >
-                {isVisible && activePostId === challenger.id ? (
-                  <AutoVideo uri={normalizeMediaUrl(challenger.video_url) ?? challenger.video_url} />
-                ) : (
-                  <View style={fbc.videoPlaceholder}>
-                    <Ionicons name="play-circle-outline" size={40} color="rgba(255,255,255,0.7)" />
-                  </View>
-                )}
-                {isResolved && battle.winner_id === challenger.user_id && <SplitWinnerBadge />}
-              </TouchableOpacity>
-              
-              <View style={fbc.infoOverlay}>
-                <Text style={fbc.username}>@{challenger.username}</Text>
-                <Text style={fbc.ratingText}>
-                  ★ {challenger.avg_rating > 0 ? challenger.avg_rating.toFixed(1) : "—"} · {challenger.rating_count} oy
-                </Text>
-                
-                {challenger.user_id === currentUserId ? (
-                  <Text style={fbc.myPostText}>Senin Kombinin</Text>
-                ) : challenger.user_rating === null ? (
-                  <SplitStarRating postId={challenger.id} current={null} onRated={(score) => handleRate(challenger.id, score)} />
-                ) : (
-                  <Text style={fbc.ratedText}>Puanın: {challenger.user_rating} ★</Text>
-                )}
-              </View>
-            </View>
-          ) : (
-            <View style={fbc.noPost}>
-              <Text style={fbc.noPostText}>Bekleniyor...</Text>
-            </View>
-          )}
-        </View>
-
-        {/* Right side: Opponent */}
-        <View style={fbc.side}>
-          {opponent ? (
-            <View style={{ flex: 1 }}>
-              <TouchableOpacity
-                style={fbc.videoWrap}
-                activeOpacity={0.9}
-                onPress={() => setActivePostId(opponent.id)}
-              >
-                {isVisible && activePostId === opponent.id ? (
-                  <AutoVideo uri={normalizeMediaUrl(opponent.video_url) ?? opponent.video_url} />
-                ) : (
-                  <View style={fbc.videoPlaceholder}>
-                    <Ionicons name="play-circle-outline" size={40} color="rgba(255,255,255,0.7)" />
-                  </View>
-                )}
-                {isResolved && battle.winner_id === opponent.user_id && <SplitWinnerBadge />}
-              </TouchableOpacity>
-              
-              <View style={fbc.infoOverlay}>
-                <Text style={fbc.username}>@{opponent.username}</Text>
-                <Text style={fbc.ratingText}>
-                  ★ {opponent.avg_rating > 0 ? opponent.avg_rating.toFixed(1) : "—"} · {opponent.rating_count} oy
-                </Text>
-                
-                {opponent.user_id === currentUserId ? (
-                  <Text style={fbc.myPostText}>Senin Kombinin</Text>
-                ) : opponent.user_rating === null ? (
-                  <SplitStarRating postId={opponent.id} current={null} onRated={(score) => handleRate(opponent.id, score)} />
-                ) : (
-                  <Text style={fbc.ratedText}>Puanın: {opponent.user_rating} ★</Text>
-                )}
-              </View>
-            </View>
-          ) : (
-            <View style={fbc.noPost}>
-              <Text style={fbc.noPostText}>Bekleniyor...</Text>
-            </View>
-          )}
-        </View>
+        <View style={fbc.side}>{renderSide(challenger, battle.challenger_rank)}</View>
+        <View style={fbc.side}>{renderSide(opponent, battle.opponent_rank)}</View>
 
         {/* VS Floating Badge */}
         <View style={fbc.vsOverlay}>
           <Text style={fbc.vsText}>VS</Text>
         </View>
       </View>
+
+      {/* Fullscreen viewer */}
+      <Modal visible={!!fullscreenUri} animationType="fade" onRequestClose={() => setFullscreenUri(null)}>
+        <View style={fbc.fullscreenWrap}>
+          {fullscreenUri && <AutoVideo uri={fullscreenUri} />}
+          <TouchableOpacity style={fbc.fullscreenClose} onPress={() => setFullscreenUri(null)} hitSlop={10}>
+            <Ionicons name="close" size={28} color="#fff" />
+          </TouchableOpacity>
+        </View>
+      </Modal>
+
+      {/* First-view intro: animated rank rings (profile photo inside) + VS
+          lottie appear BIG in the center, then shrink toward each side's
+          avatar position. After it finishes, ranks render as still frames. */}
+      {!introDone && isVisible && challenger && opponent && (
+        <Animated.View
+          pointerEvents="none"
+          style={[
+            fbc.introOverlay,
+            {
+              opacity: intro.interpolate({ inputRange: [0, 0.18, 1, 1.85, 2], outputRange: [0, 1, 1, 1, 0] }),
+            },
+          ]}
+        >
+          <Animated.View
+            style={{
+              position: "absolute",
+              transform: [
+                { translateX: intro.interpolate({ inputRange: [0, 1, 2], outputRange: [-120, -120, -SCREEN_WIDTH * 0.25] }) },
+                { translateY: intro.interpolate({ inputRange: [0, 1, 2], outputRange: [0, 0, cardHeight * 0.32] }) },
+                { scale: intro.interpolate({ inputRange: [0, 1, 2], outputRange: [1.45, 1.2, 0.3] }) },
+              ],
+            }}
+          >
+            <RankAvatar
+              tier={battle.challenger_rank}
+              avatarUrl={challenger.avatar_url ? normalizeMediaUrl(challenger.avatar_url) ?? challenger.avatar_url : null}
+              username={challenger.username}
+              size={150}
+              animated
+            />
+          </Animated.View>
+          <Animated.View
+            style={[
+              fbc.introVs,
+              {
+                position: "absolute",
+                transform: [{ scale: intro.interpolate({ inputRange: [0, 1, 2], outputRange: [0.3, 1.15, 0.4] }) }],
+              },
+            ]}
+          >
+            <LottieView
+              source={require("../../assets/lottie/versus.json")}
+              autoPlay
+              loop
+              style={{ width: 150, height: 150 }}
+            />
+          </Animated.View>
+          <Animated.View
+            style={{
+              position: "absolute",
+              transform: [
+                { translateX: intro.interpolate({ inputRange: [0, 1, 2], outputRange: [120, 120, SCREEN_WIDTH * 0.25] }) },
+                { translateY: intro.interpolate({ inputRange: [0, 1, 2], outputRange: [0, 0, cardHeight * 0.32] }) },
+                { scale: intro.interpolate({ inputRange: [0, 1, 2], outputRange: [1.45, 1.2, 0.3] }) },
+              ],
+            }}
+          >
+            <RankAvatar
+              tier={battle.opponent_rank}
+              avatarUrl={opponent.avatar_url ? normalizeMediaUrl(opponent.avatar_url) ?? opponent.avatar_url : null}
+              username={opponent.username}
+              size={150}
+              animated
+            />
+          </Animated.View>
+        </Animated.View>
+      )}
     </View>
   );
 }
@@ -746,10 +893,12 @@ const getStylesFbc = (colors: any, cardHeight = SCREEN_HEIGHT) => StyleSheet.cre
     flex: 1,
     borderWidth: 0.5,
     borderColor: "rgba(255,255,255,0.05)",
+    overflow: "hidden",
   },
   videoWrap: {
     flex: 1,
     backgroundColor: "#050505",
+    overflow: "hidden",
   },
   videoPlaceholder: {
     ...StyleSheet.absoluteFillObject,
@@ -842,11 +991,76 @@ const getStylesFbc = (colors: any, cardHeight = SCREEN_HEIGHT) => StyleSheet.cre
     color: colors.textMuted,
     fontSize: 13,
   },
+  introOverlay: {
+    ...StyleSheet.absoluteFillObject,
+    zIndex: 40,
+    backgroundColor: "rgba(0,0,0,0.68)",
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  introAvatar: {
+    width: 72,
+    height: 72,
+    borderRadius: 36,
+    backgroundColor: colors.primary,
+    borderWidth: 3,
+    borderColor: "#fff",
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  introAvatarText: { color: "#fff", fontSize: 26, fontWeight: "900" },
+  introVs: {
+    width: 150,
+    height: 150,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  introVsText: { color: "#050505", fontSize: 18, fontWeight: "900" },
+  userRow: { flexDirection: "row", alignItems: "center", gap: 6 },
+  fullscreenBtn: {
+    position: "absolute",
+    top: 175,
+    right: 8,
+    width: 30,
+    height: 30,
+    borderRadius: 15,
+    alignItems: "center",
+    justifyContent: "center",
+    backgroundColor: "rgba(0,0,0,0.5)",
+    borderWidth: 1,
+    borderColor: "rgba(255,255,255,0.25)",
+    zIndex: 6,
+  },
+  fullscreenWrap: { flex: 1, backgroundColor: "#000" },
+  fullscreenClose: {
+    position: "absolute",
+    top: 54,
+    right: 18,
+    width: 40,
+    height: 40,
+    borderRadius: 20,
+    alignItems: "center",
+    justifyContent: "center",
+    backgroundColor: "rgba(0,0,0,0.55)",
+  },
 });
 
 const getStylesPc = (colors: any, cardHeight = SCREEN_HEIGHT) => StyleSheet.create({
   container: { height: cardHeight, backgroundColor: "#000" },
   video: { ...StyleSheet.absoluteFillObject },
+  soundBtn: {
+    position: "absolute",
+    top: 72,
+    right: 16,
+    width: 36,
+    height: 36,
+    borderRadius: 18,
+    alignItems: "center",
+    justifyContent: "center",
+    backgroundColor: "rgba(0,0,0,0.45)",
+    borderWidth: 1,
+    borderColor: "rgba(255,255,255,0.2)",
+  },
   videoPlaceholder: {
     ...StyleSheet.absoluteFillObject,
     backgroundColor: "#050505",
@@ -862,6 +1076,14 @@ const getStylesPc = (colors: any, cardHeight = SCREEN_HEIGHT) => StyleSheet.crea
     zIndex: 20,
   },
   actionBtn: { alignItems: "center", gap: 4 },
+  likeBurst: {
+    position: "absolute",
+    top: -31,
+    left: -31,
+    width: 90,
+    height: 90,
+    zIndex: 5,
+  },
   actionBtnActive: {
     transform: [{ scale: 1.08 }],
   },
@@ -1009,10 +1231,12 @@ export default function FeedScreen() {
       const newPosts = postsRes.data.posts || [];
       let mixedItems: FeedItem[] = newPosts.map((post: any) => ({ type: "post" as const, data: post }));
       
-      if (tab === "discover" && p === 1) {
+      if (tab === "discover" && p === 1 && newPosts.length > 0) {
         try {
           const battlesRes = await battlesApi.feed({ page: 1, limit: 3 });
-          const activeBattles = battlesRes.data || [];
+          const activeBattles = (battlesRes.data || []).filter(
+            (battle: Battle) => battle.challenger_post && battle.opponent_post
+          );
           
           let battleIndex = 0;
           const temp: FeedItem[] = [];
@@ -1094,20 +1318,6 @@ export default function FeedScreen() {
 
   return (
     <View style={s.container}>
-      {/* Notification bell with unread badge */}
-      <TouchableOpacity
-        style={s.bell}
-        onPress={() => router.push("/notifications")}
-        hitSlop={10}
-      >
-        <Ionicons name="notifications-outline" size={24} color="#fff" />
-        {unreadCount > 0 && (
-          <View style={s.bellBadge}>
-            <Text style={s.bellBadgeText}>{unreadCount > 99 ? "99+" : unreadCount}</Text>
-          </View>
-        )}
-      </TouchableOpacity>
-
       {/* Feed tabs */}
       <View style={s.tabBar}>
         <TouchableOpacity
@@ -1121,6 +1331,18 @@ export default function FeedScreen() {
           onPress={() => switchTab("following")}
         >
           <Text style={[s.tabText, feedTab === "following" && s.tabTextActive]}>Takip Edilenler</Text>
+        </TouchableOpacity>
+        <TouchableOpacity
+          style={s.notificationTab}
+          onPress={() => router.push("/notifications")}
+          hitSlop={10}
+        >
+          <Ionicons name="notifications-outline" size={22} color={colors.text} />
+          {unreadCount > 0 && (
+            <View style={s.bellBadge}>
+              <Text style={s.bellBadgeText}>{unreadCount > 99 ? "99+" : unreadCount}</Text>
+            </View>
+          )}
         </TouchableOpacity>
       </View>
 
@@ -1214,11 +1436,13 @@ export default function FeedScreen() {
 const getStylesS = (colors: any) => StyleSheet.create({
   container: { flex: 1, backgroundColor: colors.bg },
   feedViewport: { flex: 1, backgroundColor: "#000" },
-  bell: {
-    position: "absolute", top: 56, right: 14, zIndex: 20,
-    width: 40, height: 40, borderRadius: 20,
-    justifyContent: "center", alignItems: "center",
-    backgroundColor: "rgba(0,0,0,0.35)",
+  notificationTab: {
+    width: 52,
+    paddingVertical: 12,
+    alignItems: "center",
+    justifyContent: "center",
+    borderLeftWidth: 1,
+    borderLeftColor: colors.border,
   },
   bellBadge: {
     position: "absolute", top: 2, right: 2, minWidth: 18, height: 18,

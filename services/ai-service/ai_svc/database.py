@@ -42,6 +42,7 @@ def _apply_migrations():
     migrations = [
         ("swipe_items", "gender", "VARCHAR"),
         ("swipe_items", "description", "TEXT"),
+        ("saved_outfits", "catalog_items", "TEXT"),
     ]
     with engine.connect() as conn:
         for table, col, col_type in migrations:

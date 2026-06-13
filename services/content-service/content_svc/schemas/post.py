@@ -5,7 +5,7 @@ from content_svc.models.post import PostVisibility
 
 
 class PostCreate(BaseModel):
-    vibe_id: str
+    vibe_id: Optional[str] = None
     league_id: Optional[str] = None
     caption: Optional[str] = None
     visibility: PostVisibility = PostVisibility.public
@@ -17,8 +17,8 @@ class PostOut(BaseModel):
     username: str
     avatar_url: Optional[str]
     league_id: Optional[str]
-    vibe_id: str
-    vibe_prompt: str
+    vibe_id: Optional[str]
+    vibe_prompt: Optional[str] = None
     vibe_emoji: Optional[str]
     video_url: str
     thumbnail_url: Optional[str]
@@ -33,6 +33,13 @@ class PostOut(BaseModel):
     user_liked: bool = False
     comment_count: int = 0
     is_following: Optional[bool] = None
+    # Instant-feedback payload returned ONLY on post creation: streak/XP/badge
+    # rewards from user-service so the client can celebrate immediately.
+    engagement: Optional[dict] = None
+    # Ranked ladder entry flag + the queue result returned on creation
+    # ({status: matched|waiting, matchup_id?}) so the client can react instantly.
+    is_ranked: bool = False
+    ranked: Optional[dict] = None
 
     model_config = {"from_attributes": True}
 

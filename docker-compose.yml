@@ -152,6 +152,10 @@ services:
       DATABASE_URL: sqlite:////data/ai.db
       CONTENT_SERVICE_URL: http://content-service:8002
       USER_SERVICE_URL: http://user-service:8001
+      REDIS_URL: ${REDIS_URL:-redis://redis:6379/0}
+    depends_on:
+      redis:
+        condition: service_healthy
     volumes:
       - ai_data:/data
       - ./data/raw:/data/raw:ro
@@ -170,6 +174,48 @@ services:
       resources:
         limits:
           memory: 2G
+
+  # ── Redis (shared recommendation cache for ai-service replicas) ───────────
+  redis:
+    image: redis:7-alpine
+    command: redis-server --maxmemory 128mb --maxmemory-policy allkeys-lru
+    <<: *service-defaults
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+    deploy:
+      resources:
+        limits:
+          memory: 160M
+
+  # ── Observability (opt-in): docker compose --profile observability up ─────
+  prometheus:
+    image: prom/prometheus:v2.53.0
+    profiles: ["observability"]
+    ports:
+      - "9090:9090"
+    volumes:
+      - ./infra/observability/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - prometheus_data:/prometheus
+    <<: *service-defaults
+
+  grafana:
+    image: grafana/grafana:11.1.0
+    profiles: ["observability"]
+    ports:
+      - "3001:3000"
+    environment:
+      GF_SECURITY_ADMIN_USER: admin
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_PASSWORD:-vibe_admin}
+      GF_USERS_ALLOW_SIGN_UP: "false"
+    volumes:
+      - ./infra/observability/grafana/provisioning:/etc/grafana/provisioning:ro
+      - grafana_data:/var/lib/grafana
+    depends_on:
+      - prometheus
+    <<: *service-defaults
 
   # ── MinIO (S3 Object Storage) ──────────────────────────────────────────────
   minio:
@@ -207,6 +253,8 @@ volumes:
   league_data:
   ai_data:
   minio_data:
+  prometheus_data:
+  grafana_data:
 
 # ─── Networks ─────────────────────────────────────────────────────────────────
 networks:

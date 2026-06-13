@@ -7,16 +7,16 @@ import {
   TouchableOpacity,
   ActivityIndicator,
   RefreshControl,
-  Modal,
   TextInput,
-  Alert,
+  Image,
 } from "react-native";
 import { useLocalSearchParams, useRouter } from "expo-router";
 import { Ionicons } from "@expo/vector-icons";
-import { followsApi, battlesApi, vibesApi } from "../src/services/api";
+import { followsApi } from "../src/services/api";
 import { useAuth } from "../src/context/AuthContext";
 import { useSettings } from "../src/context/SettingsContext";
 import { useToast } from "../src/context/ToastContext";
+import { normalizeMediaUrl } from "../src/constants/config";
 import * as Haptics from "expo-haptics";
 
 type Friend = {
@@ -28,6 +28,8 @@ type Friend = {
   is_following?: boolean;
 };
 
+type FriendsTab = "followers" | "following" | "search";
+
 export default function FriendsScreen() {
   const router = useRouter();
   const { user } = useAuth();
@@ -35,21 +37,26 @@ export default function FriendsScreen() {
   const { showToast } = useToast();
   const s = getStyles(colors);
   const params = useLocalSearchParams();
-  const initialTab = (params.tab as "followers" | "following") || "followers";
+  const initialTab = (params.tab as FriendsTab) || "followers";
 
-  const [activeTab, setActiveTab] = useState<"followers" | "following">(initialTab);
+  const [activeTab, setActiveTab] = useState<FriendsTab>(initialTab);
   const [items, setItems] = useState<Friend[]>([]);
+  const [searchQuery, setSearchQuery] = useState("");
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
-
-  // Challenge Modal State
-  const [selectedFriend, setSelectedFriend] = useState<Friend | null>(null);
-  const [customPrompt, setCustomPrompt] = useState("");
-  const [sendingChallenge, setSendingChallenge] = useState(false);
 
   const loadFriends = useCallback(async () => {
     if (!user) return;
     try {
+      if (activeTab === "search") {
+        if (!searchQuery.trim()) {
+          setItems([]);
+          return;
+        }
+        const { data } = await followsApi.search(searchQuery.trim());
+        setItems(data);
+        return;
+      }
       if (activeTab === "followers") {
         const { data } = await followsApi.followers(user.id);
         setItems(data);
@@ -62,7 +69,7 @@ export default function FriendsScreen() {
     } finally {
       setLoading(false);
     }
-  }, [user, activeTab]);
+  }, [user, activeTab, searchQuery]);
 
   useEffect(() => {
     setLoading(true);
@@ -86,49 +93,19 @@ export default function FriendsScreen() {
     }
   };
 
-  const handleChallenge = async () => {
-    if (!selectedFriend || !customPrompt.trim()) return;
-
+  const handleToggleFollow = async (target: Friend) => {
+    if (target.id === user?.id) return;
+    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
     try {
-      setSendingChallenge(true);
-      Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
-
-      // 1. Create a custom Vibe on the content-service
-      const now = new Date();
-      const end = new Date();
-      end.setDate(now.getDate() + 7); // active for 7 days
-
-      const { data: vibe } = await vibesApi.create({
-        week_number: 9999,
-        prompt_text: customPrompt.trim(),
-        emoji: "⚔️",
-        description: "Özel Düello / Custom Battle",
-        start_at: now.toISOString(),
-        end_at: end.toISOString(),
-      });
-
-      // 2. Create the matchup in league-service
-      await battlesApi.challenge(selectedFriend.id, vibe.id);
-
-      Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
-      Alert.alert(
-        t("custom_battle_title"),
-        t("send_request") + "!",
-        [
-          {
-            text: "Tamam",
-            onPress: () => {
-              setSelectedFriend(null);
-              setCustomPrompt("");
-            },
-          },
-        ]
-      );
-    } catch (err: any) {
-      console.error(err);
-      Alert.alert("Error", "Meydan okuma gönderilemedi");
-    } finally {
-      setSendingChallenge(false);
+      if (target.is_following) {
+        await followsApi.unfollow(target.id);
+        setItems((prev) => prev.map((f) => (f.id === target.id ? { ...f, is_following: false } : f)));
+      } else {
+        await followsApi.follow(target.id);
+        setItems((prev) => prev.map((f) => (f.id === target.id ? { ...f, is_following: true } : f)));
+      }
+    } catch {
+      showToast({ title: "Error", message: "Follow action failed", variant: "error" });
     }
   };
 
@@ -161,7 +138,29 @@ export default function FriendsScreen() {
             {t("following")}
           </Text>
         </TouchableOpacity>
+        <TouchableOpacity
+          style={[s.tab, activeTab === "search" && s.tabActive]}
+          onPress={() => setActiveTab("search")}
+        >
+          <Text style={[s.tabText, activeTab === "search" && s.tabTextActive]}>
+            Search
+          </Text>
+        </TouchableOpacity>
       </View>
+
+      {activeTab === "search" && (
+        <View style={s.searchBox}>
+          <Ionicons name="search" size={18} color={colors.textMuted} />
+          <TextInput
+            value={searchQuery}
+            onChangeText={setSearchQuery}
+            placeholder="Search people by username"
+            placeholderTextColor={colors.textMuted}
+            autoCapitalize="none"
+            style={s.searchInput}
+          />
+        </View>
+      )}
 
       {loading ? (
         <ActivityIndicator color={colors.primary} style={{ marginTop: 60 }} />
@@ -182,7 +181,11 @@ export default function FriendsScreen() {
           renderItem={({ item }) => (
             <View style={s.row}>
               <View style={s.avatar}>
-                <Text style={s.avatarText}>{item.username[0]?.toUpperCase()}</Text>
+                {item.avatar_url ? (
+                  <Image source={{ uri: normalizeMediaUrl(item.avatar_url) ?? item.avatar_url }} style={{ width: "100%", height: "100%", borderRadius: 22 }} />
+                ) : (
+                  <Text style={s.avatarText}>{item.username[0]?.toUpperCase()}</Text>
+                )}
               </View>
               <View style={{ flex: 1 }}>
                 <Text style={s.username}>@{item.username}</Text>
@@ -191,15 +194,13 @@ export default function FriendsScreen() {
                 </Text>
               </View>
 
-              {/* Challenge Button in Following Tab */}
+              {/* Custom challenges live in the Battles screen. */}
               {activeTab === "following" && (
                 <TouchableOpacity
                   style={s.challengeBtn}
-                  onPress={() => {
-                    setSelectedFriend(item);
-                  }}
+                  onPress={() => router.push("/(tabs)/battles")}
                 >
-                  <Text style={s.challengeBtnText}>{t("challenge")}</Text>
+                  <Text style={s.challengeBtnText}>Battles</Text>
                 </TouchableOpacity>
               )}
 
@@ -212,54 +213,24 @@ export default function FriendsScreen() {
                   <Ionicons name="person-remove-outline" size={18} color={colors.textMuted} />
                 </TouchableOpacity>
               )}
+              {activeTab === "search" && item.id !== user?.id && (
+                <TouchableOpacity
+                  style={[s.followBtn, item.is_following && s.followBtnDone]}
+                  onPress={() => handleToggleFollow(item)}
+                >
+                  <Ionicons
+                    name={item.is_following ? "checkmark" : "person-add-outline"}
+                    size={16}
+                    color="#fff"
+                  />
+                  <Text style={s.followBtnText}>{item.is_following ? "Following" : "Follow"}</Text>
+                </TouchableOpacity>
+              )}
             </View>
           )}
         />
       )}
 
-      {/* Challenge Vibe Prompt Modal */}
-      <Modal
-        visible={selectedFriend !== null}
-        transparent
-        animationType="slide"
-        onRequestClose={() => setSelectedFriend(null)}
-      >
-        <View style={s.modalOverlay}>
-          <View style={s.modalContent}>
-            <View style={s.modalHeader}>
-              <Text style={s.modalTitle}>{t("custom_battle_title")}</Text>
-              <TouchableOpacity onPress={() => setSelectedFriend(null)} hitSlop={8}>
-                <Ionicons name="close" size={24} color={colors.text} />
-              </TouchableOpacity>
-            </View>
-
-            <Text style={s.modalSub}>
-              @{selectedFriend?.username} kullanıcısına meydan oku!
-            </Text>
-
-            <TextInput
-              style={s.input}
-              placeholder={t("enter_custom_prompt")}
-              placeholderTextColor={colors.textMuted}
-              value={customPrompt}
-              onChangeText={setCustomPrompt}
-              maxLength={100}
-            />
-
-            <TouchableOpacity
-              style={[s.sendBtn, !customPrompt.trim() && { opacity: 0.5 }]}
-              onPress={handleChallenge}
-              disabled={!customPrompt.trim() || sendingChallenge}
-            >
-              {sendingChallenge ? (
-                <ActivityIndicator color="#fff" />
-              ) : (
-                <Text style={s.sendBtnText}>{t("send_request")}</Text>
-              )}
-            </TouchableOpacity>
-          </View>
-        </View>
-      </Modal>
     </View>
   );
 }
@@ -307,6 +278,24 @@ const getStyles = (colors: any) => StyleSheet.create({
   },
   tabTextActive: {
     color: colors.primary,
+  },
+  searchBox: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 8,
+    margin: 16,
+    marginBottom: 4,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    borderRadius: 14,
+    backgroundColor: colors.card,
+    borderWidth: 1,
+    borderColor: colors.border,
+  },
+  searchInput: {
+    flex: 1,
+    color: colors.text,
+    fontWeight: "600",
   },
   row: {
     flexDirection: "row",
@@ -360,6 +349,25 @@ const getStyles = (colors: any) => StyleSheet.create({
     backgroundColor: colors.surface,
     borderWidth: 1,
     borderColor: colors.border,
+  },
+  followBtn: {
+    minWidth: 98,
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 6,
+    backgroundColor: colors.primary,
+    paddingHorizontal: 12,
+    paddingVertical: 9,
+    borderRadius: 18,
+  },
+  followBtnDone: {
+    backgroundColor: colors.success,
+  },
+  followBtnText: {
+    color: "#fff",
+    fontWeight: "800",
+    fontSize: 12,
   },
   empty: {
     alignItems: "center",

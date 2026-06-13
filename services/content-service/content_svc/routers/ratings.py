@@ -7,11 +7,33 @@ from content_svc.models.vibe import Vibe
 from content_svc.schemas.rating import RatingCreate, RatingOut
 from content_svc.core.auth import get_current_user_id
 from content_svc.core.points import recalculate_post_points
-from content_svc.core.services import award_xp, notify_post_interaction
+from content_svc.core.rewards import is_rewardable_post
+from content_svc.core.services import award_xp
 from content_svc.core.economy import rating_received_xp, RATING_GIVEN_XP
 from datetime import datetime, timezone
+import logging
 
+import httpx
+
+from content_svc.config import LEAGUE_SERVICE_URL
+
+logger = logging.getLogger("vibe.content")
 router = APIRouter(prefix="/ratings", tags=["ratings"])
+
+
+def _rater_in_matchup(user_id: str, post_id: str) -> bool:
+    """Ask league-service whether this post belongs to a battle the rater is in."""
+    try:
+        r = httpx.get(
+            f"{LEAGUE_SERVICE_URL}/internal/matchups/involves",
+            params={"user_id": user_id, "post_id": post_id},
+            timeout=3.0,
+        )
+        if r.status_code == 200:
+            return bool(r.json().get("involved"))
+    except Exception as exc:
+        logger.warning("matchup involvement check failed: %s", exc)
+    return False
 
 
 @router.post("", response_model=RatingOut, status_code=201)
@@ -28,8 +50,10 @@ def rate_post(
     if post.user_id == current_user_id:
         raise HTTPException(status_code=400, detail="Cannot rate your own post")
 
-    # NOTE: matchup opponent check requires querying league-service.
-    # TODO: validate via HTTP call to LEAGUE_SERVICE_URL to check if rater is in a matchup against post author.
+    # Players cannot rate any post of a battle THEY are fighting in (their own
+    # side is blocked above; this blocks downvoting the opponent too).
+    if _rater_in_matchup(current_user_id, body.post_id):
+        raise HTTPException(status_code=403, detail="Kendi karşılaşmandaki postlara oy veremezsin")
 
     vibe = db.query(Vibe).filter(Vibe.id == post.vibe_id).first()
     if vibe:
@@ -62,27 +86,32 @@ def rate_post(
     # rater earns a small XP for participating (anti-spam small). Both run in
     # the background so the rater's request returns immediately, and both flow
     # through user-service's achievement evaluation.
-    background_tasks.add_task(
-        award_xp, owner_id, rating_received_xp(body.score), "rating_received"
-    )
-    background_tasks.add_task(
-        award_xp, current_user_id, RATING_GIVEN_XP, "rating_given"
-    )
-    # And let the owner know their outfit was rated.
-    background_tasks.add_task(
-        notify_post_interaction, current_user_id, owner_id, body.post_id, "rating"
-    )
+    if is_rewardable_post(db, post):
+        background_tasks.add_task(
+            award_xp, owner_id, rating_received_xp(body.score), "rating_received"
+        )
+        background_tasks.add_task(
+            award_xp, current_user_id, RATING_GIVEN_XP, "rating_given"
+        )
+    # Ratings are fully anonymous: no notification is ever sent about who
+    # rated (or that a specific rating happened) — only the rater knows.
 
     return rating
 
 
-@router.get("/post/{post_id}", response_model=list[RatingOut])
+@router.get("/post/{post_id}")
 def get_post_ratings(post_id: str, current_user_id: str = Depends(get_current_user_id), db: Session = Depends(get_db)):
+    """Aggregate-only rating stats. Rater identities are NEVER exposed —
+    not even to the post author or an admin."""
     post = db.query(Post).filter(Post.id == post_id).first()
     if not post:
         raise HTTPException(status_code=404, detail="Post not found")
-    if post.user_id != current_user_id:
-        # NOTE: admin check requires querying user-service.
-        # TODO: verify admin role via JWT claims or USER_SERVICE_URL call.
-        raise HTTPException(status_code=403, detail="Only the post author can see individual ratings")
-    return db.query(Rating).filter(Rating.post_id == post_id).all()
+    histogram = {str(score): 0 for score in range(1, 6)}
+    for (score,) in db.query(Rating.score).filter(Rating.post_id == post_id).all():
+        histogram[str(int(score))] = histogram.get(str(int(score)), 0) + 1
+    return {
+        "post_id": post_id,
+        "avg_rating": post.avg_rating,
+        "rating_count": int(post.rating_count),
+        "histogram": histogram,
+    }

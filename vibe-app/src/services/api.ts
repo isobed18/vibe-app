@@ -65,6 +65,7 @@ export const vibesApi = {
     description: string;
     start_at: string;
     end_at: string;
+    kind?: "weekly" | "custom";
   }) => api.post("/vibes", data),
 };
 
@@ -93,7 +94,7 @@ export const postsApi = {
   mine: () => api.get("/posts/mine"),
   get: (id: string) => api.get(`/posts/${id}`),
   create: (formData: FormData) =>
-    api.post("/posts", formData, { headers: { "Content-Type": "multipart/form-data" } }),
+    api.post("/posts", formData),
   toggleVisibility: (id: string, visibility: string) =>
     api.patch(`/posts/${id}/visibility`, null, { params: { visibility } }),
   delete: (id: string) => api.delete(`/posts/${id}`),
@@ -111,15 +112,26 @@ export const swipeApi = {
     api.get("/swipe/feed", { params: { limit, category } }),
   swipe: (item_id: string, action: string) =>
     api.post("/swipe/", { item_id, action }),
+  saved: () => api.get("/swipe/saved"),
+  unsave: (item_id: string) => api.delete(`/swipe/saved/${item_id}`),
   stats: () => api.get("/swipe/stats"),
   seed: (count = 20) => api.post("/swipe/seed", null, { params: { count } }),
+};
+
+export type CatalogItemRef = {
+  item_id: string;
+  image_url?: string | null;
+  category?: string | null;
+  name?: string | null;
 };
 
 // Wardrobe
 export const wardrobeApi = {
   list: () => api.get("/users/wardrobe/items"),
   addItem: (formData: FormData) =>
-    api.post("/users/wardrobe/items", formData, { headers: { "Content-Type": "multipart/form-data" }, timeout: 150000 }),
+    api.post("/users/wardrobe/items", formData, { timeout: 150000 }),
+  segmentPreview: (formData: FormData) =>
+    api.post("/ai/wardrobe/segment-preview", formData, { timeout: 90000 }),
   updateItem: (id: string, data: { name?: string; label?: string }) =>
     api.patch(`/users/wardrobe/items/${id}`, data),
   deleteItem: (id: string) => api.delete(`/users/wardrobe/items/${id}`),
@@ -130,16 +142,23 @@ export const wardrobeApi = {
     api.get("/ai/wardrobe/suggest/style", { params: { target_style, top_k }, timeout: 90000 }),
   complete: (item_id: string, top_k_per_style = 2) =>
     api.get("/ai/wardrobe/complete", { params: { item_id, top_k_per_style }, timeout: 45000 }),
-  recommendOutfits: (top_k = 5, item_id?: string, target_style?: string) =>
+  recommendOutfits: (top_k = 5, item_ids?: string[], target_style?: string) =>
     api.get("/ai/wardrobe/recommend", {
-      params: { top_k, ...(item_id ? { item_id } : {}), ...(target_style ? { target_style } : {}) },
+      params: {
+        top_k,
+        ...(item_ids?.length ? { item_ids: item_ids.join(",") } : {}),
+        ...(target_style ? { target_style } : {}),
+      },
       timeout: 90000,
     }),
-  completeLook: (item_id: string, top_k = 5) =>
-    api.get("/ai/wardrobe/recommend/complete", { params: { item_id, top_k }, timeout: 90000 }),
-  recommendFromPolyvore: (item_ids: string[], target_category = "", top_k = 8) =>
+  completeLook: (item_ids: string[], top_k = 8) =>
+    api.get("/ai/wardrobe/recommend/complete", {
+      params: { item_ids: item_ids.join(","), top_k },
+      timeout: 90000,
+    }),
+  recommendFromPolyvore: (item_ids: string[], target_category = "", top_k = 8, top_k_per_category = 3) =>
     api.get("/ai/wardrobe/recommend/polyvore", {
-      params: { item_ids: item_ids.join(","), target_category, top_k },
+      params: { item_ids: item_ids.join(","), target_category, top_k, top_k_per_category },
       timeout: 90000,
     }),
   fillSlot: (slot: string, seedIds: string[], source: "wardrobe" | "polyvore" = "wardrobe", top_k = 8) =>
@@ -147,10 +166,10 @@ export const wardrobeApi = {
       params: { slot, seed: seedIds.join(","), source, top_k },
       timeout: 90000,
     }),
-  scoreOutfit: (item_ids: string[]) =>
-    api.post("/ai/wardrobe/score", { item_ids }, { timeout: 90000 }),
-  saveOutfit: (item_ids: string[], name?: string) =>
-    api.post("/ai/wardrobe/outfits", { item_ids, name }, { timeout: 90000 }),
+  scoreOutfit: (item_ids: string[], catalog_items: CatalogItemRef[] = []) =>
+    api.post("/ai/wardrobe/score", { item_ids, catalog_items }, { timeout: 90000 }),
+  saveOutfit: (item_ids: string[], name?: string, catalog_items: CatalogItemRef[] = []) =>
+    api.post("/ai/wardrobe/outfits", { item_ids, name, catalog_items }, { timeout: 90000 }),
   listOutfits: () => api.get("/ai/wardrobe/outfits"),
   deleteOutfit: (id: string) => api.delete(`/ai/wardrobe/outfits/${id}`),
   react: (outfit_hash: string, reaction: "saved" | "rejected", item_ids: string, style?: string, combined_score?: number) =>
@@ -181,6 +200,7 @@ export const commentsApi = {
 export const followsApi = {
   follow: (userId: string) => api.post(`/follows/${userId}`),
   unfollow: (userId: string) => api.delete(`/follows/${userId}`),
+  search: (q: string, limit = 20) => api.get("/users/search", { params: { q, limit } }),
   followers: (userId: string, params?: { skip?: number; limit?: number }) =>
     api.get(`/users/${userId}/followers`, { params }),
   following: (userId: string, params?: { skip?: number; limit?: number }) =>
@@ -195,7 +215,9 @@ export const battlesApi = {
   rankedStatus: (vibeId?: string) => api.get(`/battles/ranked/status${vibeId ? `?vibe_id=${vibeId}` : ""}`),
   rankedEnter: (vibeId: string, postId: string) => api.post("/battles/ranked/enter", { vibe_id: vibeId, post_id: postId }),
   get: (id: string) => api.get(`/battles/${id}`),
-  challenge: (opponentId: string, vibeId: string) => api.post("/battles/custom/challenge", { opponent_id: opponentId, vibe_id: vibeId }),
+  approve: (id: string) => api.post(`/battles/${id}/approve`),
+  decline: (id: string) => api.post(`/battles/${id}/decline`),
+  challenge: (opponentId: string, vibeId?: string | null) => api.post("/battles/custom/challenge", { opponent_id: opponentId, vibe_id: vibeId ?? null }),
 };
 
 // Seasons

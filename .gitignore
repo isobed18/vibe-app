@@ -342,6 +342,7 @@ envs/ai/.venv/
 *.m3u8
 *.ts
 !vibe-app/src/utils/xpUtils.ts
+!vibe-app/src/utils/sounds.ts
 *.mp4
 raw-videos/
 hls-videos/

@@ -18,9 +18,10 @@ class SeasonStatus(str, enum.Enum):
 
 
 class MatchupStatus(str, enum.Enum):
-    pending = "pending"
-    active = "active"
+    pending = "pending"     # matched, waiting for BOTH players' approval
+    active = "active"       # both approved -> public, voting open
     resolved = "resolved"
+    declined = "declined"   # one side refused — penalty applied to them
 
 
 class Season(Base):
@@ -95,6 +96,10 @@ class Matchup(Base):
     opponent_post_id = Column(String, nullable=True)
     # Battle lifecycle
     status = Column(Enum(MatchupStatus), default=MatchupStatus.pending, nullable=False)
+    # Dual-approval: a VS goes public only after BOTH sides consent. Until then
+    # neither player can see the other's video and both may replace their own.
+    challenger_approved = Column(Boolean, default=False, nullable=False)
+    opponent_approved = Column(Boolean, default=False, nullable=False)
     created_at = Column(DateTime(timezone=True), server_default=func.now())
     resolved_at = Column(DateTime(timezone=True), nullable=True)
 
