@@ -14,12 +14,8 @@ behind a single Nginx API Gateway, with a React Native / Expo mobile client.
 
 ---
 
-## 📸 Screenshots & Demo Videos
+## 📸 Screenshots
 
-> **NOTE (for the team):** drop captures into `docs/screenshots/` and short clips
-> into `docs/videos/` using the file names below. Every placeholder maps to a real
-> screen/flow in the app. See [`docs/SCREENSHOT_GUIDE.md`](docs/SCREENSHOT_GUIDE.md)
-> for exactly what to capture for each slot (and which slots feed the final report).
 
 ### Core product loop
 
@@ -38,14 +34,6 @@ behind a single Nginx API Gateway, with a React Native / Expo mobile client.
 | Rank panel (MMR) | Grafana metrics (4 services) | Style swipe | Wardrobe AI metadata |
 |---|---|---|---|
 | ![Rank](docs/screenshots/report_6_7_rank_panel.jpeg) | ![Grafana](docs/screenshots/report_6_12_grafana.png) | ![Swipe](docs/screenshots/report_6_11_swipe.jpeg) | ![Wardrobe AI](docs/screenshots/report_6_5_wardrobe_ai.jpeg) |
-
-### Walkthrough videos (short clips, 10–25 s each)
-
-- 🎬 **End-to-end demo** — `docs/videos/demo_full.mp4`
-- 🎬 **Instant-feedback montage** (post → XP → badge, like burst, star burst, win/defeat, streak flame) — `docs/videos/instant_feedback.mp4`
-- 🎬 **Ranked match-found → VS intro animation** — `docs/videos/ranked_match_found.mp4`
-- 🎬 **Wardrobe upload → AI annotation → outfit recommendation** — `docs/videos/wardrobe_ai.mp4`
-- 🎬 **Style swipe deck** (swipe right/left/down-to-save) — `docs/videos/swipe.mp4`
 
 ---
 
@@ -170,7 +158,7 @@ Supporting details:
   and comments notify the owner (in-app + push) off the request path so they never
   add latency. You also **cannot rate a battle you are in** (either side).
 
-🎬 See `docs/videos/instant_feedback.mp4` and the screenshots in the gallery above.
+See the instant-feedback screenshots in the gallery above.
 
 ---
 
@@ -285,7 +273,7 @@ scripts/             # Host ML helper (ml_backend.py), Polyvore ingest, demo see
 pipeline/            # AI training/inference pipeline (vibe-check + model training; runtime dep)
 models/              # Trained model weights (Git LFS)
 infra/               # Observability (Prometheus + Grafana) config
-docs/                # Architecture notes, the final report, screenshots & videos
+docs/                # Architecture notes, the final report, and screenshots
 tests/               # pytest suites (unit + Docker integration)
 docker-compose.yml   # Full local stack
 docker-compose.scale.yml  # AI-service horizontal scale override
