@@ -162,9 +162,10 @@ Supporting details:
 - **Haptics:** every celebration pairs with an `expo-haptics` impact/notification.
 - **Dedupe:** the same moment reported twice (e.g. badge unlock from both the post
   response and a live notification) is collapsed within a 15 s window.
-- **Notifications are Instagram-style:** likes aggregate into a single growing
-  notification ("X and 67 others liked your post"); ratings are **fully anonymous**
-  — no one, not even the post owner, can see who rated.
+- **Ratings are fully anonymous:** no one — not even the post owner — can see who
+  rated, and **no rating notification is ever sent** (the rater alone knows). Likes
+  and comments notify the owner (in-app + push) off the request path so they never
+  add latency. You also **cannot rate a battle you are in** (either side).
 
 🎬 See `docs/videos/instant_feedback.mp4` and the screenshots in the gallery above.
 
