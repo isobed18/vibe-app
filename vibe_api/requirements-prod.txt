@@ -1,3 +1,0 @@
-# Install this on top of requirements.txt when deploying with PostgreSQL
-# pip install -r requirements.txt -r requirements-prod.txt
-psycopg2-binary==2.9.9
