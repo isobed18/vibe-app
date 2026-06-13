@@ -1,5 +1,288 @@
 # HANDOFF.md
 
+## Final Report Section 6 Revision 2026-06-13
+
+### Current State
+- **Focus**: Revised Section 6 of the CENG-442 final report into clean submission-ready project validation language.
+- **Output folder**: `C:\Users\Yusuf\Desktop\projerapor`
+- **Current artifact**: `final_report.docx`
+- **Backup artifacts**: `final_report_before_section6_clean.docx`, `final_report_section6_clean.docx`
+
+### Completed
+- Reworked Section 6: Demo Screenshots / Test Results.
+- Removed all meta-report language about presentation cancellation, screenshot placement instructions, placeholder rules, and internal workflow notes.
+- Replaced the section with submission-ready content covering:
+  - demonstrated application screens,
+  - end-to-end functional validation,
+  - microservice integration evidence,
+  - AI and wardrobe validation,
+  - concise test result summary.
+- Reduced CI/lint-heavy wording and emphasized product-level and integration-level verification.
+- QA checked the revised DOCX for local paths, branch names, commit references, placeholder wording, and presentation-cancellation wording; none were found.
+- Successfully overwrote `final_report.docx` after the user closed the file.
+
+### Next Steps
+- Yusuf reviews Section 6 in `final_report.docx`.
+- Continue with Section 7: Conclusion and Future Work.
+
+## Final Report Section 7 + Cleanup 2026-06-13
+
+### Current State
+- **Focus**: Added the final Conclusion and Future Work section to the CENG-442 report.
+- **Output folder**: `C:\Users\Yusuf\Desktop\projerapor`
+- **Current artifact**: `final_report.docx`
+
+### Completed
+- Deleted temporary DOCX copies from the report folder:
+  - section 6 revised/clean copies,
+  - section 6 backup/retry copies.
+- Deleted unused Section 6 generated placeholder/test/CI images from the assets folder.
+- Added Section 7: Conclusion and Future Work:
+  - final implementation conclusion,
+  - main achievements,
+  - lessons learned,
+  - current limitations,
+  - future work,
+  - final statement.
+- Generated and inserted one Section 7 visual:
+  - `assets/section7_future_roadmap.png`
+- QA checked `final_report.docx` for local paths, branch names, commit references, placeholder wording, and presentation-cancellation wording; none were found.
+
+### Next Steps
+- Yusuf reviews Section 7 in `final_report.docx`.
+- Continue with final polishing pass, table of contents/title formatting, screenshot insertion, or PDF export when requested.
+
+## Final Report Review Pass 2026-06-13
+
+### Current State
+- **Focus**: Reviewed `C:\Users\Yusuf\Desktop\projerapor\final_report.docx` for submission-readiness issues.
+- **Mode**: Review only; no report edits were applied in this pass.
+
+### Completed
+- Checked required instructor sections against `taslak.pdf`; all required sections 1-7 exist.
+- Extracted and inspected headings, tables, captions, and suspicious terms.
+- Deleted the temporary `_review_extract.txt` used for local inspection.
+
+### Findings To Fix Next
+- Remove stale draft lines:
+  - `Draft scope: Section 1 only. Later sections will be added after review.`
+  - `End of Section 1 draft`
+- Rephrase the meta sentence about final evaluation being based on the report; it sounds like internal grading context rather than project content.
+- Update Section 1's Section 6 summary because it still says `CI evidence`, while Section 6 was intentionally simplified.
+- Fix apostrophe encoding artifacts such as `user?s`, `decliner?s`, `domain?s`, and `users?`.
+- Add team information to the cover/title area if required by the course template.
+- Make figure numbering consistent: current report mixes global numbering (`Figure 1`, `Figure 10`) with section-based numbering (`Figure 6.1`, `Figure 7.1`).
+- If screenshots are not inserted later, Section 6 figure captions may look empty; they should either be followed by real screenshots or removed.
+
+### Next Steps
+- Apply the critical cleanup edits above before PDF export.
+
+## Final Report Cover/TOC Cleanup 2026-06-13
+
+### Current State
+- **Focus**: Applied final report cleanup edits requested by Yusuf.
+- **Current artifact**: `C:\Users\Yusuf\Desktop\projerapor\final_report.docx`
+
+### Completed
+- Added a clean cover page with:
+  - course name,
+  - report title,
+  - centered blank logo area for the Gazi University logo,
+  - department/term,
+  - team member names and numbers,
+  - instructor name.
+- Added a general Table of Contents page before Section 1.
+- Removed stale draft lines:
+  - `Draft scope: Section 1 only...`
+  - `End of Section 1 draft`
+- Rephrased the report-evaluation meta sentence into neutral project documentation language.
+- Updated the Section 6 summary line to remove CI-heavy wording.
+- Fixed apostrophe artifacts such as `user?s`, `decliner?s`, `domain?s`, and `users?`.
+- Normalized figure numbering to section-based captions:
+  - `Figure 1.1`, `Figure 2.1`, `Figure 2.2`, ..., `Figure 7.1`.
+- Deleted temporary backup files and the unused written logo placeholder asset.
+
+### Verification
+- QA checked for draft/meta/internal terms: no `Draft scope`, `End of Section 1 draft`, `final evaluation`, `CI evidence`, `placeholder`, `replace this`, local paths, branch names, commit references, or Codex references remain in the DOCX text.
+- Confirmed `final_report.docx` contains 20 tables and 12 images.
+
+### Next Steps
+- Yusuf inserts the official Gazi University logo into the blank centered cover area.
+- Yusuf inserts real mobile screenshots under the Section 6 figure captions.
+- Final pass can then export to PDF.
+
+## Final Report Visual Recreation Guide 2026-06-13
+
+### Current State
+- **Focus**: Created a standalone guide explaining every visual used or expected in the final report.
+- **Artifact**: `C:\Users\Yusuf\Desktop\projerapor\visual_recreation_guide.md`
+
+### Completed
+- Documented the global visual language for the report:
+  - warm off-white background,
+  - restrained accent palette,
+  - academic diagram style,
+  - terms that must remain consistent.
+- Added per-visual recreation guidance for:
+  - cover logo space,
+  - Figure 1.1 product loop,
+  - Figure 2.1 final architecture,
+  - Figure 2.2 deployment/storage view,
+  - Figure 3.1 responsibility map,
+  - Figure 3.2 API/data surface,
+  - Figure 4.1 communication types,
+  - Figure 4.2 battle post lifecycle,
+  - Figure 4.3 wardrobe AI callback flow,
+  - Figure 5.1 challenge/solution map,
+  - Figure 5.2 risk/mitigation matrix,
+  - Section 6 screenshot targets,
+  - Figure 7.1 future roadmap.
+- Each visual section includes:
+  - what the visual is meant to communicate,
+  - main structure/layout,
+  - recreation prompt,
+  - mistakes to avoid.
+
+### Next Steps
+- Yusuf can use `visual_recreation_guide.md` with another design/image tool to recreate or improve report visuals.
+
+## Visual Guide API Surface Expansion 2026-06-13
+
+### Current State
+- **Focus**: Expanded the Figure 3.2 Service API and Data Surface instructions.
+- **Artifact**: `C:\Users\Yusuf\Desktop\projerapor\visual_recreation_guide.md`
+
+### Completed
+- Added detailed representative public/internal API route lists for:
+  - User Service,
+  - Content Service,
+  - League Service,
+  - AI Service.
+- Added owned-state lists for each service.
+- Added a shorter visual-friendly version so the actual diagram can avoid tiny unreadable endpoint text.
+- Updated the recreation prompt for Figure 3.2 to include concrete endpoint examples.
+
+### Next Steps
+- Use the shortened endpoint version when generating the actual Figure 3.2 visual unless the target canvas is large enough for the detailed list.
+
+## Visual Guide Figure 4.3 Expansion 2026-06-13
+
+### Current State
+- **Focus**: Expanded Figure 4.3 Wardrobe AI Callback Flow instructions to make diagram generation less ambiguous.
+- **Artifact**: `C:\Users\Yusuf\Desktop\projerapor\visual_recreation_guide.md`
+
+### Completed
+- Rewrote Figure 4.3 guidance as a strict horizontal swimlane sequence diagram.
+- Defined exactly five lanes:
+  - Mobile App,
+  - User Service,
+  - MinIO Object Storage,
+  - AI Service,
+  - Host ML Helper.
+- Added mandatory numbered steps 1-10:
+  - upload image,
+  - store original,
+  - create pending item,
+  - trigger AI,
+  - fetch context,
+  - read media,
+  - run models,
+  - return metadata,
+  - AI callback,
+  - mark ready.
+- Added exact short labels for arrows, ownership notes, original/processed media distinction, and an ASCII layout sketch.
+- Updated the generation prompt and mistakes-to-avoid list.
+
+### Next Steps
+- Use the Figure 4.3 strict prompt when regenerating that visual; do not let the image model turn it into a loose flowchart.
+
+## Final Report Rebuild Section-by-Section 2026-06-13
+
+### Current State
+- **Focus**: Rebuilding the CENG-442 final report section by section because grading now depends on report completeness rather than live presentation.
+- **Output folder**: `C:\Users\Yusuf\Desktop\projerapor`
+- **Current artifact**: `final_report.docx` contains the title block and Section 1 only.
+
+### Completed
+- Read the instructor template `taslak.pdf` and confirmed the required report sections.
+- Reviewed the previous `sonreport.pdf` introduction and the copied technical reports under `teknikraporlar`.
+- Created `final_report.docx` with a detailed English Section 1:
+  - project overview,
+  - proposal recap,
+  - implemented product scope table,
+  - proposal vs final implementation comparison,
+  - microservice suitability explanation,
+  - key report terms,
+  - remaining report structure.
+- Generated and inserted a clean product-loop visual under `assets/introduction_product_loop.png`.
+- Added Section 2: Final System Architecture:
+  - architecture overview,
+  - architectural layers,
+  - deployment topology,
+  - gateway design,
+  - data ownership and storage strategy,
+  - changes from proposal,
+  - scalability and failure isolation,
+  - architecture summary.
+- Generated and inserted two Section 2 visuals:
+  - `assets/section2_final_architecture.png`
+  - `assets/section2_deployment_storage.png`
+- Added Section 3: Microservice Descriptions:
+  - service overview table,
+  - User Service,
+  - Content Service,
+  - League Service,
+  - AI Service,
+  - Gateway as supporting component,
+  - service contracts and boundary rules,
+  - microservice summary.
+- Generated and inserted two Section 3 visuals:
+  - `assets/section3_service_responsibility_map.png`
+  - `assets/section3_service_api_data_surface.png`
+- Added Section 4: Inter-Service Communication:
+  - communication principles,
+  - communication contract matrix,
+  - post upload / ranked queue / battle post-linking,
+  - wardrobe upload and AI callback flow,
+  - feed hydration and social interaction,
+  - custom challenge and decline communication,
+  - WebSocket communication,
+  - reliability and failure handling.
+- Generated and inserted three Section 4 visuals:
+  - `assets/section4_communication_matrix.png`
+  - `assets/section4_battle_post_linking_flow.png`
+  - `assets/section4_wardrobe_ai_callback_flow.png`
+- Added Section 5: Challenges and Solutions:
+  - real microservice boundaries,
+  - battle state consistency,
+  - gateway routing/security/WebSockets,
+  - heavy AI runtime and local GPU constraints,
+  - wardrobe original/processed media handling,
+  - SQLite concurrency and demo portability,
+  - feed hydration/ranking/repetition,
+  - observability, health checks, and CI reliability,
+  - summary table and lessons learned.
+- Generated and inserted two Section 5 visuals:
+  - `assets/section5_challenges_solution_map.png`
+  - `assets/section5_risk_mitigation_matrix.png`
+- Added Section 6: Demo Screenshots / Test Results:
+  - screenshot placeholder plan,
+  - automated test coverage,
+  - CI and local verification pipeline,
+  - manual demo checklist,
+  - evidence summary,
+  - section summary.
+- Generated and inserted three Section 6 visuals:
+  - `assets/section6_demo_screenshot_placeholders.png`
+  - `assets/section6_test_evidence_map.png`
+  - `assets/section6_ci_pipeline.png`
+- QA checked the DOCX for forbidden implementation metadata such as local paths, branch names, and commit references.
+
+### Next Steps
+- Yusuf reviews Sections 1 through 6 in Word.
+- Replace Section 6 placeholders with real mobile/terminal screenshots before final PDF export.
+- Continue with Section 7: Conclusion and Future Work.
+
 ## Battle, Wardrobe, Feed Demo Fixes 2026-06-12
 
 ### Current State

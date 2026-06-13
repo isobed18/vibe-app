@@ -3,13 +3,14 @@ import {
   View, Text, FlatList, StyleSheet, Dimensions,
   ActivityIndicator, TouchableOpacity, RefreshControl,
   TextInput, KeyboardAvoidingView, Platform, Modal, ScrollView,
-  Animated,
+  Animated, Image,
 } from "react-native";
 import { useVideoPlayer, VideoView } from "expo-video";
 import { postsApi, ratingsApi, vibesApi, likesApi, commentsApi, battlesApi, followsApi } from "../../src/services/api";
 import { colorWithAlpha, normalizeMediaUrl } from "../../src/constants/config";
 import { Ionicons } from "@expo/vector-icons";
 import { useFocusEffect, useRouter } from "expo-router";
+import { useIsFocused } from "@react-navigation/native";
 import { useAuth } from "../../src/context/AuthContext";
 import { useNotifications } from "../../src/context/NotificationsContext";
 import { useSettings } from "../../src/context/SettingsContext";
@@ -18,13 +19,14 @@ import * as Haptics from "expo-haptics";
 import { RankAvatar } from "../../src/components/RankAvatar";
 import { useCelebration } from "../../src/context/CelebrationContext";
 
-const { height: SCREEN_HEIGHT } = Dimensions.get("window");
+const { height: SCREEN_HEIGHT, width: SCREEN_WIDTH } = Dimensions.get("window");
 
 const makeFeedSeed = () => `${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
 
 type Post = {
   id: string;
   username: string;
+  avatar_url?: string | null;
   vibe_prompt: string | null;
   vibe_emoji: string | null;
   video_url: string;
@@ -44,38 +46,46 @@ type Comment = {
   id: string;
   user_id: string;
   username: string;
+  avatar_url?: string | null;
   text: string;
   created_at: string;
 };
 
-function AutoVideo({ uri }: { uri: string }) {
+function AutoVideo({ uri, showSoundBtn = true }: { uri: string; showSoundBtn?: boolean }) {
   const { colors } = useSettings();
   const pc = getStylesPc(colors);
   const [muted, setMuted] = useState(true);
+  const isFocused = useIsFocused();
   const player = useVideoPlayer(uri, (p) => {
     p.loop = true;
     p.muted = true;
   });
 
   useEffect(() => {
-    player.play();
-  }, [player]);
+    if (isFocused) {
+      player.play();
+    } else {
+      player.pause();
+    }
+  }, [player, isFocused]);
 
   useEffect(() => {
-    player.muted = muted;
-  }, [muted, player]);
+    player.muted = muted || !isFocused;
+  }, [muted, player, isFocused]);
 
   return (
-    <View style={pc.video}>
+    <View style={{ flex: 1, width: "100%", height: "100%", position: "relative", overflow: "hidden" }}>
       <VideoView
         player={player}
-        style={pc.video}
+        style={{ width: "100%", height: "100%", overflow: "hidden" }}
         contentFit="cover"
         nativeControls={false}
       />
-      <TouchableOpacity style={pc.soundBtn} onPress={() => setMuted((m) => !m)} hitSlop={8}>
-        <Ionicons name={muted ? "volume-mute" : "volume-high"} size={18} color="#fff" />
-      </TouchableOpacity>
+      {showSoundBtn && (
+        <TouchableOpacity style={pc.soundBtn} onPress={() => setMuted((m) => !m)} hitSlop={8}>
+          <Ionicons name={(muted || !isFocused) ? "volume-mute" : "volume-high"} size={18} color="#fff" />
+        </TouchableOpacity>
+      )}
     </View>
   );
 }
@@ -93,6 +103,10 @@ function StarRating({
   const { celebrate } = useCelebration();
   const [selected, setSelected] = useState(current);
   const [submitting, setSubmitting] = useState(false);
+
+  useEffect(() => {
+    setSelected(current);
+  }, [current]);
 
   const rate = async (score: number) => {
     if (selected !== null || submitting) return;
@@ -213,7 +227,11 @@ function CommentSheet({
             {comments.map((c) => (
               <View key={c.id} style={cm.commentRow}>
                 <View style={cm.commentAvatar}>
-                  <Text style={cm.commentAvatarText}>{c.username[0]?.toUpperCase()}</Text>
+                  {c.avatar_url ? (
+                    <Image source={{ uri: normalizeMediaUrl(c.avatar_url) ?? c.avatar_url }} style={{ width: "100%", height: "100%", borderRadius: 15 }} />
+                  ) : (
+                    <Text style={cm.commentAvatarText}>{c.username[0]?.toUpperCase()}</Text>
+                  )}
                 </View>
                 <View style={{ flex: 1 }}>
                   <Text style={cm.commentUsername}>@{c.username}</Text>
@@ -444,7 +462,11 @@ function PostCard({
       <View style={pc.overlay}>
         <View style={pc.userRow}>
           <View style={pc.avatar}>
-            <Text style={pc.avatarText}>{post.username[0].toUpperCase()}</Text>
+            {post.avatar_url ? (
+              <Image source={{ uri: normalizeMediaUrl(post.avatar_url) ?? post.avatar_url }} style={{ width: "100%", height: "100%", borderRadius: 18 }} />
+            ) : (
+              <Text style={pc.avatarText}>{post.username[0].toUpperCase()}</Text>
+            )}
           </View>
           <View style={{ flex: 1 }}>
             <Text style={pc.username}>@{post.username}</Text>
@@ -494,9 +516,12 @@ function PostCard({
               <StarRating postId={post.id} current={null} onRated={handleRated} />
             </>
           ) : (
-            <Text style={{ color: colors.star, fontSize: 14, fontWeight: "600" }}>
-              You rated {userRating} ★
-            </Text>
+            <>
+              <StarRating postId={post.id} current={Math.round(avgRating)} onRated={() => {}} />
+              <Text style={{ color: colors.textMuted, fontSize: 12, marginTop: 4, textAlign: 'center' }}>
+                Senin puanın: {userRating} ★
+              </Text>
+            </>
           )}
         </View>
       </View>
@@ -559,6 +584,10 @@ function SplitStarRating({
   const { celebrate } = useCelebration();
   const [selected, setSelected] = useState(current);
   const [submitting, setSubmitting] = useState(false);
+
+  useEffect(() => {
+    setSelected(current);
+  }, [current]);
 
   const rate = async (score: number) => {
     if (selected !== null || submitting) return;
@@ -665,7 +694,7 @@ function FeedBattleCard({
         <View style={fbc.videoWrap}>
           {/* Both sides play simultaneously while the card is on screen. */}
           {isVisible ? (
-            <AutoVideo uri={uri} />
+            <AutoVideo uri={uri} showSoundBtn={false} />
           ) : (
             <View style={fbc.videoPlaceholder}>
               <Ionicons name="play-circle-outline" size={40} color="rgba(255,255,255,0.7)" />
@@ -702,7 +731,10 @@ function FeedBattleCard({
           ) : post.user_rating === null ? (
             <SplitStarRating postId={post.id} current={null} onRated={(score) => handleRate(post.id, score)} />
           ) : (
-            <Text style={fbc.ratedText}>Puanın: {post.user_rating} ★</Text>
+            <>
+              <SplitStarRating postId={post.id} current={Math.round(post.avg_rating)} onRated={() => {}} />
+              <Text style={fbc.ratedText}>Puanın: {post.user_rating} ★</Text>
+            </>
           )}
         </View>
       </View>
@@ -756,9 +788,10 @@ function FeedBattleCard({
         >
           <Animated.View
             style={{
+              position: "absolute",
               transform: [
-                { translateX: intro.interpolate({ inputRange: [0, 1, 2], outputRange: [-70, -90, -SCREEN_HEIGHT * 0.105] }) },
-                { translateY: intro.interpolate({ inputRange: [0, 1, 2], outputRange: [0, 0, cardHeight * 0.30] }) },
+                { translateX: intro.interpolate({ inputRange: [0, 1, 2], outputRange: [-120, -120, -SCREEN_WIDTH * 0.25] }) },
+                { translateY: intro.interpolate({ inputRange: [0, 1, 2], outputRange: [0, 0, cardHeight * 0.32] }) },
                 { scale: intro.interpolate({ inputRange: [0, 1, 2], outputRange: [1.45, 1.2, 0.3] }) },
               ],
             }}
@@ -774,7 +807,10 @@ function FeedBattleCard({
           <Animated.View
             style={[
               fbc.introVs,
-              { transform: [{ scale: intro.interpolate({ inputRange: [0, 1, 2], outputRange: [0.3, 1.15, 0.4] }) }] },
+              {
+                position: "absolute",
+                transform: [{ scale: intro.interpolate({ inputRange: [0, 1, 2], outputRange: [0.3, 1.15, 0.4] }) }],
+              },
             ]}
           >
             <LottieView
@@ -786,9 +822,10 @@ function FeedBattleCard({
           </Animated.View>
           <Animated.View
             style={{
+              position: "absolute",
               transform: [
-                { translateX: intro.interpolate({ inputRange: [0, 1, 2], outputRange: [70, 90, SCREEN_HEIGHT * 0.105] }) },
-                { translateY: intro.interpolate({ inputRange: [0, 1, 2], outputRange: [0, 0, cardHeight * 0.30] }) },
+                { translateX: intro.interpolate({ inputRange: [0, 1, 2], outputRange: [120, 120, SCREEN_WIDTH * 0.25] }) },
+                { translateY: intro.interpolate({ inputRange: [0, 1, 2], outputRange: [0, 0, cardHeight * 0.32] }) },
                 { scale: intro.interpolate({ inputRange: [0, 1, 2], outputRange: [1.45, 1.2, 0.3] }) },
               ],
             }}
@@ -856,10 +893,12 @@ const getStylesFbc = (colors: any, cardHeight = SCREEN_HEIGHT) => StyleSheet.cre
     flex: 1,
     borderWidth: 0.5,
     borderColor: "rgba(255,255,255,0.05)",
+    overflow: "hidden",
   },
   videoWrap: {
     flex: 1,
     backgroundColor: "#050505",
+    overflow: "hidden",
   },
   videoPlaceholder: {
     ...StyleSheet.absoluteFillObject,
@@ -958,8 +997,6 @@ const getStylesFbc = (colors: any, cardHeight = SCREEN_HEIGHT) => StyleSheet.cre
     backgroundColor: "rgba(0,0,0,0.68)",
     alignItems: "center",
     justifyContent: "center",
-    flexDirection: "row",
-    gap: 18,
   },
   introAvatar: {
     width: 72,

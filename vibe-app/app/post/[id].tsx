@@ -1,7 +1,8 @@
 import React, { useEffect, useState } from "react";
-import { ActivityIndicator, ScrollView, StyleSheet, Text, TextInput, TouchableOpacity, View } from "react-native";
+import { ActivityIndicator, ScrollView, StyleSheet, Text, TextInput, TouchableOpacity, View, Image } from "react-native";
 import { useLocalSearchParams } from "expo-router";
 import { useVideoPlayer, VideoView } from "expo-video";
+import { useIsFocused } from "@react-navigation/native";
 import { Ionicons } from "@expo/vector-icons";
 import { commentsApi, postsApi } from "../../src/services/api";
 import { COLORS, colorWithAlpha, normalizeMediaUrl } from "../../src/constants/config";
@@ -10,6 +11,7 @@ import { useSettings } from "../../src/context/SettingsContext";
 type Post = {
   id: string;
   username: string;
+  avatar_url?: string | null;
   vibe_prompt: string | null;
   vibe_emoji: string | null;
   video_url: string;
@@ -23,21 +25,31 @@ type Post = {
 type Comment = {
   id: string;
   username: string;
+  avatar_url?: string | null;
   text: string;
   created_at: string;
 };
 
 function VideoPlayer({ uri }: { uri: string }) {
+  const isFocused = useIsFocused();
   const player = useVideoPlayer(uri, (video) => {
     video.loop = true;
     video.muted = false;
   });
 
   useEffect(() => {
-    player.play();
-  }, [player]);
+    if (isFocused) {
+      player.play();
+    } else {
+      player.pause();
+    }
+  }, [player, isFocused]);
 
-  return <VideoView player={player} style={s.video} contentFit="cover" nativeControls />;
+  useEffect(() => {
+    player.muted = !isFocused;
+  }, [player, isFocused]);
+
+  return <VideoView player={player} style={[s.video, { overflow: "hidden" }]} contentFit="cover" nativeControls />;
 }
 
 export default function PostDetailScreen() {
@@ -106,7 +118,11 @@ export default function PostDetailScreen() {
       <View style={s.overlay}>
         <View style={s.userRow}>
           <View style={s.avatar}>
-            <Text style={s.avatarText}>{post.username[0]?.toUpperCase()}</Text>
+            {post.avatar_url ? (
+              <Image source={{ uri: normalizeMediaUrl(post.avatar_url) ?? post.avatar_url }} style={{ width: "100%", height: "100%", borderRadius: 21 }} />
+            ) : (
+              <Text style={s.avatarText}>{post.username[0]?.toUpperCase()}</Text>
+            )}
           </View>
           <View style={{ flex: 1 }}>
             <Text style={s.username}>@{post.username}</Text>
@@ -130,8 +146,17 @@ export default function PostDetailScreen() {
               <Text style={s.commentEmpty}>No comments yet.</Text>
             ) : comments.map((comment) => (
               <View key={comment.id} style={s.commentRow}>
-                <Text style={s.commentUser}>@{comment.username}</Text>
-                <Text style={s.commentText}>{comment.text}</Text>
+                <View style={s.commentAvatar}>
+                  {comment.avatar_url ? (
+                    <Image source={{ uri: normalizeMediaUrl(comment.avatar_url) ?? comment.avatar_url }} style={{ width: "100%", height: "100%", borderRadius: 12 }} />
+                  ) : (
+                    <Text style={s.commentAvatarText}>{comment.username[0]?.toUpperCase()}</Text>
+                  )}
+                </View>
+                <View style={{ flex: 1 }}>
+                  <Text style={s.commentUser}>@{comment.username}</Text>
+                  <Text style={s.commentText}>{comment.text}</Text>
+                </View>
               </View>
             ))}
           </ScrollView>
@@ -196,7 +221,9 @@ const s = StyleSheet.create({
   commentsTitle: { color: "#fff", fontWeight: "900", marginBottom: 8 },
   commentsList: { maxHeight: 130 },
   commentEmpty: { color: "rgba(255,255,255,0.6)", fontSize: 12 },
-  commentRow: { marginBottom: 8 },
+  commentRow: { flexDirection: "row", gap: 10, alignItems: "flex-start", marginBottom: 10 },
+  commentAvatar: { width: 24, height: 24, borderRadius: 12, backgroundColor: COLORS.primary, alignItems: "center", justifyContent: "center" },
+  commentAvatarText: { color: "#fff", fontWeight: "700", fontSize: 10 },
   commentUser: { color: COLORS.primary, fontWeight: "800", fontSize: 12 },
   commentText: { color: "#fff", fontSize: 13, marginTop: 2 },
   commentInputRow: { flexDirection: "row", gap: 8, marginTop: 8, alignItems: "center" },

@@ -171,8 +171,9 @@ export default function ProfileScreen() {
     ]);
   };
 
-  const avgRating = posts.length ? posts.reduce((sum, post) => sum + post.avg_rating, 0) / posts.length : 0;
   const totalRatings = posts.reduce((sum, post) => sum + post.rating_count, 0);
+  const ratingScoreSum = posts.reduce((sum, post) => sum + (post.avg_rating * post.rating_count), 0);
+  const avgRating = totalRatings > 0 ? ratingScoreSum / totalRatings : 0;
   const xp = user ? xp_to_next_level_client(user.xp) : null;
   const tier = user?.rank_tier ?? "iron";
 

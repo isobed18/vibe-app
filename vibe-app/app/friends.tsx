@@ -8,6 +8,7 @@ import {
   ActivityIndicator,
   RefreshControl,
   TextInput,
+  Image,
 } from "react-native";
 import { useLocalSearchParams, useRouter } from "expo-router";
 import { Ionicons } from "@expo/vector-icons";
@@ -15,6 +16,7 @@ import { followsApi } from "../src/services/api";
 import { useAuth } from "../src/context/AuthContext";
 import { useSettings } from "../src/context/SettingsContext";
 import { useToast } from "../src/context/ToastContext";
+import { normalizeMediaUrl } from "../src/constants/config";
 import * as Haptics from "expo-haptics";
 
 type Friend = {
@@ -179,7 +181,11 @@ export default function FriendsScreen() {
           renderItem={({ item }) => (
             <View style={s.row}>
               <View style={s.avatar}>
-                <Text style={s.avatarText}>{item.username[0]?.toUpperCase()}</Text>
+                {item.avatar_url ? (
+                  <Image source={{ uri: normalizeMediaUrl(item.avatar_url) ?? item.avatar_url }} style={{ width: "100%", height: "100%", borderRadius: 22 }} />
+                ) : (
+                  <Text style={s.avatarText}>{item.username[0]?.toUpperCase()}</Text>
+                )}
               </View>
               <View style={{ flex: 1 }}>
                 <Text style={s.username}>@{item.username}</Text>

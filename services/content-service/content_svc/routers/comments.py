@@ -27,6 +27,7 @@ def _build_comment_out(comment: Comment, profiles: Optional[dict] = None) -> Com
         post_id=comment.post_id,
         user_id=comment.user_id,
         username=profile.get("username") or comment.user_id,
+        avatar_url=profile.get("avatar_url"),
         text=comment.text,
         created_at=comment.created_at,
     )

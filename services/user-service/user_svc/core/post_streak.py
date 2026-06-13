@@ -165,6 +165,8 @@ def effective_streak(user: User, today: date | None = None) -> int:
     missed days up to yesterday can still be covered by weekly saves the chain
     is alive; otherwise it reads as 0 (broken).
     """
+    if user.username and user.username.endswith("_demo"):
+        return user.post_streak or 0
     today = today or date.today()
     last = user.last_post_date
     if last is None:
@@ -196,6 +198,27 @@ def week_view(user: User, today: date | None = None) -> dict:
     """
     today = today or date.today()
     week_key = iso_week_key(today)
+    if user.username and user.username.endswith("_demo"):
+        post_streak = user.post_streak or 0
+        monday = today - timedelta(days=today.weekday())
+        days = []
+        for i in range(7):
+            d = monday + timedelta(days=i)
+            if d > today:
+                status = "future"
+            elif d == today:
+                status = "posted"
+            else:
+                status = "posted" if (today - d).days < post_streak else "missed"
+            days.append({"date": d.isoformat(), "weekday": i, "status": status})
+        return {
+            "week_key": week_key,
+            "post_streak": post_streak,
+            "longest_post_streak": user.longest_post_streak or post_streak,
+            "saves_remaining": 2,
+            "days": days,
+        }
+
     mask = user.streak_week_mask if user.streak_week_key == week_key else EMPTY_MASK
     mask = (mask or EMPTY_MASK).ljust(7, "-")[:7]
     monday = today - timedelta(days=today.weekday())

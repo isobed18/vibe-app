@@ -29,6 +29,26 @@ async def save_video(file: UploadFile, subfolder: str = "videos") -> str:
                 raise HTTPException(status_code=413, detail=f"Video exceeds {MAX_VIDEO_SIZE_MB}MB limit")
             f.write(chunk)
 
+    # Enforce maximum 30.0 seconds duration
+    import cv2
+    cap = cv2.VideoCapture(str(dest))
+    if not cap.isOpened():
+        dest.unlink(missing_ok=True)
+        raise HTTPException(status_code=400, detail="Invalid video file format or corrupted video.")
+
+    fps = cap.get(cv2.CAP_PROP_FPS)
+    frame_count = cap.get(cv2.CAP_PROP_FRAME_COUNT)
+    cap.release()
+
+    if fps > 0:
+        duration = frame_count / fps
+        if duration > 30.0:
+            dest.unlink(missing_ok=True)
+            raise HTTPException(status_code=400, detail=f"Video duration cannot exceed 30 seconds. Uploaded duration: {duration:.1f}s")
+    else:
+        dest.unlink(missing_ok=True)
+        raise HTTPException(status_code=400, detail="Could not read video metadata (FPS).")
+
     return f"/uploads/{subfolder}/{filename}"
 
 

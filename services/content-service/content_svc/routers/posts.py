@@ -249,6 +249,25 @@ async def create_post(
       (public / followers / private). Earns XP from engagement, never RP.
     """
     effective_vibe_id = _clean_vibe_id(vibe_id)
+
+    # Rate limit check: 30 seconds cooldown per user
+    latest_post = (
+        db.query(Post)
+        .filter(Post.user_id == current_user_id)
+        .order_by(Post.created_at.desc())
+        .first()
+    )
+    if latest_post:
+        latest_created = latest_post.created_at
+        if latest_created.tzinfo is None:
+            latest_created = latest_created.replace(tzinfo=timezone.utc)
+        now_utc = datetime.now(timezone.utc)
+        if (now_utc - latest_created).total_seconds() < 30.0:
+            raise HTTPException(
+                status_code=429,
+                detail="Çok sık paylaşım yapıyorsunuz. Lütfen 30 saniye bekleyin.",
+            )
+
     vibe = db.query(Vibe).filter(Vibe.id == effective_vibe_id).first() if effective_vibe_id else None
     if effective_vibe_id and not vibe:
         raise HTTPException(status_code=404, detail="Vibe not found")

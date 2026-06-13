@@ -19,6 +19,8 @@ router = APIRouter(prefix="/users", tags=["users"])
 @router.get("/me", response_model=UserOut)
 def get_me(current_user: User = Depends(get_current_user)):
     """Return the current user's full profile including XP level progress."""
+    from user_svc.core.post_streak import effective_streak
+    current_user.post_streak = effective_streak(current_user)
     return current_user
 
 
@@ -37,6 +39,8 @@ def update_me(
         current_user.gender = body.gender
     db.commit()
     db.refresh(current_user)
+    from user_svc.core.post_streak import effective_streak
+    current_user.post_streak = effective_streak(current_user)
     return current_user
 
 
@@ -146,6 +150,7 @@ def search_users(
 
     def _public(user: User) -> dict:
         tier = user.rank_tier.value if hasattr(user.rank_tier, "value") else user.rank_tier
+        from user_svc.core.post_streak import effective_streak
         return {
             "id": user.id,
             "username": user.username,
@@ -158,7 +163,7 @@ def search_users(
             "rank_points": user.rank_points,
             "followers_count": user.followers_count,
             "following_count": user.following_count,
-            "post_streak": user.post_streak or 0,
+            "post_streak": effective_streak(user),
             "longest_post_streak": user.longest_post_streak or 0,
             "battle_streak": user.battle_streak or 0,
             "longest_battle_streak": user.longest_battle_streak or 0,
@@ -190,6 +195,7 @@ def get_user(
 
     tier = user.rank_tier.value if hasattr(user.rank_tier, "value") else user.rank_tier
 
+    from user_svc.core.post_streak import effective_streak
     return {
         "id": user.id,
         "username": user.username,
@@ -202,7 +208,7 @@ def get_user(
         "rank_points": user.rank_points,
         "followers_count": user.followers_count,
         "following_count": user.following_count,
-        "post_streak": user.post_streak or 0,
+        "post_streak": effective_streak(user),
         "longest_post_streak": user.longest_post_streak or 0,
         "battle_streak": user.battle_streak or 0,
         "longest_battle_streak": user.longest_battle_streak or 0,
