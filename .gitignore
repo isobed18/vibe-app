@@ -387,3 +387,29 @@ scratch/
 # Reference papers / local logs
 *.pdf
 logs/
+
+# ═══════════════════════════════════════════════════════════════
+# SECRETS — never commit (public repo safety). Explicit & robust.
+# ═══════════════════════════════════════════════════════════════
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.p8
+*.p12
+*.pfx
+*.keystore
+id_rsa
+id_rsa.*
+# Cloud / service-account credentials
+*service-account*.json
+*-service-account.json
+google-services.json
+GoogleService-Info.plist
+vibe-app-*.json
+*-firebase-adminsdk-*.json
+# Project-local credential/test artifacts seen on disk
+vibe_test.json
+secrets/
+*.secret
