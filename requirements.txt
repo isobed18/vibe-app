@@ -1,13 +1,29 @@
-torch>=2.0.0
-torchvision>=0.15.0
-numpy>=1.24.0
-pillow>=10.0.0
-tqdm>=4.65.0
-faiss-cpu>=1.7.4
-# For GPU support, use: faiss-gpu>=1.7.4
+# ─────────────────────────────────────────────────────────────────────────────
+# Vibe — host ML helper & AI pipeline dependencies
+#
+# These are the Python deps for the HOST-SIDE model runtime (scripts/ml_backend.py)
+# and the AI pipeline (pipeline/). The four microservices each pin their own,
+# lighter deps in services/<svc>/requirements.txt and do NOT need this file.
+#
+# Install (host ML helper):  pip install -r requirements.txt
+# GPU FAISS instead of CPU:   pip install faiss-gpu>=1.7.4
+# ─────────────────────────────────────────────────────────────────────────────
+
+# Deep learning / vision-language
+torch>=2.2.0
+torchvision>=0.17.0
+transformers>=4.40.0
 fashion-clip>=0.2.0
+
+# Numerics / imaging / retrieval
+numpy>=1.26.0
+pillow>=10.2.0
 scikit-learn>=1.3.0
-fastapi>=0.100.0
-uvicorn>=0.22.0
-python-multipart>=0.0.6
-transformers>=4.30.0
+faiss-cpu>=1.7.4
+tqdm>=4.66.0
+
+# Host ML helper API (FastAPI app exposed on :8010)
+fastapi>=0.110.0
+uvicorn>=0.27.0
+python-multipart>=0.0.9
+httpx>=0.27.0
