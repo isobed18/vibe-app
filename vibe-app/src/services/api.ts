@@ -94,7 +94,7 @@ export const postsApi = {
   mine: () => api.get("/posts/mine"),
   get: (id: string) => api.get(`/posts/${id}`),
   create: (formData: FormData) =>
-    api.post("/posts", formData, { headers: { "Content-Type": "multipart/form-data" } }),
+    api.post("/posts", formData),
   toggleVisibility: (id: string, visibility: string) =>
     api.patch(`/posts/${id}/visibility`, null, { params: { visibility } }),
   delete: (id: string) => api.delete(`/posts/${id}`),
@@ -129,9 +129,9 @@ export type CatalogItemRef = {
 export const wardrobeApi = {
   list: () => api.get("/users/wardrobe/items"),
   addItem: (formData: FormData) =>
-    api.post("/users/wardrobe/items", formData, { headers: { "Content-Type": "multipart/form-data" }, timeout: 150000 }),
+    api.post("/users/wardrobe/items", formData, { timeout: 150000 }),
   segmentPreview: (formData: FormData) =>
-    api.post("/ai/wardrobe/segment-preview", formData, { headers: { "Content-Type": "multipart/form-data" }, timeout: 90000 }),
+    api.post("/ai/wardrobe/segment-preview", formData, { timeout: 90000 }),
   updateItem: (id: string, data: { name?: string; label?: string }) =>
     api.patch(`/users/wardrobe/items/${id}`, data),
   deleteItem: (id: string) => api.delete(`/users/wardrobe/items/${id}`),
