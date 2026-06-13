@@ -21,7 +21,12 @@ import random
 import string
 import pytest
 import httpx
+from pathlib import Path
 from datetime import datetime, timedelta, timezone
+
+# A tiny but VALID mp4 — the content-service validates uploads with OpenCV
+# (to enforce the 30s limit), so dummy bytes are rejected. ~1s, cv2-openable.
+SAMPLE_VIDEO = (Path(__file__).resolve().parent / "fixtures" / "sample.mp4").read_bytes()
 
 
 def random_suffix(n=6) -> str:
@@ -209,7 +214,7 @@ class TestBattlePostLinking:
                 "caption": "First linked post",
                 "visibility": "public",
             },
-            files={"video": ("first.mp4", b"\x00" * 256, "video/mp4")},
+            files={"video": ("first.mp4", SAMPLE_VIDEO, "video/mp4")},
             headers=auth_headers,
         )
         assert first_post.status_code == 201, first_post.text
@@ -254,7 +259,7 @@ class TestBattlePostLinking:
                 "caption": "Second linked post",
                 "visibility": "public",
             },
-            files={"video": ("second.mp4", b"\x00" * 256, "video/mp4")},
+            files={"video": ("second.mp4", SAMPLE_VIDEO, "video/mp4")},
             headers=second_headers,
         )
         assert second_post.status_code == 201, second_post.text

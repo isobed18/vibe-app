@@ -14,9 +14,14 @@ Run with: pytest tests/test_engagement.py -v
 import random
 import string
 import time
+from pathlib import Path
 from datetime import datetime, timedelta, timezone
 
 import pytest
+
+# Tiny VALID mp4 — content-service validates uploads with OpenCV (30s limit),
+# so dummy bytes are rejected. ~1s, cv2-openable.
+SAMPLE_VIDEO = (Path(__file__).resolve().parent / "fixtures" / "sample.mp4").read_bytes()
 
 
 def random_suffix(n=8) -> str:
@@ -183,7 +188,7 @@ class TestInteractionNotifications:
         post = client.post(
             "/posts",
             data={"vibe_id": vibe.json()["id"], "caption": "notif test", "visibility": "public"},
-            files={"video": ("v.mp4", b"\x00" * 256, "video/mp4")},
+            files={"video": ("v.mp4", SAMPLE_VIDEO, "video/mp4")},
             headers=headers,
         )
         assert post.status_code == 201, post.text
@@ -252,7 +257,7 @@ class TestEngagementXP:
         post = client.post(
             "/posts",
             data={"vibe_id": vibe.json()["id"], "caption": "xp test", "visibility": "public"},
-            files={"video": ("v.mp4", b"\x00" * 256, "video/mp4")},
+            files={"video": ("v.mp4", SAMPLE_VIDEO, "video/mp4")},
             headers=headers,
         )
         assert post.status_code == 201, post.text
@@ -325,7 +330,7 @@ class TestPostStreak:
         post = client.post(
             "/posts",
             data={"vibe_id": vibe.json()["id"], "caption": "streak", "visibility": "public"},
-            files={"video": ("v.mp4", b"\x00" * 256, "video/mp4")},
+            files={"video": ("v.mp4", SAMPLE_VIDEO, "video/mp4")},
             headers=headers,
         )
         assert post.status_code == 201, post.text

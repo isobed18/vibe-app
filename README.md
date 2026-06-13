@@ -25,13 +25,19 @@ behind a single Nginx API Gateway, with a React Native / Expo mobile client.
 
 | Feed & rating | Ranked battle (VS) | Wardrobe + AI | Outfit recommendations |
 |---|---|---|---|
-| ![Feed](docs/screenshots/feed.png) | ![Battle](docs/screenshots/battle_vs.png) | ![Wardrobe](docs/screenshots/wardrobe.png) | ![Recommendations](docs/screenshots/recommend_polyvore.png) |
+| ![Feed](docs/screenshots/report_6_1_feed.jpeg) | ![Battle](docs/screenshots/report_6_2_battle.jpeg) | ![Wardrobe](docs/screenshots/report_6_3_wardrobe.jpeg) | ![Recommendations](docs/screenshots/report_6_9_recommend_modes.jpeg) |
 
 ### Instant-feedback UX (a core focus of this project — see [below](#-instant-feedback-ux--ui))
 
-| Star-burst rating | XP / level-up | Badge unlock | Win / Defeat |
+| Match found (VS intro) | Badge unlock | Post → XP → badge montage | Notification feed |
 |---|---|---|---|
-| ![Star burst](docs/screenshots/feedback_stars.png) | ![XP](docs/screenshots/feedback_xp.png) | ![Badge](docs/screenshots/feedback_badge.png) | ![Win](docs/screenshots/feedback_win.png) |
+| ![VS intro](docs/screenshots/report_6_8_vs_intro.jpeg) | ![Badge](docs/screenshots/feedback_badge.jpeg) | ![Montage](docs/screenshots/figure_6_6_feedback_montage.png) | ![Notifications](docs/screenshots/report_6_14_notifications.jpeg) |
+
+### Competition & operations
+
+| Rank panel (MMR) | Grafana metrics (4 services) | Style swipe | Wardrobe AI metadata |
+|---|---|---|---|
+| ![Rank](docs/screenshots/report_6_7_rank_panel.jpeg) | ![Grafana](docs/screenshots/report_6_12_grafana.png) | ![Swipe](docs/screenshots/report_6_11_swipe.jpeg) | ![Wardrobe AI](docs/screenshots/report_6_5_wardrobe_ai.jpeg) |
 
 ### Walkthrough videos (short clips, 10–25 s each)
 
@@ -44,9 +50,6 @@ behind a single Nginx API Gateway, with a React Native / Expo mobile client.
 ---
 
 ## 🏗️ System Architecture
-
-![Architecture](docs/screenshots/architecture.png)
-<!-- TODO: export the architecture diagram (docs/final/assets or draw.io) as docs/screenshots/architecture.png -->
 
 ```
                  React Native / Expo mobile client
@@ -128,7 +131,7 @@ Other AI features: **style swipe deck** (taste profile), **wardrobe item
 annotation** (FashionCLIP category + VLM name/style tags), **clothing
 segmentation preview**, **virtual try-on**, and **vibe-check** video analysis.
 
-![Recommendation modes](docs/screenshots/recommend_modes.png)
+![Recommendation modes](docs/screenshots/report_6_9_recommend_modes_3.jpeg)
 <!-- TODO: capture the wardrobe recommendation modal showing per-category shelves -->
 
 ---

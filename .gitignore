@@ -344,6 +344,7 @@ envs/ai/.venv/
 !vibe-app/src/utils/xpUtils.ts
 !vibe-app/src/utils/sounds.ts
 *.mp4
+!tests/fixtures/sample.mp4
 raw-videos/
 hls-videos/
 thumbnails/
@@ -372,6 +373,12 @@ external_repos/
 
 # Local SQLite DBs from dev runs
 *.db
+
+# Report/README screenshots — committed for the public repo gallery & report
+!docs/screenshots/*.png
+!docs/screenshots/*.jpg
+!docs/screenshots/*.jpeg
+!docs/final/assets/**
 *.db-shm
 *.db-wal
 !data/scraper.db

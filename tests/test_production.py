@@ -17,8 +17,13 @@ Run with: pytest tests/test_production.py -v
 
 import pytest
 import httpx
+from pathlib import Path
 from datetime import datetime, timedelta, timezone
 from uuid import uuid4
+
+# Tiny VALID mp4 — content-service validates uploads with OpenCV (30s limit),
+# so dummy bytes are rejected. ~1s, cv2-openable.
+SAMPLE_VIDEO = (Path(__file__).resolve().parent / "fixtures" / "sample.mp4").read_bytes()
 
 
 def _create_public_post(client, headers) -> dict:
@@ -37,7 +42,7 @@ def _create_public_post(client, headers) -> dict:
     post = client.post(
         "/posts",
         data={"vibe_id": vibe.json()["id"], "caption": "follow status", "visibility": "public"},
-        files={"video": ("follow-status.mp4", b"\x00" * 256, "video/mp4")},
+        files={"video": ("follow-status.mp4", SAMPLE_VIDEO, "video/mp4")},
         headers=headers,
     )
     assert post.status_code == 201, post.text
