@@ -4,7 +4,7 @@ uvicorn[standard]==0.48.0
 sqlalchemy==2.0.50
 python-jose[cryptography]==3.5.0
 pyasn1==0.6.3
-python-multipart==0.0.29
+python-multipart==0.0.31
 pydantic==2.13.4
 httpx==0.28.1
 websockets==16.0
