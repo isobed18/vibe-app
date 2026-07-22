@@ -3,7 +3,7 @@ starlette==1.2.1
 uvicorn[standard]==0.48.0
 sqlalchemy==2.0.50
 python-jose[cryptography]==3.5.0
-pyasn1==0.6.3
+pyasn1==0.6.4
 bcrypt==5.0.0
 python-multipart==0.0.30
 pydantic[email]==2.13.4
